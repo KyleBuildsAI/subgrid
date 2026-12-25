@@ -1,0 +1,1246 @@
+/*
+ * SUBGRID deck and control set, and the same hardware on the rest of the window: top bar, queue,
+ * menus, the stage's effect capsules and the window buttons. Sizes are CSS px at 1x.
+ *
+ * Frame-cost rule for this file: every shadow, blur, gradient and mask is painted once.
+ * Nothing here may depend on a value that changes per frame. The audio-driven parts are
+ * pre-blurred layers whose opacity is switched or written directly (.play-kick, the lit meter
+ * segments); state that flips at beat rate is a class toggle without a transition.
+ * No overflow: hidden or paint containment on the deck, sections or bodies: knob halos reach
+ * 8 px outside the dial, the play glow 30 px, and the notch sits above the deck.
+ *
+ * One construction for every control, the knob's: a seat in the panel (black bezel, a lip of
+ * light on its lower wall, light spilling onto the panel above), a cap with volume (a skirt lit
+ * from straight above and a dished face that throws a shadow on the skirt) and a soft cast
+ * shadow. Round parts are drawn as SVG (knob.ts, controls.ts), stretched parts in CSS ("Shared
+ * seat and cap" below); both take their tones from the material properties that follow, so a
+ * button cannot drift from the knobs. A dropdown or a display is the same seat with no cap in it.
+ *
+ * States are swapped at once, never faded: under the pointer a part catches more light (a veil
+ * over its face and skirt, a brighter legend, a stronger halo if it is lit); pressed, the cap
+ * sinks; lit, the light pipe in the bezel and the legend light. Nothing here has a transition
+ * except the play button's ring, which is the reference and stays as it was.
+ */
+
+.control-defs { position: absolute; }
+
+/* ---------- Materials: the knob's own values ---------- */
+
+:root {
+  /* Skirt: a cone lit from straight above. Stops at 0, 7, 20, 50, 80 and 100 % of its height. */
+  --skirt-0: #5e6159;
+  --skirt-1: #54574f;
+  --skirt-2: #40433c;
+  --skirt-3: #20221d;
+  --skirt-4: #11130f;
+  --skirt-5: #090a07;
+  --skirt: linear-gradient(180deg, var(--skirt-0) 0%, var(--skirt-1) 7%, var(--skirt-2) 20%, var(--skirt-3) 50%, var(--skirt-4) 80%, var(--skirt-5) 100%);
+  /* Face: dished, so darker at the top, the reverse of the skirt. Its edge catches a hairline of light. */
+  --face-0: #1a1c17;
+  --face-1: #262820;
+  --face: linear-gradient(180deg, var(--face-0), var(--face-1));
+  --face-edge: rgba(255, 255, 255, 0.045);
+  /* Shadow of the face on the skirt, and its softness as the knob's blur filter states it (a box-shadow's blur
+     radius is twice a filter's). */
+  --cap-shade: rgba(0, 0, 0, 0.6);
+  --cap-blur: 1.6px;
+  /* Under the pointer a push-button catches more light: white at --face-lift over its face and at --rim-lift over
+     its skirt. Both are veils laid over the material, so the material itself stays the knob's. */
+  --face-lift: 0.11;
+  --rim-lift: 0.075;
+  --face-veil: linear-gradient(rgba(255, 255, 255, var(--face-lift)), rgba(255, 255, 255, var(--face-lift)));
+  --rim-veil: linear-gradient(rgba(255, 255, 255, var(--rim-lift)), rgba(255, 255, 255, var(--rim-lift)));
+
+  /* The same cap pushed below the rim of its seat: the rim shades its upper half, the light reaches the lower half.
+     Stops at 0, 25, 60, 88 and 100 %. The tones are the skirt's and the face's own, mixed, so they follow the knob. */
+  --skirt-in-0: color-mix(in srgb, var(--skirt-5) 67%, #000);
+  --skirt-in-1: color-mix(in srgb, var(--skirt-5) 75%, var(--skirt-4));
+  --skirt-in-2: color-mix(in srgb, var(--skirt-4) 53%, var(--skirt-3));
+  --skirt-in-3: color-mix(in srgb, var(--skirt-3) 34%, var(--skirt-2));
+  --skirt-in-4: color-mix(in srgb, var(--skirt-2) 50%, var(--skirt-1));
+  --skirt-in: linear-gradient(180deg, var(--skirt-in-0) 0%, var(--skirt-in-1) 25%, var(--skirt-in-2) 60%, var(--skirt-in-3) 88%, var(--skirt-in-4) 100%);
+  --face-in-0: color-mix(in srgb, var(--face-0) 73%, #000);
+  --face-in-1: color-mix(in srgb, var(--face-1) 77%, #000);
+  --face-in: linear-gradient(180deg, var(--face-in-0), var(--face-in-1));
+
+  /* A cap with nothing to act on: the same part, with the contrast taken out of it (every stop drawn towards the skirt's middle tone). */
+  --skirt-off: linear-gradient(180deg, color-mix(in srgb, var(--skirt-0) 31%, var(--skirt-3)) 0%, color-mix(in srgb, var(--skirt-2) 34%, var(--skirt-3)) 20%, color-mix(in srgb, var(--skirt-3) 91%, #000) 50%, color-mix(in srgb, var(--skirt-4) 80%, var(--skirt-3)) 80%, color-mix(in srgb, var(--skirt-5) 25%, var(--skirt-4)) 100%);
+  --face-off: linear-gradient(180deg, color-mix(in srgb, var(--face-0) 96%, #000), color-mix(in srgb, var(--face-0) 83%, var(--face-1)));
+
+  /* Seat: light on the lower wall of the groove, light spilling onto the panel above it. */
+  --lip: rgba(255, 255, 255, 0.15);
+  --spill: rgba(255, 255, 255, 0.16);
+  --spill-far: rgba(255, 255, 255, 0.06);
+  /* Cast shadow on the panel: a soft one that falls straight down and a tight contact shadow. */
+  --cast-far: rgba(0, 0, 0, 0.62);
+  --cast-near: rgba(0, 0, 0, 0.5);
+
+  /* The light pipe in a bezel (the arc of a knob, the ring of a button, of a pill, of an open well): a hot hairline
+     in a tinted band, with a halo that falls on the cap and on the panel. The knob's arc states its strength:
+     --arc-halo and --arc-band are the opacities of its halo and of its band, --arc-halo-held the halo's while the
+     knob is dragged; --arc-blur is the halo's softness (a filter's blur; a box-shadow's blur radius is twice it).
+     The round buttons' rings (--pipe-*) were set a touch stronger than the arc from the start. */
+  --arc-halo: 0.6;
+  --arc-band: 0.42;
+  --arc-halo-held: 0.85;
+  --arc-blur: 2.3px;
+  --pipe-halo: 0.7;
+  --pipe-band: 0.45;
+  --pipe-halo-hot: 0.98;
+  /* The same pipe for the parts drawn in CSS, derived from the arc. --ring-band is the share of the accent in the
+     band: the arc's band lies over its halo, of which the blur leaves about 86 % on the centre line. --ring-halo
+     is the halo's strength at rest and --ring-halo-hot under the pointer, as a knob's halo strengthens while it
+     is dragged (the factors 0.83 and 1.035 are fitted, so that a pill's ring measures like a knob's arc);
+     --ring-reach is how far the halo spreads beyond the middle of the bezel. */
+  --ring-band: calc(100% * (1 - (1 - var(--arc-band)) * (1 - var(--arc-halo) * 0.86)));
+  --ring-halo: calc(100% * var(--arc-halo) * 0.83);
+  --ring-halo-hot: calc(100% * var(--arc-halo-held) * 1.035);
+  --ring-blur: calc(var(--arc-blur) * 2);
+  --ring-blur-hot: calc(var(--arc-blur) * 2.83);
+  --ring-reach: 3.25px;
+  /* The pipe on standby (the window's main action at rest, a search field in use): the same hairline in its band
+     at low power. The hairline is the accent itself, not its hot core. */
+  --ring-band-low: 30%;
+  --ring-halo-low: 24%;
+
+  /* An LED hole (the dots round the volume knob, the lamp of an effect capsule, the LED of a preset row). */
+  --hole: #030402;
+  --hole-lip: rgba(255, 255, 255, 0.075);
+  /* A lit lamp seen through its lens: a white core in the accent's hot tone, the accent itself at the rim. */
+  --lamp: radial-gradient(circle at 50% 45%, #fff 0%, var(--acid-hot) 38%, var(--acid) 100%);
+  /* An unlit lens: the cap material seen as a dome, with the light's reflection near its top. */
+  --lens-hi: #7d8077;
+  /* A part that lies on the picture, not on the panel, brings a collar of panel metal (the panel's own tone, between
+     its highlight and its middle) that catches the light on top. */
+  --collar: color-mix(in srgb, var(--metal-hi) 57%, var(--metal));
+  --collar-hi: rgba(255, 255, 255, 0.2);
+  /* Keyboard focus: a hairline in the accent, or in the ink's colour where the part is lit in the accent already. */
+  --focus: rgba(var(--acid-rgb), 0.75);
+  --focus-lit: rgba(238, 243, 230, 0.85);
+
+  /* Recessed well (dropdowns, displays): the seat of a knob without a cap in it. The bezel, the lip and the spill
+     are the seat's own ("Shared seat" below); these are the floor, which lies in the shadow of the upper wall and
+     catches the light towards its lower edge, and the same floor under the pointer and under the finger
+     (a well cannot sink: its floor goes dark). The floor is the face's own material, seen in that shadow;
+     --well-dark is the upper wall's shadow itself. */
+  --well-floor: linear-gradient(180deg, color-mix(in srgb, var(--face-0) 62%, #000) 0%, color-mix(in srgb, var(--face-0) 85%, #000) 45%, color-mix(in srgb, var(--face-0) 50%, var(--face-1)) 100%);
+  --well-veil: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08));
+  --well-floor-in: linear-gradient(180deg, color-mix(in srgb, var(--face-0) 5%, #000) 0%, color-mix(in srgb, var(--face-0) 17%, #000) 45%, color-mix(in srgb, var(--face-0) 43%, #000) 100%);
+  --well-dark: rgba(0, 0, 0, 0.94);
+  --well-shade: inset 0 6px 5px -2px var(--well-dark), inset 0 0 2px 0.5px rgba(0, 0, 0, 0.75), inset 0 -1px 0.5px rgba(255, 255, 255, 0.04);
+  --well-shade-in: inset 0 10px 7px -2px #000, inset 0 0 2px 0.5px rgba(0, 0, 0, 0.85);
+
+  /* Legends printed on caps: the ink of the value on a knob's cap. */
+  --legend: var(--ink-val);
+  --legend-hover: #fff;
+  --legend-off: #50554a;
+  --legend-glow: 0 0 7px rgba(var(--acid-rgb), 0.55);
+
+  /* A row raised out of a list like a key: the skirt's tones lit from above, with a cast shadow. Held, it is pushed in. */
+  --key-face: linear-gradient(180deg, color-mix(in srgb, var(--skirt-2) 60%, var(--skirt-3)) 0%, color-mix(in srgb, var(--skirt-2) 25%, var(--skirt-3)) 14%, var(--skirt-3) 62%, color-mix(in srgb, var(--skirt-3) 40%, var(--skirt-4)) 100%);
+  --key-face-in: linear-gradient(180deg, var(--skirt-in-0) 0%, var(--skirt-in-1) 30%, var(--skirt-in-2) 70%, var(--skirt-in-3) 100%);
+  --key-veil: linear-gradient(rgba(255, 255, 255, var(--rim-lift)), rgba(255, 255, 255, var(--rim-lift)));
+  --key-edge: inset 0 0.75px 0 rgba(255, 255, 255, 0.13), inset 0 -1px 0 rgba(0, 0, 0, 0.55), 0 2px 3px rgba(0, 0, 0, 0.5);
+  --key-edge-in: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.85), inset 0 -0.75px 0 rgba(255, 255, 255, 0.06);
+  /* A plain row under the finger goes dark, as a well does. */
+  --row-in: rgba(0, 0, 0, 0.4);
+  --row-edge-in: inset 0 2px 3px #000;
+}
+
+/* ---------- Deck shell ---------- */
+
+.deck {
+  grid-area: deck;
+  position: relative;
+  height: 244px;
+  padding: 6px 16px 14px;
+  display: grid;
+  grid-template-rows: 30px 186px;
+  row-gap: 8px;
+  /* Below the design width the whole deck scales instead of letting controls collide. */
+  zoom: var(--deck-zoom, 1);
+  background:
+    radial-gradient(70% 150% at 50% 0%, rgba(255, 255, 255, 0.055), transparent 70%),
+    linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 26%, var(--metal-lo) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Lit rings and halos reach outside the art's own box, on the deck and wherever else a control is used. */
+.knob-dial > svg,
+.step-eye > svg,
+svg.art { overflow: visible; }
+
+.sections {
+  display: grid;
+  /* DECK needs 26 (label) + 3 x 44 + 2 x 6 (buttons) + 12 (padding) = 182 px at the design width. */
+  grid-template-columns: 186fr 296fr 150fr 312fr 150fr 206fr 196fr;
+  column-gap: 12px;
+  min-width: 0;
+}
+
+/* ---------- Section panel: defined by tone, no border stroke ---------- */
+
+.section {
+  position: relative;
+  min-width: 0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1a1c17 0%, #121410 52%, #0b0c09 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.05);
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: center;
+  padding: 0 12px 0 0;
+}
+
+.section.bare { background: none; box-shadow: none; grid-template-columns: minmax(0, 1fr); padding: 0; }
+
+.section-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  justify-self: center;
+  font-family: var(--font-ctl);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  color: #7b8171;
+  text-align: center;
+}
+
+.section-body { display: flex; align-items: center; justify-content: space-evenly; height: 100%; min-width: 0; }
+/* Columns of different height (a knob with a well under it) keep their knob centres on one line. */
+.section-body.top { align-items: flex-start; padding-top: 29px; }
+
+/* ---------- Shared lit-ring parts ---------- */
+
+.k-groove { fill: none; stroke: var(--groove); }
+.k-lip { fill: none; }
+.k-capshadow { fill: var(--cap-shade); filter: blur(var(--cap-blur)); }
+.k-cap { stroke: var(--face-edge); stroke-width: 0.5; }
+.l-halo { fill: none; stroke: var(--acid); opacity: var(--pipe-halo); filter: blur(2.2px); }
+.l-band { fill: none; stroke: var(--acid); opacity: var(--pipe-band); }
+.l-core { fill: none; stroke: var(--acid-hot); }
+/* Parts of a round push-button (capArt in controls.ts): the veils that lift its skirt and its face under the
+   pointer, and the pushed-in cap, drawn over the cap and shown while pressed. */
+.b-rim,
+.b-lift { fill: #fff; opacity: 0; }
+.b-in { visibility: hidden; }
+.b-back { fill: var(--groove); }
+
+/* ---------- Knob ---------- */
+
+.knob { display: grid; justify-items: center; row-gap: 12px; cursor: ns-resize; touch-action: none; }
+.knob.lg { row-gap: 13px; }
+.knob:focus-visible { outline: none; }
+
+.knob-dial { position: relative; display: grid; place-items: center; border-radius: 50%; }
+
+/* Contact and cast shadow. */
+.knob-dial::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  box-shadow: 0 7px 12px -1px var(--cast-far), 0 2px 3px var(--cast-near);
+}
+
+/* Light spilling onto the panel above the knob. */
+.knob-dial::after {
+  content: '';
+  position: absolute;
+  inset: -16px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0) calc(100% - 17px), var(--spill) calc(100% - 15.5px), var(--spill-far) calc(100% - 8px), rgba(255, 255, 255, 0) 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 22%, transparent 58%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 22%, transparent 58%);
+  pointer-events: none;
+}
+
+.knob.has-dots .knob-dial::before { inset: calc(var(--pad) + 1px); }
+.knob.has-dots .knob-dial::after { inset: calc(var(--pad) - 16px); }
+.knob-dial > svg { position: absolute; inset: 0; }
+
+.k-tick { stroke: #b6bbab; stroke-linecap: round; }
+.k-halo { fill: none; stroke: var(--acid); stroke-linecap: round; opacity: var(--arc-halo); filter: blur(var(--arc-blur)); }
+.k-band { fill: none; stroke: var(--acid); stroke-linecap: round; opacity: var(--arc-band); }
+.k-core { fill: none; stroke: var(--acid-hot); stroke-linecap: round; }
+.k-pip { fill: #3a3e35; }
+.knob.is-centre .k-pip { fill: var(--acid-hot); }
+
+.k-hole { fill: var(--hole); }
+.k-hole-lip { fill: var(--hole-lip); }
+.k-dot-halos { filter: blur(1.3px); }
+.k-dot-halo { fill: var(--acid); opacity: 0; }
+.k-dot-core { fill: var(--acid-hot); opacity: 0; }
+.k-dot-halo.is-on { opacity: 0.75; }
+.k-dot-core.is-on { opacity: 1; }
+
+.knob-text {
+  position: relative;
+  font-family: var(--font-ctl);
+  color: var(--ink-val);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.knob.sm .knob-text { font-size: 10.5px; font-weight: 500; letter-spacing: 0.02em; }
+.knob.md .knob-text { font-size: 13.5px; font-weight: 400; letter-spacing: 0.02em; }
+.knob.lg .knob-text { font-size: 19px; font-weight: 300; letter-spacing: 0.03em; }
+
+.knob-label {
+  font-family: var(--font-ctl);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: var(--ink-label);
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.knob.lg .knob-label { font-size: 13.5px; font-weight: 400; letter-spacing: 0.09em; color: #9aa08f; }
+.knob-label .unit { font-weight: 400; color: var(--ink-unit); text-transform: none; letter-spacing: 0.04em; margin-left: 0.4em; }
+.knob.lg .knob-label .unit { font-size: 0.8em; }
+
+.knob.is-min .knob-text { color: #6d7364; }
+.knob:hover .knob-text { color: var(--ink); }
+.knob:hover .k-tick { stroke: var(--ink); }
+.knob:hover .knob-label { color: var(--ink-2); }
+.knob:focus-visible .knob-dial { outline: 1px solid rgba(var(--acid-rgb), 0.75); outline-offset: 5px; }
+.knob.has-dots:focus-visible .knob-dial { outline-offset: 2px; }
+.knob.is-dragging .knob-text { color: var(--acid-hot); }
+.knob.is-dragging .k-halo { opacity: var(--arc-halo-held); }
+.knob.is-dragging .k-tick { stroke: var(--acid-hot); }
+.knob.is-dragging .knob-label { color: var(--ink); }
+
+/* ---------- LED toggle button ---------- */
+
+.led {
+  display: grid;
+  justify-items: center;
+  row-gap: 9px;
+  font-family: var(--font-ctl);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: var(--ink-label);
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.led.row { grid-auto-flow: column; align-items: center; column-gap: 9px; }
+.led-eye { position: relative; width: 24px; height: 24px; border-radius: 50%; }
+/* Cast shadow, from a circle the size of the bezel. */
+.led-eye::before { content: ''; position: absolute; inset: 2.5px; border-radius: 50%; box-shadow: 0 4px 6px -1px var(--cast-far), 0 1.5px 2px var(--cast-near); }
+
+/* Light spilling onto the panel above the bezel (its outer edge lies 10.1 px from the centre). */
+.led-eye::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0) calc(100% - 10.4px), var(--spill) calc(100% - 8.9px), var(--spill-far) calc(100% - 5px), rgba(255, 255, 255, 0) 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 22%, transparent 58%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 22%, transparent 58%);
+  pointer-events: none;
+}
+
+.led-eye svg { position: absolute; inset: 0; }
+.led-eye .k-capshadow { filter: blur(1px); }
+/* The ring switches with the class, at once: a fade would be a layer of its own for its duration. */
+.led .l-on { opacity: 0; }
+.led.is-on .l-on { opacity: 1; }
+/* Under the pointer the legend brightens, as a knob's value does, and the cap catches more light (a little more
+   than on the larger caps, so that it reads at the eye's size). */
+.led:hover { color: var(--ink); }
+.led:hover .b-rim { opacity: calc(var(--rim-lift) * 1.7); }
+.led:hover .b-lift { opacity: calc(var(--face-lift) * 1.25); }
+/* Lit: the bezel carries the light and the legend lights with it. Under the pointer the light strengthens. */
+.led.is-on { color: var(--acid-hot); text-shadow: var(--legend-glow); }
+.led.is-on:hover { color: var(--legend-hover); }
+.led.is-on:hover .l-halo { opacity: var(--pipe-halo-hot); }
+.led:active .b-in { visibility: visible; }
+.led:active .led-eye::before { box-shadow: none; }
+.led:focus-visible { outline: none; }
+.led:focus-visible .led-eye { outline: 1px solid var(--focus); outline-offset: 3px; }
+.led.is-on:focus-visible .led-eye { outline-color: var(--focus-lit); }
+
+/* ---------- Round transport button and its 26 px sibling ---------- */
+
+/* A small knob cap that is pushed instead of turned: capArt() in controls.ts draws seat, skirt and face. */
+.round,
+.mini { position: relative; border-radius: 50%; display: grid; place-items: center; color: var(--legend); }
+.round { width: 44px; height: 44px; }
+.mini { width: 26px; height: 26px; }
+/* Cast shadow, from a circle the size of the bezel. */
+.round::before,
+.mini::before { content: ''; position: absolute; border-radius: 50%; }
+.round::before { inset: 1.5px; box-shadow: 0 6px 10px -1px var(--cast-far), 0 2px 3px var(--cast-near); }
+.mini::before { inset: 1.5px; box-shadow: 0 4px 6px -1px var(--cast-far), 0 1.5px 2px var(--cast-near); }
+
+/* Light spilling onto the panel above the bezel (outer edge 20.75 px and 12 px from the centre). */
+.round::after,
+.mini::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 22%, transparent 58%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 22%, transparent 58%);
+  pointer-events: none;
+}
+
+.round::after { inset: -12px; background: radial-gradient(closest-side, rgba(255, 255, 255, 0) calc(100% - 13.75px), var(--spill) calc(100% - 12.25px), var(--spill-far) calc(100% - 6px), rgba(255, 255, 255, 0) 100%); }
+.mini::after { inset: -8px; background: radial-gradient(closest-side, rgba(255, 255, 255, 0) calc(100% - 9.5px), var(--spill) calc(100% - 8px), var(--spill-far) calc(100% - 4.5px), rgba(255, 255, 255, 0) 100%); }
+
+.round > svg.art,
+.mini > svg.art { position: absolute; inset: 0; }
+.round > svg.ico { position: relative; width: 16px; height: 16px; }
+.mini > svg.ico { position: relative; width: 11px; height: 11px; stroke-width: 2.6; stroke-linejoin: round; }
+.mini .k-capshadow { filter: blur(1.1px); }
+
+.round .l-on { opacity: 0; }
+.round.is-on .l-on { opacity: 1; }
+/* Under the pointer the symbol brightens and the cap catches more light. */
+.round:hover,
+.mini:hover { color: var(--legend-hover); }
+.round:hover .b-rim,
+.mini:hover .b-rim { opacity: var(--rim-lift); }
+.round:hover .b-lift,
+.mini:hover .b-lift { opacity: var(--face-lift); }
+.round.is-on { color: var(--acid-hot); }
+.round.is-on:hover { color: var(--legend-hover); }
+.round.is-on:hover .l-halo { opacity: var(--pipe-halo-hot); }
+/* Pressed: the cap sinks into its seat, so its cast shadow goes and the light falls on its lower half. */
+.round:active .b-in,
+.mini:active .b-in { visibility: visible; }
+.round:active > svg.ico,
+.mini:active > svg.ico { top: 0.75px; }
+.round:active::before,
+.mini:active::before { box-shadow: none; }
+.round:focus-visible,
+.mini:focus-visible { outline: 1px solid var(--focus); outline-offset: 3px; }
+.round.is-on:focus-visible { outline-color: var(--focus-lit); }
+
+/* ---------- Play ---------- */
+
+.play { position: relative; width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
+.play::before { content: ''; position: absolute; inset: 3px; border-radius: 50%; box-shadow: 0 10px 18px -2px rgba(0, 0, 0, 0.7), 0 2px 4px rgba(0, 0, 0, 0.5); }
+.play > svg.art { position: absolute; inset: 0; }
+.play > svg.ico { position: relative; grid-area: 1 / 1; width: 34px; height: 34px; }
+.play .ico-pause,
+.play.is-playing .ico-play { display: none; }
+.play.is-playing .ico-pause { display: block; }
+.play .p-lit { opacity: 0; transition: opacity 160ms linear; }
+.play .p-lit .l-halo { opacity: 0.65; filter: blur(3px); }
+.play.is-playing .p-lit { opacity: 1; }
+.play:hover > svg.ico { color: var(--acid); }
+.play:active .k-cap { fill: #171915; }
+.play:active > svg.ico { transform: translateY(1px); }
+.play:focus-visible { outline: 1px solid rgba(var(--acid-rgb), 0.75); outline-offset: 6px; }
+
+/* Kick glow: painted once with its peak on the ring; only its opacity is written, by PlayButton.setKick. */
+.play-kick {
+  position: absolute;
+  inset: -30px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  background: radial-gradient(closest-side, rgba(var(--acid-rgb), 0) 52%, rgba(var(--acid-rgb), 0.3) 60.5%, rgba(var(--acid-rgb), 0.62) 63.5%, rgba(var(--acid-rgb), 0.3) 67%, rgba(var(--acid-rgb), 0.12) 78%, rgba(var(--acid-rgb), 0) 100%);
+}
+
+/* ---------- Step LEDs ---------- */
+
+.steps { display: grid; grid-template-columns: repeat(8, 22px); column-gap: 7px; }
+
+.step {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  row-gap: 7px;
+  font-family: var(--font-ctl);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #555b4e;
+  line-height: 1;
+}
+
+.step.is-bar { color: #7d8373; }
+.step-eye { position: relative; width: 22px; height: 22px; }
+.step-eye svg { position: absolute; inset: 0; }
+.step-eye::before { content: ''; position: absolute; inset: 2px; border-radius: 50%; box-shadow: 0 3px 4px rgba(0, 0, 0, 0.55); }
+.step .s-dome { opacity: 0.8; }
+.step.is-bar .s-dome { opacity: 1; }
+.step .s-past,
+.step .s-now { opacity: 0; }
+.step.is-past .s-past,
+.step.is-now .s-now { opacity: 1; }
+.step.is-past,
+.step.is-now { color: var(--acid); }
+.s-past .l-halo { opacity: 0.35; }
+.s-past .l-band { opacity: 0.55; }
+.s-past .l-core { stroke: var(--acid); opacity: 0.85; }
+.s-now-ring { fill: none; stroke: var(--acid-hot); stroke-width: 1; }
+
+.s-nowglow {
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(var(--acid-rgb), 0.55) 30%, rgba(var(--acid-rgb), 0.22) 58%, rgba(var(--acid-rgb), 0) 100%);
+}
+
+/* ---------- Shared seat and cap: the knob's construction for parts drawn in CSS ---------- */
+
+/*
+ * The seat is the same for every part drawn in CSS, and it is the knob's: a black bezel round the
+ * part's box, the lip of light on its lower wall, light spilling onto the panel above it and,
+ * when lit, the light pipe in the bezel. In the seat sits a cap (pills, capsules, lenses) or
+ * nothing (a well: dropdowns and displays). A rule that changes the size of a part sets --bz and
+ * --reach, for a cap also --sk, --drop and --fall; the lists below follow.
+ */
+button.pill,
+span.pill,
+.pill-btn,
+.pill-well,
+.side-pill,
+.swatch i,
+.pp-search {
+  /* Bezel width, and how far the light spills onto the panel above it. */
+  --bz: 2px;
+  --reach: 10px;
+  /* Width of a cap's skirt; in a well, how far the glow of its lit wall falls on the floor. */
+  --sk: 4px;
+  /* How far a pressed cap sinks. */
+  --sink: 0.75px;
+  /* The light pipe: a hot hairline between --ring-a and --ring-b, in a tinted band, with its halo. */
+  --lit: var(--acid);
+  --lit-hot: var(--acid-hot);
+  --band: var(--ring-band);
+  --halo: var(--ring-halo);
+  --halo-blur: var(--ring-blur);
+  --halo-blur-hot: var(--ring-blur-hot);
+  --halo-reach: var(--ring-reach);
+  --lit-band: color-mix(in srgb, var(--lit) var(--band), var(--groove));
+  --lit-halo: color-mix(in srgb, var(--lit) var(--halo), transparent);
+  --ring-a: calc((var(--bz) - 1px) / 2);
+  --ring-b: calc((var(--bz) + 1px) / 2);
+  /* Light on the panel above the bezel: brightest at the bezel and gone at --reach, as above a knob. */
+  --bloom: 0 calc(var(--reach) * -0.5) calc(var(--reach) * 0.5) calc(var(--bz) - var(--reach) * 0.25) var(--spill), 0 calc(var(--reach) * -1.15) var(--reach) calc(var(--bz) - var(--reach) * 0.5) var(--spill-far);
+  /* What lies round the bezel. On the panel: the lip below it and the spill above it. */
+  --rim: 0 1px 0 var(--bz) var(--lip), var(--bloom);
+  --seat: 0 0 0 var(--bz) var(--groove), var(--rim);
+  /* The seat with its light pipe lit. The halo's reach onto the cap follows the skirt, so a small cap keeps its volume. */
+  --ring:
+    inset 0 0 calc(var(--sk) * 0.9) calc(var(--sk) * 0.3) var(--lit-halo),
+    0 0 0 var(--ring-a) var(--lit-band),
+    0 0 0 var(--ring-b) var(--lit-hot),
+    0 0 0 var(--bz) var(--lit-band),
+    0 0 var(--halo-blur) calc(var(--bz) / 2 + var(--halo-reach)) var(--lit-halo),
+    var(--rim);
+  /* How far the cover of a well's bezel reaches onto its floor (see below). */
+  --join: 0.5px;
+}
+
+/*
+ * A well's floor meets its bezel at the edge of the box. Where that edge falls between device
+ * pixels, the bezel (painted outside the box) and the floor (inside it) each cover part of the
+ * pixel, and the lit panel behind would show through as a pale hairline under the upper bezel
+ * (at 100 % scale as a second, lighter arc inside the bezel). So one ring of the bezel's own
+ * black lies over the whole bezel and reaches --join onto the floor: whichever way the box is
+ * snapped to the pixel grid, the join is under it. A lit well has no cover: its join lies in the
+ * light, and a cover drawn over a text field in use would be a compositor layer of its own.
+ */
+span.pill,
+.pp-search { position: relative; }
+
+button.pill[aria-haspopup]::after,
+span.pill::after,
+.pill-well::after,
+.pp-search::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--bz) * -1);
+  border: calc(var(--bz) + var(--join)) solid var(--groove);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/*
+ * A pill is a knob cap stretched. The element's box is the cap: its background is the skirt and
+ * ::before is the face, inset by the skirt's width, with its shadow on the skirt. Below it lies
+ * the cast shadow, thrown from the bezel's edge as a knob's is.
+ */
+button.pill:not([aria-haspopup]),
+.pill-btn,
+.side-pill,
+.swatch i {
+  /* How far the face's shadow falls down the skirt, and how far the cap's own shadow falls on the panel. */
+  --drop: 1.5px;
+  --fall: 6px;
+  --cast: 0 var(--fall) calc(var(--fall) * 1.67) calc(var(--bz) - 1px) var(--cast-far), 0 calc(var(--fall) / 3) calc(var(--fall) / 2) var(--bz) var(--cast-near);
+  position: relative;
+  isolation: isolate;
+  background: var(--skirt);
+  box-shadow: var(--seat), var(--cast);
+}
+
+button.pill:not([aria-haspopup])::before,
+.pill-btn::before,
+.side-pill::before,
+.swatch i::before {
+  content: '';
+  position: absolute;
+  inset: var(--sk);
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--face);
+  /* The knob's face has a hairline stroke centred on its edge; this is the half of it that lies on the face. */
+  box-shadow: inset 0 0 0 0.25px var(--face-edge), 0 var(--drop) calc(var(--cap-blur) * 2) var(--cap-shade);
+  pointer-events: none;
+}
+
+/* Lit: the bezel carries the light, as the arc of a knob does, and the legend lights with it. The cap stays dark. */
+button.pill.is-on,
+button.pill.primary,
+.pill-btn.is-on,
+.side-pill.is-on {
+  color: var(--acid-hot);
+  text-shadow: var(--legend-glow);
+  box-shadow: var(--ring), var(--cast);
+}
+
+/* Under the pointer the legend brightens, as a knob's value does, and the cap catches more light. */
+button.pill:not([aria-haspopup]):hover,
+.pill-btn:hover { background: var(--rim-veil), var(--skirt); }
+button.pill:not([aria-haspopup]):hover::before,
+.pill-btn:hover::before { background: var(--face-veil), var(--face); }
+
+/* A lit cap under the pointer: its light strengthens, as a knob's halo does while it is dragged. */
+button.pill.is-on:hover,
+.pill-btn.is-on:hover { --halo: var(--ring-halo-hot); --halo-blur: var(--halo-blur-hot); }
+
+/* Pressed: the cap sinks into its seat. Its cast shadow goes and the light moves to its lower half. */
+button.pill:not([aria-haspopup]):active,
+button.pill-btn:active { padding-top: calc(var(--sink) * 2); background: var(--skirt-in); box-shadow: var(--seat); }
+
+button.pill:not([aria-haspopup]):active::before,
+button.pill-btn:active::before {
+  inset: calc(var(--sk) + var(--sink)) var(--sk) calc(var(--sk) - var(--sink));
+  background: var(--face-in);
+  box-shadow: inset 0 0 0 0.25px var(--face-edge), 0 calc(var(--drop) * 0.4) 2px var(--cap-shade);
+}
+
+button.pill.is-on:active,
+button.pill.primary:active,
+button.pill-btn.is-on:active { box-shadow: var(--ring); }
+
+/* ---------- Pills ---------- */
+
+/* Raised action pill: TAP, half, double, and the options of the menus. */
+.pill-btn {
+  --bz: 1.75px;
+  --reach: 8px;
+  --sk: 3.25px;
+  --drop: 1.25px;
+  --fall: 5px;
+  /* Side padding and letter-spacing. The last letter's spacing trails the legend, so the padding gives half of it
+     back; the half pixel below lifts the capitals onto the cap's centre line. */
+  --pad: 11px;
+  --ls: 0.1em;
+  height: 24px;
+  min-width: 34px;
+  padding: 0 calc(var(--pad) - var(--ls) / 2) 0.5px calc(var(--pad) + var(--ls) / 2);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-ctl);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: var(--ls);
+  text-transform: uppercase;
+  color: var(--legend);
+  line-height: 1;
+}
+
+.pill-btn:hover,
+.pill-btn.is-on:hover { color: var(--legend-hover); }
+
+.pill-btn:focus-visible,
+.pill-well:focus-visible { outline: 1px solid var(--focus); outline-offset: 3px; }
+.pill-btn.is-on:focus-visible,
+button.pill-well.is-open:focus-visible { outline-color: var(--focus-lit); }
+
+/* Recessed display or dropdown pill: the knob's seat without a cap in it. */
+.pill-well {
+  --bz: 1.75px;
+  --reach: 8px;
+  --sk: 5px;
+  position: relative;
+  height: 24px;
+  padding: 0 9px 0 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-ctl);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--legend);
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--well-floor);
+  box-shadow: var(--well-shade), var(--seat);
+}
+
+.pill-well > svg { width: 10px; height: 10px; color: #969c8b; flex: none; stroke-width: 2.9; stroke-linejoin: round; }
+/* Under the pointer the floor catches more light; under the finger it goes dark. */
+button.pill-well:hover { color: var(--legend-hover); background: var(--well-veil), var(--well-floor); }
+button.pill-well:hover > svg { color: var(--acid); }
+button.pill-well:active { background: var(--well-floor-in); box-shadow: var(--well-shade-in), var(--seat); }
+/* Open: the light pipe in its bezel is lit, as on a switched-on pill. Written with the tag so it also wins over the wells that set their own text colour. */
+button.pill-well.is-open { color: var(--acid-hot); text-shadow: var(--legend-glow); box-shadow: var(--ring), var(--well-shade); }
+button.pill-well.is-open::after { content: none; }
+button.pill-well.is-open:hover { color: var(--legend-hover); --halo: var(--ring-halo-hot); --halo-blur: var(--halo-blur-hot); }
+button.pill-well.is-open:active { box-shadow: var(--ring), var(--well-shade-in); }
+button.pill-well.is-open > svg { color: var(--acid); }
+
+/* A control that has nothing to act on (preset buttons outside the preset scene, RESET without a chosen folder):
+   the part stays solid in its seat; its legend goes dark and the cap loses its contrast. */
+.led.is-disabled,
+.mini.is-disabled,
+.round.is-disabled,
+.pill-btn.is-disabled,
+.pill-well.is-disabled,
+button.pill:disabled { pointer-events: none; color: var(--legend-off); text-shadow: none; }
+.pill-btn.is-disabled,
+button.pill:not([aria-haspopup]):disabled { background: var(--skirt-off); box-shadow: var(--seat), 0 3px 5px calc(var(--bz) - 1px) var(--cast-near); }
+.pill-btn.is-disabled::before,
+button.pill:not([aria-haspopup]):disabled::before { background: var(--face-off); box-shadow: inset 0 0 0 0.25px var(--face-edge), 0 0.75px 2px rgba(0, 0, 0, 0.4); }
+.led.is-disabled .b-skirt,
+.mini.is-disabled .b-skirt,
+.round.is-disabled .b-skirt { opacity: 0.45; }
+.led.is-disabled .led-eye::before,
+.mini.is-disabled::before,
+.round.is-disabled::before { box-shadow: 0 3px 5px -1px var(--cast-near); }
+.pill-well.is-disabled > svg,
+button.pill[aria-haspopup]:disabled > svg { color: var(--legend-off); }
+
+/* ---------- Meter ---------- */
+
+.meter { position: relative; width: 10px; height: 126px; flex: none; }
+.meter-off,
+.meter-lit { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(18, 1fr); row-gap: 2px; }
+.meter-off i { border-radius: 1.25px; background: #040503; box-shadow: 0 0.75px 0 rgba(255, 255, 255, 0.07); }
+/* A lit segment is painted once with its glow and is a layer of its own; Meter.setLevel shows it by opacity alone.
+   Shown at 0.99, not 1: an opacity change to or from exactly 1 makes Chromium rebuild its layer list. */
+.meter-lit i { border-radius: 1.25px; background: linear-gradient(180deg, var(--acid-hot), var(--acid) 55%); box-shadow: 0 0 5px 0.5px rgba(var(--acid-rgb), 0.75); opacity: 0; will-change: opacity; }
+.meter-lit i.is-on { opacity: 0.99; }
+.meter-lit i:nth-child(-n + 2) { background: #fff; box-shadow: 0 0 6px 1px rgba(255, 255, 255, 0.8); }
+.meter-lit i:nth-child(n + 3):nth-child(-n + 4) { background: var(--acid-hot); }
+
+/* ---------- Transport and beat ---------- */
+
+.transport { display: grid; row-gap: 14px; justify-items: center; }
+.transport-row { display: flex; gap: 6px; }
+.time { font-family: var(--font-display); font-variant-numeric: tabular-nums; text-align: center; line-height: 1.1; }
+.time .now { font-size: 24px; color: var(--acid); text-shadow: var(--glow-sm); }
+.time .left { font-family: var(--font-ctl); font-size: 11.5px; font-weight: 400; color: var(--ink-label); letter-spacing: 0.1em; margin-top: 3px; }
+
+.beat { display: grid; row-gap: 16px; }
+.bpm { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bpm-value { font-family: var(--font-display); font-size: 32px; font-weight: 600; color: var(--acid); text-shadow: var(--glow-sm); font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.bpm-value small { font-family: var(--font-ctl); font-size: 11px; font-weight: 500; color: var(--ink-label); margin-left: 6px; letter-spacing: 0.1em; text-shadow: none; }
+.bpm-tools { display: flex; gap: 7px; }
+.bpm-tools .pill-btn { --pad: 9px; min-width: 32px; }
+
+/* ---------- FX and output columns ---------- */
+
+.fx-col { display: grid; justify-items: center; row-gap: 9px; }
+.pill-well.division { width: 74px; margin-top: 1px; }
+.out { display: flex; align-items: center; gap: 16px; }
+
+/* ---------- Rail: auto toggle, pace, visual well, lock and readout ---------- */
+
+.rail { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 18px; padding: 0 6px; min-width: 0; }
+.rail-left { grid-column: 1; display: flex; align-items: center; gap: 22px; min-width: 0; }
+.rail-left .pill-btn { width: 62px; --reach: 4px; }
+.rail-right { grid-column: 3; display: flex; align-items: center; gap: 22px; justify-content: flex-end; min-width: 0; }
+.preset { grid-column: 2; display: flex; align-items: center; gap: 8px; }
+
+.pill-well.preset-well {
+  width: 500px;
+  height: 26px;
+  padding: 0 12px;
+  justify-content: flex-start;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0.03em;
+  font-size: 12.5px;
+  color: var(--ink-val);
+  /* 6 px under the deck's upper edge: the light above it is shorter, so that it has faded where the edge would cut it. */
+  --reach: 4px;
+}
+
+/* Open, the preset panel hangs 6 px above this well: its light is kept short, so that it has faded where the panel's
+   edge would cut it flat. */
+.pill-well.preset-well.is-open { --reach: 2.5px; --halo-reach: 0.75px; --halo-blur-hot: var(--ring-blur); }
+
+.preset-index { flex: none; font-size: 10.5px; font-weight: 500; letter-spacing: 0.08em; color: var(--ink-label); font-variant-numeric: tabular-nums; }
+/* The padding gives the lit name's glow room inside the clip; the margin takes the same space back, so nothing moves. */
+.preset-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px; margin: -8px; }
+button.pill-well:hover .preset-index { color: var(--ink-2); }
+button.pill-well.is-open .preset-index { color: var(--acid); }
+/* After the rule that gives the preset well its own ink, so a well with nothing to choose from goes dark too. */
+.pill-well.preset-well.is-disabled,
+.pill-well.is-disabled .preset-index { color: var(--legend-off); }
+
+.readout { font-family: var(--font-ctl); font-size: 11px; font-weight: 500; letter-spacing: 0.1em; color: var(--ink-label); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.readout b { font-weight: 500; color: var(--ink-val); }
+.readout i { font-style: normal; color: var(--ink-unit); margin: 0 0.5em; }
+/* Fixed width, so a changing frame count never moves its neighbours. */
+.readout-fps { display: inline-block; min-width: 3ch; text-align: right; }
+.readout-extra:empty { display: none; }
+
+/* ---------- Scrollbars of the lists ---------- */
+
+/* A groove with a rod of the caps' material in it, with the skirt's own fall of light down its length. Under the
+   pointer the rod catches more light (a veil, as on the caps); held, it is the pushed-in cap and a hairline of light
+   runs down its axis, as the index of the fader's thumb lights. */
+.pp-list::-webkit-scrollbar,
+.queue-list::-webkit-scrollbar { width: 12px; }
+.pp-list::-webkit-scrollbar-track,
+.queue-list::-webkit-scrollbar-track { margin: 5px 0; border-radius: 6px; background: linear-gradient(90deg, #020301, #060705); box-shadow: inset 1px 0 1.5px rgba(0, 0, 0, 0.9); border: 3px solid transparent; background-clip: padding-box; }
+.pp-list::-webkit-scrollbar-thumb,
+.queue-list::-webkit-scrollbar-thumb { min-height: 34px; border-radius: 6px; border: 3px solid transparent; background: var(--skirt); background-clip: padding-box; }
+.pp-list::-webkit-scrollbar-thumb:hover,
+.queue-list::-webkit-scrollbar-thumb:hover { background: linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)), var(--skirt); background-clip: padding-box; }
+.pp-list::-webkit-scrollbar-thumb:active,
+.queue-list::-webkit-scrollbar-thumb:active {
+  background:
+    linear-gradient(var(--acid-hot), var(--acid-hot)) 50% 50% / 1px calc(100% - 8px) no-repeat,
+    linear-gradient(90deg, rgba(var(--acid-rgb), 0), rgba(var(--acid-rgb), 0.3) 50%, rgba(var(--acid-rgb), 0)) 50% 50% / 100% calc(100% - 5px) no-repeat,
+    var(--skirt-in);
+  background-clip: padding-box;
+}
+
+/* ---------- Next visual ---------- */
+
+.notch {
+  position: absolute;
+  left: 50%;
+  top: -40px;
+  transform: translateX(-50%);
+  width: 420px;
+  /* One pixel of overlap hides the deck's top highlight under the notch. */
+  height: 41px;
+  padding-bottom: 1px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: linear-gradient(180deg, #34362f, #2b2d28);
+  clip-path: polygon(11% 0, 89% 0, 100% 100%, 0 100%);
+}
+
+.notch::before { content: ''; position: absolute; left: 11%; right: 11%; top: 0; height: 1px; background: rgba(255, 255, 255, 0.1); }
+
+/* At the narrowest edge the notch is 328 px wide. Leave room for the focus ring. */
+.pill-well.next-well {
+  width: 320px;
+  height: 26px;
+  padding: 0 14px;
+  text-transform: none;
+  font-size: 12.5px;
+  letter-spacing: 0.03em;
+  color: var(--ink-val);
+  --reach: 3.25px;
+}
+.next-caption { font-size: 10px; font-weight: 500; letter-spacing: 0.13em; color: var(--ink-label); }
+.next-name { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.next-name.is-dim { color: var(--ink-label); }
+.next-pips:not([hidden]) { display: flex; flex: none; gap: 4px; }
+.next-pips i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 30%, var(--lens-hi), var(--skirt-2) 38%, var(--skirt-5));
+  box-shadow: 0 0 0 1px var(--groove);
+}
+.next-pips i.is-on {
+  background: var(--lamp);
+  box-shadow: 0 0 0 1px var(--groove), 0 0 6px 1px rgba(var(--acid-rgb), 0.55);
+}
+
+/* ---------- Outside the deck: pills, dropdowns, readouts ---------- */
+
+/* Raised pill button of the top bar, the queue and the output bar: the deck's pill, one size up. */
+button.pill {
+  --pad: 15px;
+  --ls: 0.13em;
+  height: 30px;
+  padding: 0 calc(var(--pad) - var(--ls) / 2) 0 calc(var(--pad) + var(--ls) / 2);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-ctl);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: var(--ls);
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--legend);
+}
+
+button.pill > svg { width: 13px; height: 13px; flex: none; }
+/* A pill that starts with a symbol: the symbol's own margin inside its box balances the trailing letter-space. */
+button.pill:has(> svg) { padding: 0 var(--pad); }
+button.pill:hover,
+button.pill.is-on:hover,
+button.pill.primary:hover { color: var(--legend-hover); }
+button.pill:focus-visible { outline: 1px solid var(--focus); outline-offset: 4px; }
+button.pill.is-on:focus-visible,
+button.pill.primary:focus-visible,
+.menu.is-open > button.pill:focus-visible { outline-color: var(--focus-lit); }
+
+/* In the top bar a part stands 7.5 px below the window's edge and above the stage. Its light on the panel is
+   shorter there, so that it has faded where the edge would cut it, and so is the wider halo of a lit part
+   under the pointer. */
+.topbar button.pill,
+.topbar span.pill { --reach: 5px; --halo-blur-hot: 5px; }
+
+/* The window's main action (STAGE) is a thing to do, not a state that is on, so at rest its light pipe is on standby:
+   the same hairline in its band, at low power, with a faint halo; its legend is lit. Under the pointer, and while
+   the stage is on, the pipe lights fully. */
+button.pill.primary { --band: var(--ring-band-low); --lit-hot: var(--lit); --halo: var(--ring-halo-low); }
+button.pill.primary.is-on { --lit-hot: var(--acid-hot); --band: var(--ring-band); --halo: var(--ring-halo); }
+button.pill.primary:hover { --lit-hot: var(--acid-hot); --band: var(--ring-band); --halo: var(--ring-halo-hot); --halo-blur: var(--halo-blur-hot); }
+
+/* The pills of the output window's bar. A symbol alone has no trailing letter-space, so their padding is even. */
+button.pill.small {
+  --bz: 1.75px;
+  --reach: 8px;
+  --sk: 3.25px;
+  --drop: 1.25px;
+  --fall: 5px;
+  --ls: 0.11em;
+  height: 24px;
+  padding: 0 11px;
+  gap: 7px;
+  font-size: 10.5px;
+}
+
+button.pill.small > svg { width: 12px; height: 12px; }
+
+/* They lie on the picture, not on a panel: a collar of panel metal instead of the panel's lip and spill, and a short
+   shadow that stays inside the bar (a longer one would hang below it and take a compositor layer of its own). */
+.output-bar button.pill.small {
+  --rim: 0 -1px 0 var(--bz) var(--collar-hi), 0 0 0 calc(var(--bz) + 1px) var(--collar), 0 0 0 calc(var(--bz) + 1.5px) rgba(0, 0, 0, 0.6);
+  --cast: 0 2px 3px calc(var(--bz) + 1px) var(--cast-near);
+}
+
+/* Dropdown: a recessed well with a caret, like the deck's division selector. */
+button.pill[aria-haspopup] {
+  --sk: 5px;
+  position: relative;
+  /* The caret's own margin inside its box is 2.5 px a side; with it the legend and the caret sit centred. */
+  padding: 0 12px 0 14px;
+  gap: 10px;
+  background: var(--well-floor);
+  box-shadow: var(--well-shade), var(--seat);
+}
+
+button.pill[aria-haspopup] > svg { width: 10px; height: 10px; color: #969c8b; stroke-width: 2.9; stroke-linejoin: round; }
+button.pill[aria-haspopup]:hover { background: var(--well-veil), var(--well-floor); }
+button.pill[aria-haspopup]:hover > svg { color: var(--acid); }
+button.pill[aria-haspopup]:active { background: var(--well-floor-in); box-shadow: var(--well-shade-in), var(--seat); }
+
+/* Open: the light pipe in the well's bezel is lit and the legend with it. The caret turns up by its path, not by a transform. */
+.menu.is-open > button.pill { color: var(--acid-hot); text-shadow: var(--legend-glow); box-shadow: var(--ring), var(--well-shade); }
+.menu.is-open > button.pill::after { content: none; }
+.menu.is-open > button.pill:hover { color: var(--legend-hover); --halo: var(--ring-halo-hot); --halo-blur: var(--halo-blur-hot); }
+.menu.is-open > button.pill:active { box-shadow: var(--ring), var(--well-shade-in); }
+.menu.is-open > button.pill > svg { color: var(--acid); }
+.menu.is-open > button.pill > svg path { d: path('M6 15l6-6 6 6'); }
+
+/* Readout that is not a button (the file format, the tempo chip on the stage): a small display window. */
+span.pill,
+.hud-chip {
+  height: 24px;
+  padding: 0 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-ctl);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: #a9af9d;
+  background: var(--well-floor);
+}
+
+span.pill { --bz: 1.75px; --reach: 8px; box-shadow: var(--well-shade), var(--seat); }
+
+/* The tempo chip lies on the picture, not on the panel, so the whole seat is inside its box: a collar of panel
+   metal lit from above (light on its upper edge, its lower edge in its own shade), the lip on the seat's lower
+   wall, the bezel, and the floor in the upper wall's shadow. No panel light falls here, so the lip is weaker than
+   a knob's and the frame reads as lit from above, not as an even outline.
+   Its numbers and words are separate runs; the spaces between them are kept. */
+.hud-chip {
+  white-space: pre;
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.85),
+    inset 0 1.25px 0 var(--collar-hi),
+    inset 0 -1.5px 1px var(--cast-near),
+    inset 0 0 0 1.25px var(--collar),
+    inset 0 -1px 0 1.25px color-mix(in srgb, var(--lip) 65%, transparent),
+    inset 0 0 0 2.25px var(--collar),
+    inset 0 0 0 4px var(--groove),
+    inset 0 7px 6px 2px var(--well-dark),
+    0 0 0 1px rgba(0, 0, 0, 0.7),
+    0 4px 8px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- Menu parts: colour lenses and the fader ---------- */
+
+/* A colour is a lens set in a cap, over a lamp: tinted glass until it is the chosen one. */
+.swatch i {
+  --bz: 2.5px;
+  --reach: 11px;
+  --sk: 4.5px;
+  --lit: var(--sw);
+  --lit-hot: color-mix(in srgb, var(--sw) 38%, #fff);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+/* The glass: the palette's colour over the cap's own tones, set below the rim of the cap (the shadow at its top),
+   with the reflection of the light near its upper edge. */
+.swatch i::before {
+  --glass: 36%;
+  background:
+    radial-gradient(44% 19% at 50% 21%, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0)),
+    radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--sw) var(--glass), var(--face-1)) 0%, color-mix(in srgb, var(--sw) calc(var(--glass) * 0.67), var(--face-0)) 55%, color-mix(in srgb, var(--sw) calc(var(--glass) * 0.36), var(--skirt-5)) 100%);
+  box-shadow: inset 0 0 0 0.25px var(--face-edge), inset 0 1.5px 2.5px rgba(0, 0, 0, 0.55), 0 var(--drop) calc(var(--cap-blur) * 2) var(--cap-shade);
+}
+
+.swatch:hover i { background: var(--rim-veil), var(--skirt); }
+.swatch:hover i::before { --glass: 56%; }
+.swatch:active i { background: var(--skirt-in); box-shadow: var(--seat); }
+.swatch:active i::before { inset: calc(var(--sk) + var(--sink)) var(--sk) calc(var(--sk) - var(--sink)); }
+
+/* Chosen: the lamp behind the lens is on and the bezel carries its colour. */
+.swatch.is-on i { box-shadow: var(--ring), var(--cast); }
+.swatch.is-on:hover i { --halo: var(--ring-halo-hot); --halo-blur: var(--halo-blur-hot); }
+.swatch.is-on:active i { box-shadow: var(--ring); }
+
+/* The lit lens is a lamp seen through glass: a hot spot that falls off to a dark rim, not a filled disc. */
+.swatch.is-on i::before {
+  background: radial-gradient(circle at 50% 41%, #fff 0%, color-mix(in srgb, var(--sw) 42%, #fff) 13%, var(--sw) 42%, color-mix(in srgb, var(--sw) 60%, #000) 76%, color-mix(in srgb, var(--sw) 30%, #000) 100%);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2), inset 0 -2px 3.5px rgba(0, 0, 0, 0.4), inset 0 1px 1.5px rgba(0, 0, 0, 0.25), 0 0 3px color-mix(in srgb, var(--sw) 45%, transparent), 0 var(--drop) calc(var(--cap-blur) * 2) var(--cap-shade);
+}
+
+.swatch.is-on:hover { color: var(--legend-hover); }
+.swatch:focus-visible { outline: none; }
+.swatch:focus-visible i { outline: 1px solid var(--focus); outline-offset: 5px; }
+.swatch.is-on:focus-visible i { outline-color: var(--focus-lit); }
+
+/* Fader: a slot, which is a small well, with a small knob cap that carries a lit index. */
+.range-row input[type='range'] { -webkit-appearance: none; appearance: none; height: 22px; margin: 6px 0 0; background: none; cursor: ew-resize; }
+.range-row input[type='range']::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--well-floor-in); box-shadow: inset 0 1.5px 2px #000, 0 0 0 1px var(--groove), 0 1px 0 1px var(--lip), 0 -2.5px 2.5px -0.25px var(--spill-far); }
+
+/* A thumb cannot have a pseudo-element, so its face, the face's shadow and the index are background layers over the
+   skirt (--thumb-veil, the light it catches under the pointer, lies between the index and the face). Its seat and
+   its shadows are the mini button's. */
+.range-row input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, var(--acid-hot) 0, var(--acid-hot) 1.2px, rgba(var(--acid-rgb), 0.5) 2.1px, rgba(var(--acid-rgb), 0) 3.4px),
+    radial-gradient(circle at 50% 50%, var(--face-0) 0, var(--face-1) 6px, rgba(0, 0, 0, 0) 6.5px),
+    radial-gradient(circle at 50% calc(50% + 1.1px), var(--cap-shade) 0, var(--cap-shade) 5.4px, rgba(0, 0, 0, 0) 8.4px),
+    var(--skirt);
+  box-shadow: 0 0 0 1.75px var(--groove), 0 1px 0 1.75px var(--lip), 0 -3.5px 3.5px 0 var(--spill), 0 -8px 7px -1.75px var(--spill-far), 0 4px 6.7px 0.75px var(--cast-far), 0 1.5px 2px 1.75px var(--cast-near);
+}
+
+.range-row input[type='range']:hover::-webkit-slider-thumb {
+  background:
+    radial-gradient(circle at 50% 50%, #fff 0, var(--acid-hot) 1.3px, rgba(var(--acid-rgb), 0.6) 2.4px, rgba(var(--acid-rgb), 0) 4px),
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, var(--face-lift)) 0, rgba(255, 255, 255, var(--face-lift)) 6px, rgba(255, 255, 255, var(--rim-lift)) 6.5px),
+    radial-gradient(circle at 50% 50%, var(--face-0) 0, var(--face-1) 6px, rgba(0, 0, 0, 0) 6.5px),
+    radial-gradient(circle at 50% calc(50% + 1.1px), var(--cap-shade) 0, var(--cap-shade) 5.4px, rgba(0, 0, 0, 0) 8.4px),
+    var(--skirt);
+}
+
+.range-row input[type='range']:active::-webkit-slider-thumb {
+  background:
+    radial-gradient(circle at 50% calc(50% + 0.75px), #fff 0, var(--acid-hot) 1.5px, rgba(var(--acid-rgb), 0.65) 2.8px, rgba(var(--acid-rgb), 0) 4.4px),
+    radial-gradient(circle at 50% calc(50% + 0.75px), var(--face-in-0) 0, var(--face-in-1) 6px, rgba(0, 0, 0, 0) 6.5px),
+    radial-gradient(circle at 50% calc(50% + 1.2px), var(--cap-shade) 0, var(--cap-shade) 5.4px, rgba(0, 0, 0, 0) 7.4px),
+    var(--skirt-in);
+  box-shadow: 0 0 0 1.75px var(--groove), 0 1px 0 1.75px var(--lip), 0 -3.5px 3.5px 0 var(--spill), 0 -8px 7px -1.75px var(--spill-far);
+}
+
+.range-row input[type='range']:focus-visible { outline: none; }
+.range-row input[type='range']:focus-visible::-webkit-slider-thumb { outline: 1px solid var(--focus); outline-offset: 3.5px; }
+
+/* ---------- Effect capsules at the sides of the stage ---------- */
+
+/* An indicator, not a button: a cap stretched upright with a lamp at its upper end. Lamp, bezel and legend light with the effect. */
+.side-pill {
+  --sk: 4.5px;
+  --fall: 9px;
+  /* It lies on the picture, not on a panel: a collar of panel metal, lit on top, instead of the panel's lip and spill. */
+  --rim: 0 -1px 0 var(--bz) var(--collar-hi), 0 0 0 calc(var(--bz) + 1px) var(--collar), 0 0 0 calc(var(--bz) + 1.5px) rgba(0, 0, 0, 0.6);
+  position: absolute;
+  /* Centred on the stage; in a short window it moves up to stay 12 px clear of the scene dots (136 px from the stage's lower edge). */
+  top: max(12px, min(calc(50% - 75px), calc(100% - 298px)));
+  width: 34px;
+  height: 150px;
+  padding-top: 20px;
+  border-radius: 999px;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  writing-mode: vertical-rl;
+  font-family: var(--font-ctl);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink-label);
+}
+
+.side-pill.left { left: 16px; writing-mode: sideways-lr; flex-direction: row; }
+.side-pill.right { right: 16px; }
+.side-pill svg { width: 15px; height: 15px; flex: none; color: #7f8575; }
+
+/* Lamp: an LED hole in the face, as in the ring of dots round the volume knob. */
+.side-pill::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 4px);
+  top: 13px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hole);
+  box-shadow: 0 0.75px 0 var(--hole-lip), inset 0 1px 1.5px #000;
+}
+
+.side-pill.is-on svg { color: var(--acid); }
+.side-pill.is-on::after { background: var(--lamp); box-shadow: 0 0 0 0.75px rgba(0, 0, 0, 0.55), 0 0 6px 1.5px rgba(var(--acid-rgb), 0.75); }
+
+/* ---------- Scene dots at the bottom right of the stage ---------- */
+
+/* One LED per scene, each a lens in its own bezel; the current scene's is lit. In a row: a column of nine
+   runs into the delay capsule at small window heights. */
+.scene-dots { position: absolute; right: 26px; bottom: 26px; display: grid; grid-auto-flow: column; gap: 9px; }
+
+.scene-dots i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  /* Bezel width, and the width of the lit lens's tinted edge. */
+  --dot-bz: 2.25px;
+  --dot-tint: 0.5px;
+  /* The lens: a dome of the caps' material, lit from above. The step LEDs of the beat counter have the same lens (kDome in controls.ts). */
+  background: radial-gradient(circle at 50% 30%, var(--lens-hi) 0%, var(--skirt-0) 14%, var(--skirt-2) 38%, var(--skirt-3) 64%, var(--skirt-5) 100%);
+  /* Bezel and the lens edge in its shadow; round the bezel a collar of panel metal that catches the light on top
+     (the dots lie on the picture, not on the panel); the cast shadow. */
+  box-shadow:
+    inset 0 0 0 var(--dot-bz) var(--groove),
+    inset 0 -1px 2.5px var(--dot-bz) rgba(0, 0, 0, 0.5),
+    0 -0.75px 0 0.75px var(--collar-hi),
+    0 0 0 1px var(--collar),
+    0 3px 5px rgba(0, 0, 0, 0.55);
+}
+
+/* Lit: the shared lamp, the size of the lens. */
+.scene-dots i.is-on {
+  background: var(--lamp) 50% 50% / calc(100% - var(--dot-bz) * 2) calc(100% - var(--dot-bz) * 2) no-repeat, var(--groove);
+  box-shadow:
+    inset 0 0 0 var(--dot-bz) var(--groove),
+    inset 0 0 0 calc(var(--dot-bz) + var(--dot-tint)) rgba(var(--acid-rgb), 0.55),
+    0 -0.75px 0 0.75px var(--collar-hi),
+    0 0 0 1px var(--collar),
+    0 0 7px 2.5px rgba(var(--acid-rgb), 0.6),
+    0 0 2px 1.5px rgba(var(--acid-rgb), 0.8);
+}
+
+/* ---------- Window buttons ---------- */
+
+.window-buttons { position: relative; display: flex; align-items: center; gap: 9px; margin-left: 8px; padding-left: 17px; -webkit-app-region: no-drag; }
+/* Engraved line between the app's buttons and the window's. */
+.window-buttons::before { content: ''; position: absolute; left: 0; top: 1px; bottom: 1px; width: 1px; background: rgba(0, 0, 0, 0.6); box-shadow: 1px 0 0 rgba(255, 255, 255, 0.06); }
+
+/* Their symbols are printed on the cap in the legend's ink, like every other symbol and legend of the set. */
+.win-btn > svg.glyph { width: 12px; height: 12px; overflow: visible; }
+.glyph path { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.win-btn .g-restore,
+.win-btn.is-maximised .g-maximise { display: none; }
+.win-btn.is-maximised .g-restore { display: inline; }
+
+/* Close warms up under the pointer: its ring lights red, at once, like every other ring. */
+.win-btn .l-on { opacity: 0; }
+.win-btn .l-halo,
+.win-btn .l-band { stroke: var(--warn); }
+.win-btn .l-core { stroke: var(--warn-hot); }
+.win-btn.is-close:hover,
+.win-btn.is-close:focus-visible { color: var(--warn-hot); }
+.win-btn.is-close:hover .l-on,
+.win-btn.is-close:focus-visible .l-on { opacity: 1; }
+.win-btn.is-close:focus-visible { outline-color: rgba(var(--warn-rgb), 0.8); }
+
+/* 100 %-scaled monitors: half-pixel details need a little more weight to survive. */
+@media (resolution < 1.5dppx) {
+  .knob.sm .k-core,
+  .knob.sm .k-tick { stroke-width: 1.25px; }
+  .knob.md .k-core,
+  .knob.md .k-tick { stroke-width: 1.5px; }
+  .knob.lg .k-core,
+  .knob.lg .k-tick { stroke-width: 1.75px; }
+
+  /* Bezels of the CSS parts land on whole pixels. Their hot hairline gets the weight it has on the round buttons
+     (1.5 px), from the cap's edge outwards, so it stays one even line round the ends. A pressed cap sinks a whole pixel. */
+  button.pill,
+  span.pill,
+  .pill-btn,
+  .pill-well,
+  .side-pill,
+  .pp-search { --bz: 2px; --ring-a: 0px; --ring-b: 1.5px; --sink: 1px; --join: 1px; }
+  .swatch i { --bz: 3px; --ring-a: 0.75px; --ring-b: 2.25px; --sink: 1px; }
+  .scene-dots i { --dot-bz: 2px; --dot-tint: 1px; }
+  .round:active > svg.ico,
+  .mini:active > svg.ico { top: 1px; }
+  .led .l-core,
+  .round .l-core,
+  .win-btn .l-core { stroke-width: 1.5px; }
+  /* Symbols land on whole pixels: a 12 px chevron stands on the 26 px cap's own grid (an 11 px one is half a pixel
+     off it, which shows as a chevron that leans to one side), and the minimise bar fills one pixel row instead of
+     half of two. */
+  .mini > svg.ico { width: 12px; height: 12px; }
+  .win-btn .g-minimise { d: path('M2.5 6.5h7'); }
+}

@@ -1,0 +1,108 @@
+{
+  "preset": {
+    "version": 2,
+    "baseVals": {
+      "rating": 4,
+      "gammaadj": 1.5,
+      "decay": 0.955,
+      "echo_zoom": 1,
+      "additivewave": 1,
+      "wave_thick": 1,
+      "wave_brighten": 0,
+      "wrap": 0,
+      "darken_center": 1,
+      "wave_a": 0.9,
+      "wave_scale": 1.1,
+      "wave_mystery": -0.3,
+      "warpscale": 1.5,
+      "zoomexp": 2.2,
+      "zoom": 1.04,
+      "warp": 0.04,
+      "wave_r": 0.1,
+      "wave_g": 0.7,
+      "ob_size": 0,
+      "ib_size": 0,
+      "ib_r": 0,
+      "ib_g": 0,
+      "ib_b": 0,
+      "mv_x": 0,
+      "mv_y": 0,
+      "mv_a": 0
+    },
+    "init_eqs_eel": "",
+    "frame_eqs_eel": "kick = max(kick*pow(0.85, 60/fps), min(1, max(0, bass - 1.15)*1.4));\nwave_r = 0.06 + 0.06*sin(time*0.71) + 0.3*kick;\nwave_g = 0.55 + 0.2*sin(time*0.53) + 0.25*kick;\nwave_b = 1;\nzoom = 1.035 + 0.06*kick;\nrot = 0.025*sin(time*0.19);\nwave_mystery = -0.3 + 0.1*sin(time*0.11);\nq1 = decay;\nq2 = 60/max(1, fps);",
+    "pixel_eqs_eel": "zoom = zoom + 0.03*sin(ang*3 + time*0.7)*rad;\nrot = rot + 0.03*sin(rad*6 - time*1.1)*(1 - rad);",
+    "shapes": [
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      }
+    ],
+    "waves": [
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      }
+    ],
+    "warp": "vec2 matrix_row0(mat2 m, int i) { return vec2( m[0][i], m[1][i] ); }\nvec3 matrix_row0(mat3 m, int i) { return vec3( m[0][i], m[1][i], m[2][i] ); }\nvec4 matrix_row0(mat4 m, int i) { return vec4( m[0][i], m[1][i], m[2][i], m[3][i] ); }\nvec2  m_scalar_swizzle20(float x) { return  vec2(x, x); }\nivec2 m_scalar_swizzle20(int   x) { return ivec2(x, x); }\nvec3  m_scalar_swizzle30(float x) { return  vec3(x, x, x); }\nivec3 m_scalar_swizzle30(int   x) { return ivec3(x, x, x); }\nvec4  m_scalar_swizzle40(float x) { return  vec4(x, x, x, x); }\nivec4 m_scalar_swizzle40(int   x) { return ivec4(x, x, x, x); }\nuvec2 m_scalar_swizzle20(uint  x) { return uvec2(x, x); }\nuvec3 m_scalar_swizzle30(uint  x) { return uvec3(x, x, x); }\nuvec4 m_scalar_swizzle40(uint  x) { return uvec4(x, x, x, x); }\nvec2 bvecTernary0(bvec2 cond, vec2 trueExpr, vec2 falseExpr) { vec2 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; return ret; }\nvec3 bvecTernary0(bvec3 cond, vec3 trueExpr, vec3 falseExpr) { vec3 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; return ret; }\nvec4 bvecTernary0(bvec4 cond, vec4 trueExpr, vec4 falseExpr) { vec4 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; ret.w = cond.w ? trueExpr.w : falseExpr.w; return ret; }\nfloat progress;\nfloat _md_rad;\nfloat _md_ang;\nvec2 _md_uv_orig;\nvec3 _md_hue_shader;\nvec3 md_refract(vec3 i, vec3 n, float eta) {\n    float d = float( dot(n, i) );\n    float k = float( (1.000000 - ((eta * eta) * (1.000000 - (d * d)))) );\n    vec3 r = vec3( vec3(0.000000, 0.000000, 0.000000) );\n    if ((k >= 0.000000)) {\n        (r = ((vec3 (eta) * i) - (vec3 (((eta * d) + sqrt(k))) * n)));\n    }\n    return r;\n}\nvec3 md_faceforward(vec3 n, vec3 i, vec3 ng) {\n    vec3 r = vec3( n );\n    if ((dot(ng, i) >= 0.000000)) {\n        (r = (-n));\n    }\n    return r;\n}\nvec4 main_shader_sentinel(vec2 uv) {\n    vec3 ret;\n    vec2 margin = vec2( min(uv, (vec2 (1.000000) - uv)) );\n    float feather = float( 0.035000 );\n    float fade = float( (smoothstep(0.000000, feather, (margin).x) * smoothstep(0.000000, feather, (margin).y)) );\n    (ret = ((texture(sampler_main, uv)).xyz * vec3 (pow((q1 * fade), q2))));\n    return vec4(ret, 1.000000);\n}\n shader_body {\n_md_rad = rad;\n_md_ang = ang;\n_md_uv_orig = uv_orig;\n_md_hue_shader = vec3(1.0);\nprogress = 0.0;\nvec4 result = main_shader_sentinel(uv);\nret = result.rgb;\n}",
+    "comp": ""
+  },
+  "flags": {
+    "hasWarpShader": true,
+    "hasCompShader": false,
+    "warpIgnoresMeshUv": false
+  },
+  "textures": []
+}

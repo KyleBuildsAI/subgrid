@@ -1,0 +1,163 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.000000
+fDecay=1.000000
+fWaveAlpha=0.000000
+bTexWrap=0
+bDarkenCenter=0
+b1ed=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+ob_size=0.000000
+ib_size=0.000000
+fZoomExponent=1.000000
+zoom=1.000000
+warp=0.000000
+per_frame_1=dt = 1/max(1, fps);
+per_frame_2=age = age + dt;
+per_frame_3=kick = max(kick*exp(-9*dt), min(1, max(0, bass - 1.08)*1.45));
+per_frame_4=snare = max(snare*exp(-7*dt), min(1, max(0, mid - 1.12)*1.6));
+per_frame_5=air = max(air*exp(-13*dt), min(1, max(0, treb - 0.92)*1.2));
+per_frame_6=q1 = kick;
+per_frame_7=q2 = min(1, max(0, bass_att*0.64));
+per_frame_8=q3 = snare;
+per_frame_9=q4 = air;
+per_frame_10=q5 = age;
+per_frame_11=q6 = dt*60;
+per_frame_12=q7 = min(1, max(0, (age - 0.08)*10));
+per_frame_13=heat = heat + dt*(max(q3, 0.55*q1) - heat)*if(above(max(q3, 0.55*q1), heat), 14, 1.5);
+per_frame_14=gust = gust + dt*(q3 - gust)*if(above(q3, gust), 9, 1.1);
+per_frame_15=lift = 0.13 + 0.1*q2 + 0.3*gust;
+per_frame_16=rise = rise + dt*lift;
+per_frame_17=side = 0.05*sin(age*0.23) + 0.04*sin(age*0.61) + 0.12*gust*sin(age*0.9);
+per_frame_18=drift = drift + dt*side;
+per_frame_19=sway = sway + dt*(0.5 + 0.35*q2 + 1.1*gust);
+per_frame_20=glow = glow + dt*(q1 - glow)*10;
+per_frame_21=flick = flick + dt*(2 + 5*q4);
+per_frame_22=q8 = rise;
+per_frame_23=q9 = drift;
+per_frame_24=q10 = sway;
+per_frame_25=q11 = heat;
+per_frame_26=q12 = gust;
+per_frame_27=q13 = glow;
+per_frame_28=q14 = flick;
+per_frame_29=wide = max(aspectx, aspecty);
+per_frame_30=dy = -lift*0.9*dt/wide;
+per_frame_31=dx = side*0.9*dt/wide;
+per_pixel_1=dx = dx + 0.0007*sin(9*y + q10);
+per_pixel_2=dy = dy*min(1, 2.2 - 2.2*y);
+warp_1=`float4 hash4(float2 cell)
+warp_2=`{
+warp_3=`  float4 salt = frac(cell.xyxy*float4(0.1031, 0.1030, 0.0973, 0.1099));
+warp_4=`  salt += dot(salt, salt.wzxy + 33.33);
+warp_5=`  return frac((salt.xxyz + salt.yzzw)*salt.zywx);
+warp_6=`}
+warp_7=`float3 embers(float2 air, float columns, float speed, float pitch, float seed, float busy, float gust, float flick)
+warp_8=`{
+warp_9=`  // One spark per tall cell. The sideways room keeps tails inside, so no neighbour has to be read.
+warp_10=`  float2 g = float2(air.x*columns + seed*17.3, (air.y + q8*speed)*columns*0.3);
+warp_11=`  float2 id = floor(g);
+warp_12=`  float2 f = g - id;
+warp_13=`  float4 salt = hash4(id + seed*31.0);
+warp_14=`  float4 other = hash4(id + seed*31.0 + 57.0);
+warp_15=`  float bow = (salt.w - 0.5)*0.5;
+warp_16=`  float head = 0.14 + 0.3*salt.y;
+warp_17=`  float below = (f.y - head)/(0.3*columns);
+warp_18=`  float reach = (0.2 + 0.3*salt.z + 0.25*gust)/(0.3*columns);
+warp_19=`  float sway = bow*sin(below/reach*2.2)*0.35;
+warp_20=`  float across = (f.x - 0.5 - 0.44*(salt.x - 0.5) - sway)/columns;
+warp_21=`  float grain = 0.0009 + 0.045/columns*other.x*other.x*other.x;
+warp_22=`  float width = max(grain, 1.1*pitch);
+warp_23=`  float dim = grain/width;
+warp_24=`  float spot = exp(-(across*across + below*below)/(width*width));
+warp_25=`  float along = saturate(below/reach);
+warp_26=`  float tail = step(0.0, below)*pow(1.0 - along, 2.5)*exp(-across*across/(width*width*(1.0 - 0.75*along + 0.02)*0.5));
+warp_27=`  float alive = step(1.0 - busy, other.y);
+warp_28=`  float shimmer = 0.6 + 0.4*sin(flick*(1.0 + 2.0*other.z) + 40.0*other.w);
+warp_29=`  float fadeCell = smoothstep(0.0, 0.05, f.y)*smoothstep(1.0, 0.9, f.y)*smoothstep(0.0, 0.06, f.x)*smoothstep(1.0, 0.94, f.x);
+warp_30=`  float power = alive*dim*shimmer*fadeCell*(0.35 + 0.65*other.z);
+warp_31=`  float3 hot = lerp(float3(1.0, 0.2, 0.02), float3(1.0, 0.66, 0.22), other.z*other.z);
+warp_32=`  return power*(hot*spot*1.7 + float3(1.0, 0.17, 0.012)*tail*0.75);
+warp_33=`}
+warp_34=`shader_body
+warp_35=`{
+warp_36=`  // q1..q4 follow kick, bass, snare and treble. q5 counts seconds and q6 counts 60 Hz steps.
+warp_37=`  // q7 rejects inherited pixels for 80 ms, then brings feedback up over 100 ms.
+warp_38=`  float2 p = (uv_orig - 0.5)*aspect.xy/min(aspect.x, aspect.y);
+warp_39=`  float pitch = 1.0/min(texsize.x, texsize.y);
+warp_40=`  // Turbulence bends the air that carries the sparks. Their tails bend with it.
+warp_41=`  float2 cloud = tex2D(sampler_noise_hq, p*0.055 + float2(-q9*0.05, q8*0.05)).xy - 0.45;
+warp_42=`  float2 eddy = tex2D(sampler_noise_hq, p*0.13 + float2(0.3, q8*0.09)).xy - 0.45;
+warp_43=`  float2 air = p - float2(q9, 0.0) + 0.34*cloud + 0.11*eddy;
+warp_44=`  air += (0.02 + 0.02*q12)*float2(sin(7.0*p.y + q10*1.7), 0.5*sin(6.0*p.x - q10));
+warp_45=`  float height = 0.5 - p.y;
+warp_46=`  float busy = 0.34 + 0.2*q2 + 0.36*q11;
+warp_47=`  float crowd = busy*lerp(1.25, 0.5, saturate(height));
+warp_48=`  float3 sparks = embers(air, 6.5, 1.6, pitch, 1.0, crowd*0.7, q12, q14)*1.35;
+warp_49=`  sparks += embers(air*1.02 + 0.3, 16.0, 1.15, pitch, 2.0, crowd, q12, q14);
+warp_50=`  sparks += embers(air*0.97 + 0.7, 27.0, 0.9, pitch, 3.0, crowd, q12, q14)*0.85;
+warp_51=`  sparks += embers(air + 0.1, 42.0, 0.7, pitch, 4.0, crowd, q12, q14)*0.65;
+warp_52=`  sparks += embers(air*1.05 + 0.5, 64.0, 0.5, pitch, 5.0, crowd, q12, q14)*0.5;
+warp_53=`  sparks *= 0.75 + 0.9*q11 + 0.4*exp(-3.0*height);
+warp_54=`  // The bed: lumps of coal on a plane that runs back to a low, ragged horizon.
+warp_55=`  float ragged = tex2D(sampler_noise_hq, float2(p.x*0.19, 0.37)).x*0.05 + tex2D(sampler_noise_mq, float2(p.x*0.42, 0.71)).x*0.022;
+warp_56=`  float level = p.y - 0.265;
+warp_57=`  float plane = 0.12/(max(level, -0.03) + 0.11);
+warp_58=`  float2 ground = float2(p.x*plane*21.0, plane*11.0);
+warp_59=`  float2 lump = ground + 40.0;
+warp_60=`  float2 cell = floor(lump);
+warp_61=`  float first = 9.0;
+warp_62=`  float second = 9.0;
+warp_63=`  float2 owner = cell;
+warp_64=`  float2 lean = float2(0.0, 0.0);
+warp_65=`  for (int i = 0; i < 9; i++)
+warp_66=`  {
+warp_67=`    float2 site = cell + float2(fmod(float(i), 3.0) - 1.0, floor(float(i)/3.0) - 1.0);
+warp_68=`    float2 to = site + 0.5 + 0.7*(hash4(site).xy - 0.5) - lump;
+warp_69=`    float reach = dot(to, to);
+warp_70=`    if (reach < first) { second = first; first = reach; owner = site; lean = to; }
+warp_71=`    else { second = min(second, reach); }
+warp_72=`  }
+warp_73=`  float gap = sqrt(second) - sqrt(first);
+warp_74=`  float4 coal = hash4(owner + 9.0);
+warp_75=`  float3 ash = tex2D(sampler_noise_mq, ground*0.13 + coal.xy).rgb;
+warp_76=`  float3 breath = tex2D(sampler_noise_hq, ground*0.016 + float2(q8*0.05, -q10*0.012)).rgb;
+warp_77=`  float fire = saturate(0.1 + 1.5*(breath.x - 0.36) + 0.45*q11 + 0.4*q13 + 0.3*(coal.x - 0.5));
+warp_78=`  float crack = exp(-gap*(13.0 - 5.0*fire));
+warp_79=`  // Each lump is a dark, ashen dome. The light sits between the lumps and creeps up their flanks.
+warp_80=`  float dome = saturate(1.0 - 1.5*first);
+warp_81=`  float vein = smoothstep(0.56, 0.9, ash.x + 0.25*fire)*coal.z;
+warp_82=`  float ember = crack*(0.08 + 0.8*fire*fire + 0.2*fire) + vein*fire*0.3 + 0.1*fire*(1.0 - dome);
+warp_83=`  float3 burn = float3(1.0, 0.1, 0.005)*ember + float3(1.0, 0.5, 0.08)*ember*ember*0.65;
+warp_84=`  burn += float3(0.07, 0.022, 0.012)*(0.3 + ash.y)*dome*saturate(0.45 + 0.9*lean.y)*(0.5 + coal.w);
+warp_85=`  float bed = smoothstep(0.0, 0.006, level - 0.065 + ragged);
+warp_86=`  float near = lerp(0.62, 0.9, smoothstep(0.0, 0.16, level));
+warp_87=`  float3 fresh = sparks + burn*bed*near;
+warp_88=`  float3 trail = GetPixel(uv)*pow(0.25, q6)*q7 - 0.0021;
+warp_89=`  ret = max(fresh, trail*(1.0 - bed));
+warp_90=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`  float2 p = (uv - 0.5)*aspect.xy/min(aspect.x, aspect.y);
+comp_4=`  float height = 0.5 - p.y;
+comp_5=`  // Hot air above the coals bends the picture. The ripple is faster and stronger near the bed.
+comp_6=`  float2 haze = tex2D(sampler_noise_hq, float2(p.x*0.32, p.y*0.19 + q8*0.5)).xy - 0.45;
+comp_7=`  float2 bend = haze*0.013*exp(-pow((height - 0.3)*4.5, 2.0))*(0.8 + 1.2*q11);
+comp_8=`  float2 spot = uv + bend*min(aspect.x, aspect.y)/aspect.xy;
+comp_9=`  float3 fire = GetPixel(spot);
+comp_10=`  float3 halo = GetBlur1(spot)*0.55 + GetBlur2(spot)*0.8 + GetBlur3(spot)*0.75;
+comp_11=`  // Smoke drifts up out of the light and shows only where the fire reaches it.
+comp_12=`  float2 smokeAt = float2(p.x - q9, p.y + q8*0.55);
+comp_13=`  float3 roll = tex2D(sampler_noise_hq, smokeAt*0.05).rgb;
+comp_14=`  float3 wisp = tex2D(sampler_noise_hq, smokeAt*float2(0.13, 0.1) + roll.xy*0.12).rgb;
+comp_15=`  float smoke = smoothstep(0.4, 0.85, 0.55*roll.z + 0.55*wisp.x);
+comp_16=`  float reach = exp(-2.7*max(height - 0.15, 0.0));
+comp_17=`  float3 light = fire*2.5 + halo*halo*1.3 + halo*0.24;
+comp_18=`  light += float3(0.32, 0.036, 0.009)*smoke*reach*(0.3 + 0.3*q2 + 0.75*q11 + 0.35*q13);
+comp_19=`  ret = 1.0 - exp(-light);
+comp_20=`}

@@ -1,0 +1,78 @@
+{
+  "preset": {
+    "version": 2,
+    "baseVals": {
+      "rating": 5,
+      "gammaadj": 1,
+      "decay": 1,
+      "wave_a": 0,
+      "wrap": 0,
+      "b1ed": 0,
+      "mv_x": 0,
+      "mv_y": 0,
+      "mv_a": 0,
+      "ob_size": 0,
+      "ib_size": 0,
+      "warp": 0
+    },
+    "init_eqs_eel": "",
+    "frame_eqs_eel": "dt = 1/max(1, fps);\nage = age + dt;\nkick = max(kick*exp(-9*dt), min(1, max(0, bass - 1.08)*1.45));\nsnare = max(snare*exp(-7*dt), min(1, max(0, mid - 1.12)*1.6));\nair = max(air*exp(-13*dt), min(1, max(0, treb - 0.92)*1.2));\nq1 = kick;\nq2 = min(1, max(0, bass_att*0.64));\nq3 = snare;\nq4 = air;\nq5 = age;\nq6 = dt*60;\nq7 = min(1, max(0, (age - 0.08)*10));\nspeed = 0.34 + 0.84*q2 + 2.24*q1;\nflight = flight + speed*dt;\nturn = turn + dt*(0.026 + 0.042*q2);\nq8 = flight;\nq9 = turn;\nq10 = speed;\nzoom = exp(speed/60);\nrot = -(0.026 + 0.042*q2)/60;",
+    "pixel_eqs_eel": "zoom = zoom + 0.001*sin(5*rad + q5*0.42)*q1;",
+    "shapes": [
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      }
+    ],
+    "waves": [
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      }
+    ],
+    "warp": "vec2 matrix_row0(mat2 m, int i) { return vec2( m[0][i], m[1][i] ); }\nvec3 matrix_row0(mat3 m, int i) { return vec3( m[0][i], m[1][i], m[2][i] ); }\nvec4 matrix_row0(mat4 m, int i) { return vec4( m[0][i], m[1][i], m[2][i], m[3][i] ); }\nvec2  m_scalar_swizzle20(float x) { return  vec2(x, x); }\nivec2 m_scalar_swizzle20(int   x) { return ivec2(x, x); }\nvec3  m_scalar_swizzle30(float x) { return  vec3(x, x, x); }\nivec3 m_scalar_swizzle30(int   x) { return ivec3(x, x, x); }\nvec4  m_scalar_swizzle40(float x) { return  vec4(x, x, x, x); }\nivec4 m_scalar_swizzle40(int   x) { return ivec4(x, x, x, x); }\nuvec2 m_scalar_swizzle20(uint  x) { return uvec2(x, x); }\nuvec3 m_scalar_swizzle30(uint  x) { return uvec3(x, x, x); }\nuvec4 m_scalar_swizzle40(uint  x) { return uvec4(x, x, x, x); }\nvec2 bvecTernary0(bvec2 cond, vec2 trueExpr, vec2 falseExpr) { vec2 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; return ret; }\nvec3 bvecTernary0(bvec3 cond, vec3 trueExpr, vec3 falseExpr) { vec3 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; return ret; }\nvec4 bvecTernary0(bvec4 cond, vec4 trueExpr, vec4 falseExpr) { vec4 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; ret.w = cond.w ? trueExpr.w : falseExpr.w; return ret; }\nfloat progress;\nfloat _md_rad;\nfloat _md_ang;\nvec2 _md_uv_orig;\nvec3 _md_hue_shader;\nvec3 md_refract(vec3 i, vec3 n, float eta) {\n    float d = float( dot(n, i) );\n    float k = float( (1.000000 - ((eta * eta) * (1.000000 - (d * d)))) );\n    vec3 r = vec3( vec3(0.000000, 0.000000, 0.000000) );\n    if ((k >= 0.000000)) {\n        (r = ((vec3 (eta) * i) - (vec3 (((eta * d) + sqrt(k))) * n)));\n    }\n    return r;\n}\nvec3 md_faceforward(vec3 n, vec3 i, vec3 ng) {\n    vec3 r = vec3( n );\n    if ((dot(ng, i) >= 0.000000)) {\n        (r = (-n));\n    }\n    return r;\n}\nvec4 main_shader_sentinel(vec2 uv) {\n    vec3 ret;\n    float fadeStep = float( 0.002100 );\n    vec2 p = vec2( (((_md_uv_orig - vec2 (0.500000)) * (aspect).xy) / vec2 (min((aspect).x, (aspect).y))) );\n    float radius = float( length(p) );\n    float bearing = float( ((atan((p).y, ((p).x + 0.000001)) - q9) * (159154944.000000 / 1000000000.000000)) );\n    float lane = float( (fract(bearing) * 256.000000) );\n    vec3 salt = vec3( fract((vec3 (floor(lane)) * vec3(0.103100, 0.113690, 0.137870))) );\n    (salt += vec3 (dot(salt, ((salt).yzx + vec3 (19.190001)))));\n    vec3 star = vec3( fract((((salt).xxy + (salt).yxx) * (salt).zyx)) );\n    float head = float( (0.055000 * exp((3.550000 * fract(((q8 / 3.550000) + (star).x))))) );\n    float along = float( (head - radius) );\n    float across = float( ((((fract(lane) - 0.500000) + (((star).y - 0.500000) * 0.610000)) * radius) * (2454369.000000 / 100000000.000000)) );\n    float pitch = float( (1.000000 / min((texsize).x, (texsize).y)) );\n    float width = float( (min((radius * 0.004100), ((0.560000 * pitch) + ((0.002200 * head) * (star).z))) + 0.000040) );\n    float crossSection = float( exp((((-across) * across) / (width * width))) );\n    float plume = float( exp(((-max(0.000000, along)) / (0.001000 + (head * (0.085000 + (0.085000 * q10)))))) );\n    float point = float( exp(((-abs(along)) / (2.500000 * width))) );\n    float beam = float( ((((0.500000 * plume) * smoothstep(((-1.800000) * width), 0.000000, along)) + (1.300000 * point)) * crossSection) );\n    float laneFade = float( smoothstep(0.000000, 0.120000, (0.500000 - abs((fract(lane) - 0.500000)))) );\n    float front = float( ((((laneFade * beam) * (0.220000 + (0.780000 * (star).z))) * smoothstep(0.060000, 0.210000, radius)) * smoothstep(0.000000, 0.450000, (1.910000 - head))) );\n    float laneB = float( (fract((bearing + 0.143000)) * 512.000000) );\n    vec3 saltB = vec3( fract((vec3 (floor(laneB)) * vec3(0.153100, 0.199690, 0.127870))) );\n    (saltB += vec3 (dot(saltB, ((saltB).yzx + vec3 (17.170000)))));\n    vec3 dust = vec3( fract((((saltB).xxy + (saltB).yxx) * (saltB).zyx)) );\n    float behind = float( (0.047000 * exp((3.540000 * fract(((q8 * 0.188000) + (dust).x))))) );\n    float alongB = float( (behind - radius) );\n    float acrossB = float( ((((fract(laneB) - 0.500000) + (((dust).y - 0.500000) * 0.580000)) * radius) * (1227185.000000 / 100000000.000000)) );\n    float thin = float( (min((radius * 0.002200), ((0.440000 * pitch) + 0.000460)) + 0.000040) );\n    float tail = float( exp(((((-acrossB) * acrossB) / (thin * thin)) - (abs(alongB) / (0.001000 + (behind * (0.029000 + (0.030000 * q10))))))) );\n    float farFade = float( smoothstep(0.000000, 0.120000, (0.500000 - abs((fract(laneB) - 0.500000)))) );\n    float back = float( ((((farFade * tail) * smoothstep((-thin), thin, alongB)) * (0.140000 + (0.830000 * (dust).z))) * smoothstep(0.045000, 0.140000, radius)) );\n    vec3 fresh = vec3( vec3(front, back, (front * smoothstep(0.550000, 0.900000, (star).y))) );\n    (ret = max(fresh, ((((texture(sampler_main, uv)).xyz * vec3 (pow(0.680000, q6))) * vec3 (q7)) - vec3 (fadeStep))));\n    return vec4(ret, 1.000000);\n}\n shader_body {\n_md_rad = rad;\n_md_ang = ang;\n_md_uv_orig = uv_orig;\n_md_hue_shader = vec3(1.0);\nprogress = 0.0;\nvec4 result = main_shader_sentinel(uv);\nret = result.rgb;\n}",
+    "comp": "vec2 matrix_row0(mat2 m, int i) { return vec2( m[0][i], m[1][i] ); }\nvec3 matrix_row0(mat3 m, int i) { return vec3( m[0][i], m[1][i], m[2][i] ); }\nvec4 matrix_row0(mat4 m, int i) { return vec4( m[0][i], m[1][i], m[2][i], m[3][i] ); }\nvec2  m_scalar_swizzle20(float x) { return  vec2(x, x); }\nivec2 m_scalar_swizzle20(int   x) { return ivec2(x, x); }\nvec3  m_scalar_swizzle30(float x) { return  vec3(x, x, x); }\nivec3 m_scalar_swizzle30(int   x) { return ivec3(x, x, x); }\nvec4  m_scalar_swizzle40(float x) { return  vec4(x, x, x, x); }\nivec4 m_scalar_swizzle40(int   x) { return ivec4(x, x, x, x); }\nuvec2 m_scalar_swizzle20(uint  x) { return uvec2(x, x); }\nuvec3 m_scalar_swizzle30(uint  x) { return uvec3(x, x, x); }\nuvec4 m_scalar_swizzle40(uint  x) { return uvec4(x, x, x, x); }\nvec2 bvecTernary0(bvec2 cond, vec2 trueExpr, vec2 falseExpr) { vec2 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; return ret; }\nvec3 bvecTernary0(bvec3 cond, vec3 trueExpr, vec3 falseExpr) { vec3 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; return ret; }\nvec4 bvecTernary0(bvec4 cond, vec4 trueExpr, vec4 falseExpr) { vec4 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; ret.w = cond.w ? trueExpr.w : falseExpr.w; return ret; }\nfloat progress;\nfloat decay;\nfloat _md_rad;\nfloat _md_ang;\nvec2 _md_uv_orig;\nvec3 _md_hue_shader;\nvec3 md_refract(vec3 i, vec3 n, float eta) {\n    float d = float( dot(n, i) );\n    float k = float( (1.000000 - ((eta * eta) * (1.000000 - (d * d)))) );\n    vec3 r = vec3( vec3(0.000000, 0.000000, 0.000000) );\n    if ((k >= 0.000000)) {\n        (r = ((vec3 (eta) * i) - (vec3 (((eta * d) + sqrt(k))) * n)));\n    }\n    return r;\n}\nvec3 md_faceforward(vec3 n, vec3 i, vec3 ng) {\n    vec3 r = vec3( n );\n    if ((dot(ng, i) >= 0.000000)) {\n        (r = (-n));\n    }\n    return r;\n}\nvec4 main_shader_sentinel(vec2 uv) {\n    vec3 ret;\n    vec2 p = vec2( (((uv - vec2 (0.500000)) * (aspect).xy) / vec2 (min((aspect).x, (aspect).y))) );\n    float radius = float( length(p) );\n    vec2 direction = vec2( (p / vec2 ((radius + 0.070000))) );\n    vec2 wind = vec2( vec2((q8 * 0.008000), ((-q8) * 0.004000)) );\n    vec2 cloud = vec2( (((direction * vec2 (0.064000)) + (p * vec2 (0.035000))) + wind) );\n    vec3 swirl = vec3( (texture(sampler_noise_hq, cloud)).rgb );\n    vec2 current = vec2( (cloud + (vec2 (0.034000) * (swirl).xy)) );\n    vec3 gas = vec3( (texture(sampler_noise_hq, ((current * vec2 (2.200000)) - wind))).rgb );\n    vec3 detail = vec3( (texture(sampler_noise_hq, (((current * vec2 (5.900000)) + ((gas).yz * vec2 (0.038000))) - (wind * vec2 (2.000000))))).rgb );\n    float wisps = float( (texture(sampler_noise_mq, ((current * vec2 (12.000000)) + ((detail).xy * vec2 (0.042000))))).r );\n    float nebula = float( clamp(((((0.470000 * (swirl).r) + (0.260000 * (gas).x)) + (0.180000 * (detail).y)) + (0.090000 * wisps)), 0.0, 1.0) );\n    float veil = float( (smoothstep(0.350000, 0.790000, nebula) * smoothstep(0.064000, 0.280000, radius)) );\n    vec3 sky = vec3( mix(vec3(0.064000, 0.032000, 0.430000), vec3(0.570000, 0.084000, 0.320000), vec3 (smoothstep(0.430000, 0.850000, (gas).y))) );\n    vec3 stars = vec3( (((texture(sampler_main, uv)).xyz + ((((texture(sampler_blur1, uv)).xyz * vec3 (scale1)) + vec3 (bias1)) * vec3 (0.940000))) + ((((texture(sampler_blur2, uv)).xyz * vec3 (scale2)) + vec3 (bias2)) * vec3 (1.460000))) );\n    vec3 light = vec3( ((sky * vec3 (veil)) * vec3 (((0.270000 + (0.570000 * (detail).x)) + (0.260000 * q2)))) );\n    (light += ((vec3 (((stars).r - (stars).b)) * vec3(0.260000, 0.560000, 1.000000)) * vec3 ((2.320000 + q1))));\n    (light += ((vec3 ((stars).b) * vec3(1.000000, 0.310000, 0.058000)) * vec3 ((2.450000 + q3))));\n    (light += ((vec3 ((stars).g) * vec3(0.480000, 0.720000, 1.000000)) * vec3 ((1.370000 + q4))));\n    (ret = (vec3 (1.000000) - exp((-light))));\n    return vec4(ret, 1.000000);\n}\n shader_body {\n_md_rad = rad;\n_md_ang = ang;\n_md_uv_orig = uv_orig;\n_md_hue_shader = hue_shader;\nprogress = 0.0;\ndecay = 1.0;\nvec4 result = main_shader_sentinel(uv);\nret = result.rgb;\n}"
+  },
+  "flags": {
+    "hasWarpShader": true,
+    "hasCompShader": true,
+    "warpIgnoresMeshUv": false
+  },
+  "textures": []
+}

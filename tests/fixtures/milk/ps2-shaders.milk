@@ -1,0 +1,130 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+PSVERSION_WARP=2
+PSVERSION_COMP=2
+[preset00]
+fRating=3.000000
+fGammaAdj=1.900000
+fDecay=1.000000
+fVideoEchoZoom=1.000000
+fVideoEchoAlpha=0.000000
+nVideoEchoOrientation=0
+nWaveMode=6
+bAdditiveWaves=1
+bWaveDots=0
+bWaveThick=1
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=1
+bTexWrap=1
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=1.200000
+fWaveScale=0.800000
+fWaveSmoothing=0.700000
+fWaveParam=0.000000
+fModWaveAlphaStart=0.750000
+fModWaveAlphaEnd=0.950000
+fWarpAnimSpeed=1.000000
+fWarpScale=1.000000
+fZoomExponent=1.000000
+fShader=0.000000
+zoom=1.020000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.100000
+sx=1.000000
+sy=1.000000
+wave_r=0.300000
+wave_g=0.900000
+wave_b=0.400000
+wave_x=0.500000
+wave_y=0.500000
+ob_size=0.000000
+ob_r=0.000000
+ob_g=0.000000
+ob_b=0.000000
+ob_a=0.000000
+ib_size=0.000000
+ib_r=0.000000
+ib_g=0.000000
+ib_b=0.000000
+ib_a=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_dx=0.000000
+mv_dy=0.000000
+mv_l=0.900000
+mv_r=1.000000
+mv_g=1.000000
+mv_b=1.000000
+mv_a=0.000000
+wavecode_0_enabled=1
+wavecode_0_samples=128
+wavecode_0_sep=0
+wavecode_0_bSpectrum=0
+wavecode_0_bUseDots=1
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.000000
+wavecode_0_smoothing=0.500000
+wavecode_0_r=1.000000
+wavecode_0_g=0.500000
+wavecode_0_b=0.200000
+wavecode_0_a=1.000000
+wave_0_init1=t1 = 0.3;
+wave_0_per_frame1=t2 = t2 + bass*0.01;
+wave_0_per_point1=x = 0.5 + t1*cos(sample*6.2832 + t2);
+wave_0_per_point2=y = 0.5 + t1*sin(sample*6.2832 + t2);
+shapecode_0_enabled=1
+shapecode_0_sides=5
+shapecode_0_additive=1
+shapecode_0_thickOutline=1
+shapecode_0_textured=0
+shapecode_0_num_inst=3
+shapecode_0_x=0.500000
+shapecode_0_y=0.500000
+shapecode_0_rad=0.200000
+shapecode_0_ang=0.000000
+shapecode_0_tex_ang=0.000000
+shapecode_0_tex_zoom=1.000000
+shapecode_0_r=1.000000
+shapecode_0_g=1.000000
+shapecode_0_b=0.000000
+shapecode_0_a=0.500000
+shapecode_0_r2=0.000000
+shapecode_0_g2=0.000000
+shapecode_0_b2=1.000000
+shapecode_0_a2=0.000000
+shapecode_0_border_r=1.000000
+shapecode_0_border_g=1.000000
+shapecode_0_border_b=1.000000
+shapecode_0_border_a=0.800000
+shape_0_init1=spin = 0;
+shape_0_per_frame1=spin = spin + 0.02;
+shape_0_per_frame2=ang = spin + instance*2.0944;
+per_frame_init_1=seed = rand(100);
+per_frame_1=q1 = bass_att;
+per_frame_2=zoom = 1.01;
+warp_1=`sampler sampler_fw_Clouds;
+warp_2=`float4 texsize_Clouds;
+warp_3=`shader_body
+warp_4=`{
+warp_5=`  // drift along a cloud texture, then fade
+warp_6=`  float2 drift = tex2D(sampler_fw_Clouds, uv * 2.0 + time * 0.01).xy * texsize_Clouds.zw;
+warp_7=`  ret = GetPixel(uv + drift) * 0.98 - 0.002;
+warp_8=`}
+comp_1=`#define sampler_pic sampler_cells
+comp_2=`sampler2D sampler_pic;
+comp_3=`shader_body
+comp_4=`{
+comp_5=`  float3 glow = GetBlur1(uv) * 0.5 + GetBlur2(uv) * 0.25;
+comp_6=`  ret = GetPixel(uv) + glow * q1 + tex2D(sampler_pic, uv).xyz * 0.1;
+comp_7=`  ret = ret * 1.2 - 0.02 * rad;
+comp_8=`}

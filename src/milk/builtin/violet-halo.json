@@ -1,0 +1,114 @@
+{
+  "preset": {
+    "version": 2,
+    "baseVals": {
+      "rating": 4,
+      "gammaadj": 1.25,
+      "decay": 0.93,
+      "echo_zoom": 1,
+      "wave_brighten": 0,
+      "wrap": 0,
+      "wave_a": 0,
+      "zoom": 1.025,
+      "warp": 0,
+      "ob_size": 0,
+      "ib_size": 0,
+      "ib_r": 0,
+      "ib_g": 0,
+      "ib_b": 0,
+      "mv_x": 0,
+      "mv_y": 0,
+      "mv_a": 0
+    },
+    "init_eqs_eel": "",
+    "frame_eqs_eel": "kick = max(kick*pow(0.85, 60/fps), min(1, max(0, bass - 1.15)*1.4));\nzoom = 1.02 + 0.03*kick;\nrot = 0.012*sin(time*0.21);\nq2 = kick;\nq3 = time*0.4;",
+    "pixel_eqs_eel": "",
+    "shapes": [
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      }
+    ],
+    "waves": [
+      {
+        "baseVals": {
+          "enabled": 1,
+          "samples": 256,
+          "spectrum": 1,
+          "thick": 1,
+          "smoothing": 0.4,
+          "r": 0.69,
+          "g": 0.42
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": "th = sample*3.14159;\nrr = 0.16 + 0.03*q2 + value1*0.1;\nx = 0.5 - rr*sin(th);\ny = 0.5 - rr*cos(th);\nr = 0.5 + 0.45*sample;\ng = 0.3 + 0.3*value1;\nb = 1;\na = 0.9;"
+      },
+      {
+        "baseVals": {
+          "enabled": 1,
+          "samples": 256,
+          "spectrum": 1,
+          "thick": 1,
+          "smoothing": 0.4,
+          "r": 0.69,
+          "g": 0.42
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": "th = sample*3.14159;\nrr = 0.16 + 0.03*q2 + value2*0.1;\nx = 0.5 + rr*sin(th);\ny = 0.5 - rr*cos(th);\nr = 0.5 + 0.45*sample;\ng = 0.3 + 0.3*value2;\nb = 1;\na = 0.9;"
+      },
+      {
+        "baseVals": {
+          "enabled": 1,
+          "thick": 1,
+          "r": 0.78,
+          "g": 0.5
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": "th = sample*6.28318 + q3;\nrr = 0.06 + 0.02*q2 + value1*0.035;\nx = 0.5 + rr*cos(th);\ny = 0.5 + rr*sin(th);\na = 0.95;"
+      },
+      {
+        "baseVals": {
+          "enabled": 0
+        },
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      }
+    ],
+    "warp": "",
+    "comp": ""
+  },
+  "flags": {
+    "hasWarpShader": false,
+    "hasCompShader": false,
+    "warpIgnoresMeshUv": false
+  },
+  "textures": []
+}
