@@ -1,0 +1,14 @@
+node_modules/
+dist/
+release/
+test-audio/
+smoke-out/
+build/icon.png
+build/icon-*.png
+*.log
+.env
+.env.*
+.vite/
+coverage/
+build/icon.svg
+.scratch/

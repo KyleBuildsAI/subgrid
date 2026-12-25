@@ -1,0 +1,271 @@
+/*
+ * Visual list and VISUALS menu. Sizes are CSS px at 1x.
+ *
+ * Both sit over the visual canvas while it renders at the display rate, so the frame-cost rule of
+ * controls.css applies in full: everything is painted once, nothing here animates while it is
+ * idle, and there is no backdrop-filter. The only transitions are the panel's own opening and
+ * closing (opacity and a small offset, run by the compositor). The search field's caret does not
+ * blink for the same reason.
+ */
+
+/* ---------- Visual list ---------- */
+
+/* The panel hangs above the element it is mounted in: the preset group of the rail. */
+.preset { position: relative; }
+
+.preset-panel {
+  --pp-width: 700px;
+  position: absolute;
+  /* Over the scene notch (2), under the top-bar menus (50). */
+  z-index: 30;
+  left: calc(50% - var(--pp-width) / 2);
+  /* Reaches two pixels into the deck, so the notch it covers does not show under its edge. */
+  bottom: calc(100% + 6px);
+  width: var(--pp-width);
+  height: 420px;
+  padding: 12px 12px 0;
+  border-radius: 16px 16px 4px 4px;
+  display: grid;
+  grid-template-rows: 30px 26px minmax(0, 1fr) 30px;
+  row-gap: 9px;
+  font-family: var(--font-ctl);
+  color: var(--ink-val);
+  cursor: default;
+  background:
+    radial-gradient(80% 60% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 70%),
+    linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 22%, var(--metal-lo) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 0.5px rgba(255, 255, 255, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.8), 0 -18px 44px rgba(0, 0, 0, 0.6), 0 -3px 8px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  visibility: hidden;
+  translate: 0 7px;
+  transition: opacity 110ms ease-out, translate 110ms ease-out, visibility 0s linear 110ms;
+}
+
+.preset-panel.is-open { opacity: 1; visibility: visible; translate: 0 0; transition-delay: 0s; }
+
+/* Search field: a recessed well, like the preset well it belongs to (its seat is the shared one of controls.css). */
+.pp-search {
+  --sk: 5px;
+  /* 10 px under the panel's upper edge: the light above it ends before the edge. */
+  --reach: 7px;
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 0 14px 0 13px;
+  border-radius: 999px;
+  cursor: text;
+  background: var(--well-floor);
+  box-shadow: var(--well-shade), var(--seat);
+}
+
+/* In use, which it is for as long as the panel is open: the light pipe in its bezel is on standby, like the main
+   action's in the top bar. The full ring is left to what is switched on: the chosen chip and the open preset well. */
+.pp-search:hover { background: var(--well-veil), var(--well-floor); }
+.pp-search:focus-within { --band: var(--ring-band-low); --lit-hot: var(--lit); --halo: var(--ring-halo-low); box-shadow: var(--ring), var(--well-shade); }
+.pp-search:focus-within::after { content: none; }
+.pp-search > svg { width: 13px; height: 13px; color: #7f8575; stroke-width: 2.2; }
+.pp-search:focus-within > svg { color: var(--acid); }
+
+.pp-input {
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  caret-color: var(--acid-hot);
+  /* A blinking caret would repaint over the canvas twice a second for as long as the list is open. */
+  caret-animation: manual;
+  user-select: text;
+}
+
+.pp-input:focus-visible { outline: none; }
+.pp-input::placeholder { color: var(--ink-unit); }
+.pp-input::selection { background: rgba(var(--acid-rgb), 0.32); }
+
+.pp-count { font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-label); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Group chips: one row; the padding leaves room inside the scroll clip for the caps' seats, the halo of a lit ring
+   (11 px at the ends, where the clip would otherwise show as a straight edge in the glow; 8 px above, under the search
+   field's bezel) and the cast shadows (10 px). */
+.pp-chips {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: -8px -11px -10px;
+  padding: 8px 11px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  position: relative;
+}
+
+/* Chips scrolled out of sight: the row fades towards them. */
+.pp-chips.has-after { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 52px), transparent calc(100% - 11px)); mask-image: linear-gradient(90deg, #000 calc(100% - 52px), transparent calc(100% - 11px)); }
+.pp-chips.has-before { -webkit-mask-image: linear-gradient(90deg, transparent 11px, #000 52px); mask-image: linear-gradient(90deg, transparent 11px, #000 52px); }
+.pp-chips.has-before.has-after { -webkit-mask-image: linear-gradient(90deg, transparent 11px, #000 52px, #000 calc(100% - 52px), transparent calc(100% - 11px)); mask-image: linear-gradient(90deg, transparent 11px, #000 52px, #000 calc(100% - 52px), transparent calc(100% - 11px)); }
+
+.pill-btn.pp-chip {
+  --bz: 1.5px;
+  --sk: 2.75px;
+  --drop: 1px;
+  /* Spill and cast shadow short enough to stay inside the row's scroll clip. */
+  --reach: 7px;
+  --fall: 4px;
+  /* Under the pointer a lit chip's halo strengthens without widening: the wider one would be cut by the scroll clip above and below. */
+  --halo-blur-hot: var(--ring-blur);
+  /* A chip ends in its count, which has next to no letter-spacing: even padding. The half pixel below lifts the
+     capitals onto the cap's centre line, as on every deck pill. */
+  --ls: 0.09em;
+  flex: none;
+  height: 20px;
+  min-width: 0;
+  padding: 0 9px 0.5px;
+  gap: 7px;
+  font-size: 10px;
+}
+
+.pp-chip b { font-weight: 500; letter-spacing: 0.02em; color: var(--ink-label); font-variant-numeric: tabular-nums; }
+.pp-chip:hover b { color: var(--ink-2); }
+.pp-chip.is-on b { color: var(--acid); }
+.pp-chip.is-on:hover b { color: var(--acid-hot); }
+/* A group without a match for the search: the legend goes dark. The chosen group keeps its lit legend, like its
+   ring, and only its count goes dark. */
+.pp-chip.is-none:not(.is-on),
+.pp-chip.is-none:not(.is-on):hover { color: #6d7364; }
+.pp-chip.is-none b,
+.pp-chip.is-on.is-none:hover b { color: var(--ink-unit); }
+
+/* The list: a dark display set into the panel. */
+.pp-list {
+  position: relative;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #0b0c09 0%, #080906 100%);
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.9), inset 0 0 0 0.5px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Its scrollbar is the one of the queue list: the rules are in controls.css. */
+
+.pp-sizer { position: relative; }
+
+.pp-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--pp-row);
+  padding: 0 12px 0 13px;
+  display: grid;
+  grid-template-columns: 7px auto minmax(0, 1fr);
+  grid-template-rows: var(--pp-row);
+  align-items: center;
+  column-gap: 11px;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Unlit LED hole, the one of the ring of dots round the volume knob; the current preset's is lit. Painted once per row, glow included. */
+.pp-led { width: 5px; height: 5px; margin: 0 1px; border-radius: 50%; background: var(--hole); box-shadow: inset 0 1px 1px #000, 0 0.75px 0 var(--hole-lip), 0 0 0 0.5px rgba(0, 0, 0, 0.6); }
+.pp-row.is-current .pp-led { background: var(--lamp); box-shadow: 0 0 0 0.75px rgba(var(--acid-rgb), 0.9), 0 0 6px 1.5px rgba(var(--acid-rgb), 0.75); }
+
+.pp-number { font-size: 10.5px; font-weight: 500; letter-spacing: 0.06em; color: var(--ink-unit); font-variant-numeric: tabular-nums; }
+.pp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-val); }
+.pp-name b { font-weight: 500; color: var(--acid-hot); }
+.pp-reason { display: none; }
+
+.pp-row:hover { background: rgba(255, 255, 255, 0.085); }
+.pp-row:hover .pp-name { color: var(--ink); }
+.pp-row:hover .pp-number { color: var(--ink-label); }
+.pp-row.is-current .pp-name { color: var(--acid-hot); }
+.pp-row.is-current .pp-number { color: var(--acid); }
+
+/* The highlighted row is a key raised out of the display: lit from above, with a light pipe at its left end (a hot hairline in its glow). */
+.pp-row.is-highlight {
+  --pipe: linear-gradient(var(--acid-hot), var(--acid-hot)) 4.5px 50% / 1.25px calc(100% - 11px) no-repeat, radial-gradient(7px 62% at 5px 50%, rgba(var(--acid-rgb), 0.6), rgba(var(--acid-rgb), 0));
+  background: var(--pipe), var(--key-face);
+  box-shadow: var(--key-edge);
+}
+/* Under the pointer the key catches more light (the caps' veil). Held, a plain row goes dark like a well under the
+   finger and the key is pushed in. Swapped at once, as every state of the controls. */
+.pp-row.is-highlight:hover { background: var(--pipe), var(--key-veil), var(--key-face); }
+.pp-row:not(.is-head):active { background: var(--row-in); box-shadow: var(--row-edge-in); }
+.pp-row.is-highlight:active { background: var(--pipe), var(--key-face-in); box-shadow: var(--key-edge-in); }
+.pp-row.is-highlight .pp-name { color: var(--ink); }
+.pp-row.is-highlight.is-current .pp-name { color: var(--acid-hot); }
+.pp-row.is-highlight .pp-number { color: var(--ink-label); }
+
+/* A preset that failed: dimmed, and its reason is a second line while it is highlighted. */
+.pp-row.is-failed .pp-name { color: #6a6f61; }
+.pp-row.is-failed .pp-name b { color: #a3a98f; }
+.pp-row.is-failed .pp-number { color: #4a4f43; }
+.pp-row.is-failed .pp-led { background: #3a1d14; box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.7), 0 0.75px 0 var(--hole-lip); }
+.pp-row.is-failed.is-highlight { height: calc(var(--pp-row) + var(--pp-reason)); grid-template-rows: var(--pp-row) var(--pp-reason); }
+.pp-row.is-failed.is-highlight .pp-name { color: #b9bfae; }
+.pp-row.is-failed.is-highlight .pp-reason { display: block; grid-column: 3; align-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; letter-spacing: 0.03em; color: #d08a72; }
+
+/* Group header row. */
+.pp-row.is-head { grid-template-columns: minmax(0, 1fr) auto; padding-top: 5px; font-size: 10px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; }
+.pp-row.is-head:hover { background: none; }
+.pp-row.is-head .pp-led { display: none; }
+.pp-row.is-head .pp-name { grid-column: 1; grid-row: 1; color: #7b8171; }
+.pp-row.is-head .pp-number { grid-column: 2; grid-row: 1; font-size: 10px; letter-spacing: 0.08em; color: var(--ink-unit); }
+.pp-row.is-head::after { content: ''; position: absolute; left: 13px; right: 12px; bottom: 2px; height: 1px; background: rgba(255, 255, 255, 0.055); }
+
+.pp-empty { position: absolute; inset: 0; margin: 0; padding: 0 48px; display: grid; place-items: center; text-align: center; font-size: 12.5px; line-height: 1.5; letter-spacing: 0.03em; color: var(--ink-label); }
+
+/* Footer: folder on the left, counts on the right, the conversion line along its top edge. */
+.pp-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 0 4px 2px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--ink-label);
+  white-space: nowrap;
+}
+
+.pp-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.04em; font-weight: 400; }
+.pp-totals { flex: none; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.pp-totals b { font-weight: 500; color: var(--ink-val); }
+.pp-totals b.is-bad { color: #d08a72; }
+.pp-totals i { font-style: normal; color: var(--ink-unit); margin: 0 0.6em; }
+
+.pp-progress { position: absolute; left: 4px; right: 4px; top: -5px; height: 2px; border-radius: 1px; background: var(--groove); box-shadow: 0 0.75px 0 rgba(255, 255, 255, 0.06); display: none; }
+.pp-foot.is-busy .pp-progress { display: block; }
+.pp-progress i { display: block; width: 0; height: 100%; border-radius: 1px; background: linear-gradient(90deg, var(--acid), var(--acid-hot)); box-shadow: 0 0 4px rgba(var(--acid-rgb), 0.7); }
+
+/* ---------- VISUALS menu ---------- */
+
+/* Leave room for the top bar and a clear bottom edge even at the shortest window height. */
+.menu-panel.visuals-panel { width: 528px; padding: 6px 16px 8px; max-height: calc(100vh - 64px); overflow-y: auto; scrollbar-width: thin; }
+.menu-title.vm-heading { display: flex; align-items: center; gap: 12px; margin: 0; line-height: 24px; color: var(--ink-val); }
+.vm-heading::after { content: ''; flex: 1; height: 1px; background: rgba(0, 0, 0, 0.5); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08); }
+
+.vm-row { display: grid; grid-template-columns: 122px minmax(0, 1fr); column-gap: 12px; align-items: start; padding: 11px 0 10px; }
+/* Engraved divider: a dark line with the light catching its lower edge. */
+.vm-row + .vm-row { border-top: 1px solid rgba(0, 0, 0, 0.5); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045); }
+.vm-row > .menu-title { margin: 0; line-height: 24px; white-space: nowrap; }
+.vm-options { display: flex; flex-wrap: wrap; gap: 9px 10px; padding: 0 2px; }
+.vm-row .menu-note { margin: 8px 2px 0; }
+@media (max-height: 819px) {
+  .vm-row { padding: 8px 0 7px; }
+  .vm-row .menu-note { margin-top: 6px; }
+}
+
+/* Inset by the 2 px the option pills are, so its bezel stands in one line with theirs. */
+.pill-well.vm-path { width: calc(100% - 4px); margin: 0 2px; height: 24px; justify-content: flex-start; padding: 0 12px; font-size: 11px; font-weight: 400; letter-spacing: 0.03em; text-transform: none; color: var(--ink-val); }
+.vm-path > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vm-folder .vm-options { margin-top: 10px; }
+.vm-folder .menu-note b { font-weight: 500; color: var(--ink-val); font-variant-numeric: tabular-nums; }

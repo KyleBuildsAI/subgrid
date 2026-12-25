@@ -1,0 +1,152 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.000000
+fDecay=1.000000
+fWaveAlpha=0.000000
+bTexWrap=0
+bDarkenCenter=0
+b1ed=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+ob_size=0.000000
+ib_size=0.000000
+fZoomExponent=1.000000
+zoom=1.000000
+warp=0.000000
+per_frame_1=dt = 1/max(1, fps);
+per_frame_2=age = age + dt;
+per_frame_3=kick = max(kick*exp(-9*dt), min(1, max(0, bass - 1.08)*1.45));
+per_frame_4=snare = max(snare*exp(-7*dt), min(1, max(0, mid - 1.12)*1.6));
+per_frame_5=air = max(air*exp(-13*dt), min(1, max(0, treb - 0.92)*1.2));
+per_frame_6=q1 = kick;
+per_frame_7=q2 = min(1, max(0, bass_att*0.64));
+per_frame_8=q3 = snare;
+per_frame_9=q4 = air;
+per_frame_10=q5 = age;
+per_frame_11=q6 = dt*60;
+per_frame_12=q7 = min(1, max(0, (age - 0.08)*10));
+per_frame_13=puff = max(puff*exp(-3.2*dt), q1);
+per_frame_14=cool = max(0, cool - dt);
+per_frame_15=hit = above(q1, 0.36)*equal(cool, 0);
+per_frame_16=cool = if(hit, 0.3, cool);
+per_frame_17=spot = if(hit, rand(100)*0.01 - 0.5, spot);
+per_frame_18=lift = 0.075 + 0.05*q2 + 0.1*puff;
+per_frame_19=rise = rise + dt*lift;
+per_frame_20=roll = roll + dt*(0.35 + 0.35*q2 + 0.5*q3);
+per_frame_21=flash = flash + dt*(q3 - flash)*8;
+per_frame_22=q8 = rise;
+per_frame_23=q9 = roll;
+per_frame_24=q10 = puff;
+per_frame_25=q11 = spot;
+per_frame_26=q12 = flash;
+per_frame_27=q13 = lift;
+per_frame_28=q14 = time;
+per_frame_29=wide = max(aspectx, aspecty);
+per_frame_30=dy = -lift*dt/wide;
+per_pixel_1=dy = dy*(1 + 0.5*sin(5*x + q9*0.6)) + 0.0002*sin(11*x - q9);
+per_pixel_2=dx = 0.0004*sin(7*y + q9);
+warp_1=`shader_body
+warp_2=`{
+warp_3=`  // q1..q4 follow kick, bass, snare and treble. q5 counts seconds and q6 counts 60 Hz steps.
+warp_4=`  // q7 rejects inherited pixels for 80 ms, then brings feedback up over 100 ms.
+warp_5=`  float shortSide = min(aspect.x, aspect.y);
+warp_6=`  float2 p = (uv_orig - 0.5)*aspect.xy/shortSide;
+warp_7=`  float2 air = float2(p.x, p.y + 0.8*q8);
+warp_8=`  float2 sway = tex2D(sampler_noise_hq, air*0.05 + float2(q9*0.0021, 0.0)).xy - 0.43;
+warp_9=`  // The feedback image holds only what may be soft: the heat of each kick and the mass that casts shadows.
+warp_10=`  float2 at = p - float2(q11*1.3 + 0.1*sway.x, 0.42 - 0.16*q10);
+warp_11=`  float jet = q10*exp(-dot(at, at)*30.0);
+warp_12=`  float3 old = GetPixel(uv + sway*0.012*shortSide*q6/aspect.xy);
+warp_13=`  float hot = max(max(old.g*pow(0.972, q6) - 0.002, 0.0)*q7, saturate(1.2*jet));
+warp_14=`  float mass = tex2D(sampler_noise_hq, air*0.045 + sway*0.1 + 0.7).z;
+warp_15=`  mass = smoothstep(-0.12, 0.6, mass + 0.5*hot + 0.18*p.y);
+warp_16=`  ret = float3(lerp(mass, old.r, 0.8*q7*min(1.0, 1.0/max(q6, 1.0))), hot, 0.0);
+warp_17=`}
+comp_1=`float4 hash4(float2 cell)
+comp_2=`{
+comp_3=`  float4 salt = frac(cell.xyxy*float4(0.1031, 0.1030, 0.0973, 0.1099));
+comp_4=`  salt += dot(salt, salt.wzxy + 33.33);
+comp_5=`  return frac((salt.xxyz + salt.yzzw)*salt.zywx);
+comp_6=`}
+comp_7=`float3 billow(float2 x, float turn, float seed)
+comp_8=`{
+comp_9=`  // Round heads at random depths, joined by a soft maximum. Returns height and its exact slope,
+comp_10=`  // which stays smooth in 8-bit mode where differences between stored pixels would show steps.
+comp_11=`  float2 home = floor(x);
+comp_12=`  float total = 0.0001;
+comp_13=`  float2 lean = float2(0.0, 0.0);
+comp_14=`  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+comp_15=`    float2 site = home + float2(float(i), float(j));
+comp_16=`    float4 salt = hash4(site + seed);
+comp_17=`    float2 to = site + 0.5 + 0.36*sin(6.2831853*salt.xy + turn*(0.6 + 0.8*salt.w)) - x;
+comp_18=`    float near = exp(3.6*(0.55*salt.z - 1.5*dot(to, to)));
+comp_19=`    total += near;
+comp_20=`    lean += near*3.0*to;
+comp_21=`  }
+comp_22=`  return float3(log(total)/3.6, lean/total);
+comp_23=`}
+comp_24=`shader_body
+comp_25=`{
+comp_26=`  float shortSide = min(aspect.x, aspect.y);
+comp_27=`  float2 unit = shortSide/aspect.xy;
+comp_28=`  float2 p = (uv - 0.5)/unit;
+comp_29=`  // The equations run 60 times a second. Carry the rise on to the moment that is shown.
+comp_30=`  float rise = q8 + q13*clamp(time - q14, -0.034, 0.034);
+comp_31=`  float2 air = float2(p.x, p.y + rise);
+comp_32=`  float2 sway = tex2D(sampler_noise_hq, air*0.06 + float2(q9*0.0021, 0.3)).xy - 0.43;
+comp_33=`  // Fine turbulence frays every outline, so no two heads meet in a clean seam.
+comp_34=`  float2 curl = tex2D(sampler_noise_hq, air*0.31 + 0.1*sway + float2(0.0, q9*0.006)).yz - 0.45;
+comp_35=`  float2 fray = tex2D(sampler_noise_hq, air*0.83 + 0.12*curl - float2(0.0, q9*0.011)).zx - 0.45;
+comp_36=`  float2 bent = air + 0.07*sway + 0.016*curl + 0.006*fray;
+comp_37=`  float hot = GetBlur1(uv).g;
+comp_38=`  // Three clear sizes: banks, heads on the banks, and small knobs on the heads.
+comp_39=`  float3 big = billow(bent*2.1, q9*0.35, 0.0);
+comp_40=`  // Each size is turned against the last, which hides the grid the heads grow on.
+comp_41=`  float2 tilt = float2(0.8, 0.6);
+comp_42=`  float2 askew = float2(dot(bent, tilt), dot(bent, float2(-tilt.y, tilt.x)));
+comp_43=`  float3 mid = billow(askew*4.9, q9*0.55, 41.0);
+comp_44=`  float3 small = billow(float2(dot(askew, tilt), dot(askew, float2(-tilt.y, tilt.x)))*11.5, q9*0.8, 97.0);
+comp_45=`  float dust = 0.5*curl.x + 0.5*fray.x + 0.35*tex2D(sampler_noise_hq, air*1.9 + 0.06*fray).x - 0.16;
+comp_46=`  float height = big.x + 0.46*mid.x + 0.2*small.x + 0.22*dust;
+comp_47=`  mid.yz = float2(tilt.x*mid.y - tilt.y*mid.z, tilt.y*mid.y + tilt.x*mid.z);
+comp_48=`  small.yz = float2(0.28*small.y - 0.96*small.z, 0.96*small.y + 0.28*small.z);
+comp_49=`  float2 slope = big.yz*2.1 + 0.46*4.9*mid.yz + 0.2*11.5*small.yz;
+comp_50=`  // Cover: a slow bank map lets black in between the clouds. The heads round off its border.
+comp_51=`  float mass = GetBlur1(uv).r;
+comp_52=`  float edge = mass*1.35 - 0.34 + 0.75*height + 0.35*hot;
+comp_53=`  float wisp = tex2D(sampler_noise_hq, bent*0.33 + 0.12*sway).x - 0.45;
+comp_54=`  float thin = saturate(1.0 - abs(edge - 0.12)*3.0);
+comp_55=`  float cover = smoothstep(-0.25, 0.8, edge + 0.4*wisp*thin);
+comp_56=`  // One key light at the upper left. Undersides fall off into shadow.
+comp_57=`  float3 normal = normalize(float3(-slope*0.33, 1.0));
+comp_58=`  float3 key = float3(-0.56, -0.68, 0.47);
+comp_59=`  float lit = saturate(0.22 + 0.76*dot(normal, key));
+comp_60=`  // Loose dust in front of the heads takes the polish off them.
+comp_61=`  lit = saturate(lit*lit*(1.6 - 0.6*lit)*(1.0 + 0.55*dust) + 0.05 + 0.07*dust);
+comp_62=`  // Self-shadow: mass between this point and the light, at two distances.
+comp_63=`  float shade = max(GetBlur1(uv + key.xy*0.07*unit).r - 0.3, 0.0) + max(GetBlur2(uv + key.xy*0.18*unit).r - 0.3, 0.0);
+comp_64=`  float shadow = exp(-0.6*shade);
+comp_65=`  // Hollows between the heads see little of anything.
+comp_66=`  float hollow = smoothstep(-0.55, 0.85, height);
+comp_67=`  // Two lamps below the frame tint the smoke. They fade with distance instead of lighting the undersides.
+comp_68=`  float2 dg = p - float2(-0.5 + 0.12*sin(q5*0.11), 0.62);
+comp_69=`  float2 da = p - float2(0.62 + 0.1*sin(q5*0.083 + 1.0), 0.6);
+comp_70=`  float green = (0.9 + 0.35*q2 + 0.4*q10)/(0.35 + 1.5*dot(dg, dg));
+comp_71=`  float amber = (0.75 + 0.3*q2 + 0.7*q12)/(0.3 + 2.4*dot(da, da));
+comp_72=`  float3 acid = float3(0.2, 0.85, 0.05);
+comp_73=`  float3 fire = float3(1.0, 0.27, 0.02);
+comp_74=`  float3 lamps = acid*green + fire*amber;
+comp_75=`  float3 light = lamps*(0.1 + 0.9*lit*shadow)*(0.25 + 0.75*hollow);
+comp_76=`  light += float3(0.03, 0.075, 0.06)*lit*hollow*(1.0 + 1.5*q4);
+comp_77=`  // Fresh puffs glow from inside, strongest where the smoke is thick.
+comp_78=`  light += float3(0.6, 0.9, 0.06)*hot*hot*(0.15 + 0.85*hollow)*(0.35 + 0.65*lit)*1.1;
+comp_79=`  light *= cover;
+comp_80=`  // A thin haze carries the lamp light softly into the black.
+comp_81=`  light += lamps*0.022*mass;
+comp_82=`  ret = 1.0 - exp(-light*2.1);
+comp_83=`}

@@ -1,0 +1,36 @@
+appId: app.subgrid.player
+productName: SUBGRID
+copyright: SUBGRID
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - electron/**
+  - package.json
+extraFiles:
+  - LICENSE
+  - THIRD-PARTY-NOTICES.md
+asar: true
+fileAssociations:
+  - ext: [mp3, wav, flac, ogg, oga, opus, m4a, aac, weba]
+    name: SUBGRID Audio
+    description: Audio track
+    role: Viewer
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SUBGRID
+  artifactName: ${productName}-Setup-${version}.${ext}
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}

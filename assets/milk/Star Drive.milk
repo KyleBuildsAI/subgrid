@@ -1,0 +1,103 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.000000
+fDecay=1.000000
+fWaveAlpha=0.000000
+bTexWrap=0
+bDarkenCenter=0
+b1ed=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+ob_size=0.000000
+ib_size=0.000000
+fZoomExponent=1.000000
+zoom=1.000000
+warp=0.000000
+per_frame_1=dt = 1/max(1, fps);
+per_frame_2=age = age + dt;
+per_frame_3=kick = max(kick*exp(-9*dt), min(1, max(0, bass - 1.08)*1.45));
+per_frame_4=snare = max(snare*exp(-7*dt), min(1, max(0, mid - 1.12)*1.6));
+per_frame_5=air = max(air*exp(-13*dt), min(1, max(0, treb - 0.92)*1.2));
+per_frame_6=q1 = kick;
+per_frame_7=q2 = min(1, max(0, bass_att*0.64));
+per_frame_8=q3 = snare;
+per_frame_9=q4 = air;
+per_frame_10=q5 = age;
+per_frame_11=q6 = dt*60;
+per_frame_12=q7 = min(1, max(0, (age - 0.08)*10));
+per_frame_13=speed = 0.34 + 0.84*q2 + 2.24*q1;
+per_frame_14=flight = flight + speed*dt;
+per_frame_15=turn = turn + dt*(0.026 + 0.042*q2);
+per_frame_16=q8 = flight;
+per_frame_17=q9 = turn;
+per_frame_18=q10 = speed;
+per_frame_19=zoom = exp(speed/60);
+per_frame_20=rot = -(0.026 + 0.042*q2)/60;
+per_pixel_1=zoom = zoom + 0.001*sin(5*rad + q5*0.42)*q1;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`  // q1..q4 follow kick, bass, snare and treble. q5 counts seconds and q6 counts 60 Hz steps.
+warp_4=`  // q7 rejects inherited pixels for 80 ms, then brings feedback up over 100 ms.
+warp_5=`  // More than half an 8-bit code per tick prevents trails sticking at high frame rates.
+warp_6=`  float fadeStep = 0.0021;
+warp_7=`  // Give every angular lane a different depth and bearing. Hash wrapped lane numbers, never the angle itself.
+warp_8=`  float2 p = (uv_orig - 0.5)*aspect.xy/min(aspect.x, aspect.y);
+warp_9=`  float radius = length(p);
+warp_10=`  float bearing = (atan2(p.y, p.x + 0.000001) - q9)*0.159154943;
+warp_11=`  float lane = frac(bearing)*256.0;
+warp_12=`  float3 salt = frac(floor(lane)*float3(0.1031, 0.11369, 0.13787));
+warp_13=`  salt += dot(salt, salt.yzx + 19.19);
+warp_14=`  float3 star = frac((salt.xxy + salt.yxx)*salt.zyx);
+warp_15=`  float head = 0.055*exp(3.55*frac(q8/3.55 + star.x));
+warp_16=`  float along = head - radius;
+warp_17=`  float across = (frac(lane) - 0.5 + (star.y - 0.5)*0.61)*radius*0.02454369;
+warp_18=`  float pitch = 1.0/min(texsize.x, texsize.y);
+warp_19=`  float width = min(radius*0.0041, 0.56*pitch + 0.0022*head*star.z) + 0.00004;
+warp_20=`  float crossSection = exp(-across*across/(width*width));
+warp_21=`  float plume = exp(-max(0.0, along)/(0.001 + head*(0.085 + 0.085*q10)));
+warp_22=`  float point = exp(-abs(along)/(2.5*width));
+warp_23=`  float beam = (0.5*plume*smoothstep(-1.8*width, 0.0, along) + 1.3*point)*crossSection;
+warp_24=`  float laneFade = smoothstep(0.0, 0.12, 0.5 - abs(frac(lane) - 0.5));
+warp_25=`  float front = laneFade*beam*(0.22 + 0.78*star.z)*smoothstep(0.06, 0.21, radius)*smoothstep(0.0, 0.45, 1.91 - head);
+warp_26=`  // A slower, denser layer gives parallax against the gas.
+warp_27=`  float laneB = frac(bearing + 0.143)*512.0;
+warp_28=`  float3 saltB = frac(floor(laneB)*float3(0.1531, 0.19969, 0.12787));
+warp_29=`  saltB += dot(saltB, saltB.yzx + 17.17);
+warp_30=`  float3 dust = frac((saltB.xxy + saltB.yxx)*saltB.zyx);
+warp_31=`  float behind = 0.047*exp(3.54*frac(q8*0.188 + dust.x));
+warp_32=`  float alongB = behind - radius;
+warp_33=`  float acrossB = (frac(laneB) - 0.5 + (dust.y - 0.5)*0.58)*radius*0.01227185;
+warp_34=`  float thin = min(radius*0.0022, 0.44*pitch + 0.00046) + 0.00004;
+warp_35=`  float tail = exp(-acrossB*acrossB/(thin*thin) - abs(alongB)/(0.001 + behind*(0.029 + 0.03*q10)));
+warp_36=`  float farFade = smoothstep(0.0, 0.12, 0.5 - abs(frac(laneB) - 0.5));
+warp_37=`  float back = farFade*tail*smoothstep(-thin, thin, alongB)*(0.14 + 0.83*dust.z)*smoothstep(0.045, 0.14, radius);
+warp_38=`  float3 fresh = float3(front, back, front*smoothstep(0.55, 0.9, star.y));
+warp_39=`  ret = max(fresh, GetPixel(uv)*pow(0.68, q6)*q7 - fadeStep);
+warp_40=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`  float2 p = (uv - 0.5)*aspect.xy/min(aspect.x, aspect.y);
+comp_4=`  float radius = length(p);
+comp_5=`  float2 direction = p/(radius + 0.07);
+comp_6=`  float2 wind = float2(q8*0.008, -q8*0.004);
+comp_7=`  float2 cloud = direction*0.064 + p*0.035 + wind;
+comp_8=`  float3 swirl = tex2D(sampler_noise_hq, cloud).rgb;
+comp_9=`  float2 current = cloud + 0.034*swirl.xy;
+comp_10=`  float3 gas = tex2D(sampler_noise_hq, current*2.2 - wind).rgb;
+comp_11=`  float3 detail = tex2D(sampler_noise_hq, current*5.9 + gas.yz*0.038 - wind*2.0).rgb;
+comp_12=`  float wisps = tex2D(sampler_noise_mq, current*12.0 + detail.xy*0.042).r;
+comp_13=`  float nebula = saturate(0.47*swirl.r + 0.26*gas.x + 0.18*detail.y + 0.09*wisps);
+comp_14=`  float veil = smoothstep(0.35, 0.79, nebula)*smoothstep(0.064, 0.28, radius);
+comp_15=`  float3 sky = lerp(float3(0.064, 0.032, 0.43), float3(0.57, 0.084, 0.32), smoothstep(0.43, 0.85, gas.y));
+comp_16=`  float3 stars = GetPixel(uv) + GetBlur1(uv)*0.94 + GetBlur2(uv)*1.46;
+comp_17=`  float3 light = sky*veil*(0.27 + 0.57*detail.x + 0.26*q2);
+comp_18=`  light += (stars.r - stars.b)*float3(0.26, 0.56, 1.0)*(2.32 + q1);
+comp_19=`  light += stars.b*float3(1.0, 0.31, 0.058)*(2.45 + q3);
+comp_20=`  light += stars.g*float3(0.48, 0.72, 1.0)*(1.37 + q4);
+comp_21=`  ret = 1.0 - exp(-light);
+comp_22=`}

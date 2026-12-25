@@ -1,0 +1,199 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.000000
+fDecay=1.000000
+fWaveAlpha=0.000000
+bTexWrap=0
+bDarkenCenter=0
+b1ed=0.000000
+nMotionVectorsX=0.000000
+nMotionVectorsY=0.000000
+mv_a=0.000000
+ob_size=0.000000
+ib_size=0.000000
+fZoomExponent=1.000000
+zoom=1.000000
+warp=0.000000
+per_frame_1=dt = 1/max(1, fps);
+per_frame_2=age = age + dt;
+per_frame_3=kick = max(kick*exp(-9*dt), min(1, max(0, bass - 1.08)*1.45));
+per_frame_4=snare = max(snare*exp(-7*dt), min(1, max(0, mid - 1.12)*1.6));
+per_frame_5=air = max(air*exp(-13*dt), min(1, max(0, treb - 0.92)*1.2));
+per_frame_6=q1 = kick;
+per_frame_7=q2 = min(1, max(0, bass_att*0.64));
+per_frame_8=q3 = snare;
+per_frame_9=q4 = air;
+per_frame_10=q5 = age;
+per_frame_11=q6 = dt*60;
+per_frame_12=q7 = min(1, max(0, (age - 0.08)*10));
+per_frame_13=wait = wait + dt;
+per_frame_14=hit = above(q1, 0.38)*above(wait, 0.3);
+per_frame_15=wait = if(hit, 0, wait);
+per_frame_16=// A kick sends a wave down the cloth. Bass folds it deeper.
+per_frame_17=force = if(hit, 0.35 + 0.65*q1, force);
+per_frame_18=q14 = force*exp(-1.4*wait)*min(1, wait*14);
+per_frame_19=q15 = -1.5 + 3.4*wait;
+per_frame_20=rate = 0.16 + 0.17*q2 + 0.25*q3;
+per_frame_21=flow = flow + dt*rate;
+per_frame_22=fold = fold + (0.25 + 0.75*q2 - fold)*min(1, dt*2.5);
+per_frame_23=fold = if(below(age, 0.03), 0.6, fold);
+per_frame_24=gloss = gloss + (q3 - gloss)*min(1, dt*14);
+per_frame_25=q8 = flow;
+per_frame_26=q9 = rate;
+per_frame_27=q10 = fold;
+per_frame_28=q11 = gloss;
+per_frame_29=q32 = time;
+per_pixel_1=dx = -0.0011 + 0.0006*sin(7*y + q8*3);
+per_pixel_2=dy = -0.0006 + 0.0006*cos(8*x - q8*3);
+warp_1=`float hash(float2 cell)
+warp_2=`{
+warp_3=`  return frac(sin(dot(cell, float2(127.1, 311.7)))*43758.5453);
+warp_4=`}
+warp_5=`shader_body
+warp_6=`{
+warp_7=`  // q1..q4 follow kick, bass, snare and treble. q5 counts seconds and q6 counts 60 Hz steps.
+warp_8=`  // q7 rejects inherited pixels for 80 ms, then brings feedback up over 100 ms.
+warp_9=`  // Gold dust comes loose with the highs and drifts off with the mesh.
+warp_10=`  float2 p = (uv_orig - 0.5)*aspect.xy/min(aspect.x, aspect.y);
+warp_11=`  float2 field = p*26.0;
+warp_12=`  float2 cell = floor(field);
+warp_13=`  float beat = floor(q5*9.0);
+warp_14=`  float dice = hash(cell + beat*3.7);
+warp_15=`  float2 away = frac(field) - 0.5 - 0.6*(float2(hash(cell + beat + 17.0), hash(cell + beat + 29.0)) - 0.5);
+warp_16=`  float size = max(0.022, 26.0*1.1*texsize.w);
+warp_17=`  float mote = exp(-dot(away, away)/(size*size))*step(0.988 - 0.05*q4, dice);
+warp_18=`  float3 fresh = float3(mote*(0.35 + 0.65*q4), 0.0, 0.0);
+warp_19=`  float3 old = GetPixel(uv)*pow(0.955, q6) - 0.0021;
+warp_20=`  ret = max(fresh, old*q7);
+warp_21=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`  // The engine shows moments between two ticks. Carry the cloth along so it glides there too.
+comp_4=`  float lag = clamp(time - q32, -0.034, 0.0);
+comp_5=`  float flow = q8 + lag*q9;
+comp_6=`  float front = q15 + lag*3.4;
+comp_7=`  float2 p = (uv - 0.5)*aspect.xy/min(aspect.x, aspect.y);
+comp_8=`  // The ribbons run up across the picture.
+comp_9=`  float2 q = float2(p.x*0.914 - p.y*0.406, p.y*0.914 + p.x*0.406);
+comp_10=`  float pixel = texsize.w;
+comp_11=`  float3 light = float3(0.0, 0.0, 0.0);
+comp_12=`  float left = 1.0;
+comp_13=`  float shade = 1.0;
+comp_14=`  for (int i = 0; i < 5; i++) {
+comp_15=`    if (left > 0.01) {
+comp_16=`      float n = float(i);
+comp_17=`      float x = q.x*(1.0 + 0.10*n) + n*2.7;
+comp_18=`      float pulse = exp(-(q.x - front + 0.12*n)*(q.x - front + 0.12*n)*16.0)*q14;
+comp_19=`      float home = 0.10*sin(n*2.4 + 0.6) + (n - 2.0)*0.13*((i == 1 || i == 3) ? -1.0 : 1.0);
+comp_20=`      float middle = home + 0.105*sin(x*1.9 + flow*(1.6 + 0.2*n)) + 0.045*sin(x*4.3 - flow*2.3 + n) + 0.05*pulse*sin((q.x - front)*22.0);
+comp_21=`      float tilt = 0.75*sin(x*1.25 - flow*1.3 + n*1.9) + 0.5*sin(x*2.3 + flow*0.9 + n);
+comp_22=`      float phase = 1.7*sin(x*1.05 + flow*1.1 + n*2.3) + 1.1*x - flow*0.8;
+comp_23=`      float wide = 0.17 + 0.02*sin(n*5.0);
+comp_24=`      float curl = 0.30 + 0.38*q10 + 0.5*pulse;
+comp_25=`      float ct = cos(tilt);
+comp_26=`      float st = sin(tilt);
+comp_27=`      // The cross-section is a curve y(v), z(v). Every place it meets this pixel is a layer of cloth.
+comp_28=`      float want = (q.y - middle)/wide;
+comp_29=`      float low = 9.0;
+comp_30=`      float high = -9.0;
+comp_31=`      float2 best = float2(0.0, -9.0);
+comp_32=`      float2 next = float2(0.0, -9.0);
+comp_33=`      float v0 = -1.0;
+comp_34=`      float y0 = -ct + curl*sin(-3.4 + phase) - want;
+comp_35=`      low = y0;
+comp_36=`      high = y0;
+comp_37=`      for (int j = 1; j <= 16; j++) {
+comp_38=`        float v1 = -1.0 + 0.125*float(j);
+comp_39=`        float y1 = v1*ct + curl*sin(3.4*v1 + phase) - want;
+comp_40=`        low = min(low, y1);
+comp_41=`        high = max(high, y1);
+comp_42=`        if (y0*y1 <= 0.0) {
+comp_43=`          float v = v0 + (v1 - v0)*y0/(y0 - y1 + 0.0000001);
+comp_44=`          float f = v*ct + curl*sin(3.4*v + phase) - want;
+comp_45=`          float g = ct + curl*3.4*cos(3.4*v + phase);
+comp_46=`          v = clamp(v - f/((abs(g) > 0.25) ? g : 9999.0), v0, v1);
+comp_47=`          float z = v*st + curl*cos(3.4*v + phase);
+comp_48=`          if (z > best.y) {
+comp_49=`            next = best;
+comp_50=`            best = float2(v, z);
+comp_51=`          } else if (z > next.y) {
+comp_52=`            next = float2(v, z);
+comp_53=`          }
+comp_54=`        }
+comp_55=`        v0 = v1;
+comp_56=`        y0 = y1;
+comp_57=`      }
+comp_58=`      float3 mine = float3(0.0, 0.0, 0.0);
+comp_59=`      float clear = 1.0;
+comp_60=`      for (int k = 0; k < 2; k++) {
+comp_61=`        float2 layer = (k == 0) ? best : next;
+comp_62=`        if (layer.y > -5.0) {
+comp_63=`          float v = layer.x;
+comp_64=`          float a = 3.4*v + phase;
+comp_65=`          float dy = ct + curl*3.4*cos(a);
+comp_66=`          float dz = st - curl*3.4*sin(a);
+comp_67=`          float bend = abs(curl*11.56*sin(a)) + 0.4;
+comp_68=`          float size = sqrt(dy*dy + dz*dz + 0.0001);
+comp_69=`          float edge = (1.0 - abs(v))*abs(dy)*wide/pixel;
+comp_70=`          float turn = dy*dy/(2.0*bend)*wide/pixel;
+comp_71=`          float cover = smoothstep(0.3, 2.0, edge)*smoothstep(0.5, 3.0, turn);
+comp_72=`          float side = (dy > 0.0) ? 1.0 : -1.0;
+comp_73=`          // Normal: the cross-section turned by a quarter, leaned along the ribbon by its own slope.
+comp_74=`          float lean = 0.34*cos(x*1.9 + flow*(1.6 + 0.2*n)) + 0.30*cos(x*2.3 + flow*0.9 + n)*v + 1.1*pulse*cos((q.x - front)*22.0);
+comp_75=`          float3 normal = normalize(float3(-lean, -dz/size*side, abs(dy)/size + 0.03));
+comp_76=`          // Threads across and along. They fade out before they become finer than three pixels.
+comp_77=`          float warpLines = 150.0;
+comp_78=`          float weftLines = 230.0;
+comp_79=`          float warpFade = smoothstep(2.4, 5.0, abs(dy)*wide/(warpLines*0.5*pixel));
+comp_80=`          float weftFade = smoothstep(2.4, 5.0, 1.0/(weftLines*pixel));
+comp_81=`          float threads = 0.5 + 0.5*sin(v*warpLines*6.2831853*0.5);
+comp_82=`          float cross1 = 0.5 + 0.5*sin(x*weftLines*6.2831853 + 3.14159*floor(v*warpLines*0.5));
+comp_83=`          float weave = 1.0 - 0.30*warpFade*threads - 0.16*weftFade*cross1;
+comp_84=`          // Broad pleats keep some life in the wide faces.
+comp_85=`          float pleat = 0.06*sin(v*19.0 + 2.0*sin(x*3.0 + flow)) + 0.03*sin(v*47.0 - x*4.0);
+comp_86=`          normal = normalize(normal + float3(0.0, pleat*2.2, 0.0));
+comp_87=`          float3 lampA = normalize(float3(-0.35, -0.62, 0.60));
+comp_88=`          float3 lampB = normalize(float3(0.55, 0.50, 0.42));
+comp_89=`          float key = saturate(dot(normal, lampA));
+comp_90=`          float fill = saturate(dot(normal, lampB));
+comp_91=`          // Silk shines in bands across the thread.
+comp_92=`          float ha = normal.y + 0.36 + 0.25*normal.x;
+comp_93=`          float hb = normal.y - 0.42 - 0.35*normal.x;
+comp_94=`          float sheen = exp(-ha*ha*26.0)*(0.75 + 0.6*q11) + 0.30*exp(-hb*hb*40.0);
+comp_95=`          float glint = exp(-ha*ha*330.0);
+comp_96=`          float gold = step(0.0, side*((i == 1 || i == 4) ? -1.0 : 1.0));
+comp_97=`          float3 cloth = lerp(float3(0.44, 0.012, 0.050), float3(0.86, 0.40, 0.075), gold);
+comp_98=`          float3 shine = lerp(float3(1.0, 0.16, 0.17), float3(1.0, 0.70, 0.30), gold);
+comp_99=`          float deep = smoothstep(-1.3, 0.7, layer.y);
+comp_100=`          float hem = smoothstep(0.955, 0.965, abs(v))*0.6;
+comp_101=`          float3 lit = cloth*(0.025 + 0.42*key*key + 0.12*fill)*(0.20 + 0.80*deep);
+comp_102=`          lit += shine*(sheen*0.62 + glint*0.45)*(0.25 + 0.75*deep);
+comp_103=`          lit *= weave*(1.0 + hem)*(1.0 + 0.5*pulse);
+comp_104=`          if (k == 1) {
+comp_105=`            // The upper fold keeps the light from the lower one.
+comp_106=`            lit *= 0.35;
+comp_107=`          }
+comp_108=`          mine += clear*cover*lit;
+comp_109=`          clear *= 1.0 - cover;
+comp_110=`        }
+comp_111=`      }
+comp_112=`      light += left*mine*shade;
+comp_113=`      // Shadow on everything behind, thrown down and to the right.
+comp_114=`      float drop = max(max(low + 0.22, -high - 0.22), 0.0)*wide;
+comp_115=`      left *= clear;
+comp_116=`      shade *= 1.0 - 0.86*exp(-drop*13.0);
+comp_117=`      shade = max(shade, 0.03);
+comp_118=`    }
+comp_119=`  }
+comp_120=`  float3 dark = float3(0.030, 0.0025, 0.008)*(0.4 + 1.2*tex2D(sampler_noise_hq, p*0.07 + flow*0.01).x);
+comp_121=`  light += left*dark*(0.3 + 0.7*shade);
+comp_122=`  float3 dust = GetPixel(uv);
+comp_123=`  float3 halo = GetBlur1(uv);
+comp_124=`  light += float3(1.0, 0.66, 0.26)*(dust.r*0.9 + halo.r*0.9);
+comp_125=`  light *= 1.0 - 0.42*smoothstep(0.40, 1.05, length(p));
+comp_126=`  ret = 1.0 - exp(-light*1.75);
+comp_127=`}

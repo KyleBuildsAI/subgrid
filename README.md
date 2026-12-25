@@ -1,0 +1,104 @@
+# SUBGRID
+
+A Windows music player built for showing off bass music. It plays your local files (MP3, WAV, FLAC, OGG, Opus, M4A/AAC) through a DJ-style deck and drives real-time 3D visuals from the track itself: the beat grid, kicks, snares and drops are found when the track loads, so the visuals hit on time instead of guessing from the speakers.
+
+Look and feel: acid lime on black, poster typography, glowing hardware knobs. Four colour themes (Acid, Ice, Magma, UV).
+
+## What it does
+
+- **Deck**: play/pause, previous/next, cue, seek on the waveform, 3-band DJ EQ (down to a kill), bipolar low-pass / high-pass filter, tempo-synced delay (1/4, 1/8, 1/8T, 1/16, 3/16), reverb, master volume with a safety limiter.
+- **Track analysis** (in a background worker, about half a second per track): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP and the correction is remembered per file.
+- **Waveform**: band-coloured overview with bar ticks, phrase numbers and DROP markers.
+- **Stage mode** (F or double-click the visuals): the visuals fullscreen and nothing else. P still opens the list. The output window keeps the `#001 ▷ Title ◁` overlay.
+- **Output window**: a clean, frameless visuals window for a second screen, projector or OBS (use OBS *Window Capture* on "SUBGRID Output"). Double-click it for fullscreen on whichever screen it is on.
+- **Open with**: the installer registers SUBGRID for audio files, so you can right-click a track and choose *Open with → SUBGRID* (tick *Always use this app* if you want it as the default). Files dropped onto the window or the `.exe` are added too. The queue, volume, theme and visual are remembered between sessions.
+
+## Visuals
+
+One list holds sixteen 3D scenes (MAGNETIC, ORBIT, GRID, PULSE, TUNNEL, LASERS, SWARM, CHROME, CITY, SINGULARITY, SHARDS, TEMPEST, STACKS, MONOLITH, FRACTAL and REACTOR), twenty-three built-in MilkDrop presets and the presets in your folder. Press **Right** for the visual named in **NEXT**, **Left** to go back, or **P** to search the list.
+
+**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for changes about every 25, 12 or 6 seconds. **MIX** draws from everything, MilkDrop or 3D scenes. **LOCK** holds the current picture until you release it.
+
+The next visual warms up out of sight. Transitions follow the energy of the music, from slow dissolves to shock waves. The arrows whip between visuals. Picking from the list zooms into your choice.
+
+## Install
+
+Download one of the two builds from the [releases page](https://github.com/KyleBuildsAI/subgrid/releases):
+
+| File | Use |
+|---|---|
+| `SUBGRID-Setup-<version>.exe` | Installer. Adds Start menu and desktop shortcuts and the *Open with* entries. Per-user, no admin needed. |
+| `SUBGRID-<version>-portable.exe` | Single file, no install. Use *Open with → Choose another app → Browse* to point audio files at it. |
+
+The builds are not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time. Choose *More info → Run anyway*.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| F, F11, double-click visuals | Stage mode (Esc to leave) |
+| Left / Right | Back / next visual |
+| Shift + Left / Right | Seek 5 seconds back / forward |
+| `,` / `.` | Previous / next visual in list order |
+| 1 to 8 | Pick one of the first eight 3D scenes |
+| 9 | Return to the last MilkDrop preset |
+| `[` / `]` | Previous / next scene, including MilkDrop |
+| A / L | Toggle AUTO / LOCK |
+| P | Open the visual list |
+| Up / Down, Enter | Move through the list, show the selection |
+| T | Tap tempo (tap on the downbeat) |
+| PgUp / PgDn | Previous / next track |
+| Delete | Remove selected track |
+| Ctrl+O | Add files |
+
+Left and Right work in stage mode and the output window too. Text fields and range sliders keep the arrows. In the list, an empty search field lets them through. The output window also accepts A, L and Space.
+
+Drag a knob up or down (Shift for fine control), turn the mouse wheel, or press Up or Down while focused. Double-click to reset.
+
+If hits look early on your speakers (Bluetooth adds delay), raise **Visual sync** in the colour menu.
+
+## Develop
+
+Requires Node.js 22 or newer on Windows.
+
+```bash
+npm install
+npm run dev            # Vite + Electron with hot reload
+npm test               # analysis unit tests (synthetic 174 / 140 / 128 BPM tracks)
+npm run typecheck
+npm run build          # production renderer into dist/
+npm run dist           # icon + build + Windows installer and portable exe into release/
+npm run test-audio     # writes synthetic test tracks to test-audio/
+npm run smoke          # end-to-end run of the built app, muted: every scene, stage, output window
+npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
+```
+
+The smoke test writes screenshots, `report.json` and the full renderer console to `.scratch/smoke-out/` and fails on any console error or warning.
+
+### Layout
+
+```
+electron/   main process (windows, app:// protocol, file access, Open-with) and sandboxed preload
+src/audio/  playback graph, offline analysis (pure functions + worker), live feature extraction
+src/viz/    renderer, post-processing, scenes
+src/ui/     knobs, waveform, queue, HUD, icons
+src/app/    operator window, output window, platform bridge, saved settings
+tests/      analysis tests and the synthetic track generator
+scripts/    dev runner, icon, test audio, smoke test
+docs/design design documents
+```
+
+## Limits
+
+- Analysis has been tested on synthetic patterns, not yet on a library of real releases. If a BPM or bar phase is off, fix it with ½, ×2 or TAP.
+- Single deck: no crossfading or beat-matched mixing between two tracks yet.
+- No video export; record the output window with OBS instead.
+- Mixes longer than 30 minutes get live (not offline) beat detection.
+- AIFF and ALAC are not supported by the built-in decoder.
+
+## Licence
+
+SUBGRID is released under the [MIT licence](LICENSE). It contains third-party software and fonts, among them a modified copy of the MilkDrop engine [butterchurn](https://github.com/jberg/butterchurn), three.js, Electron and the Tektur and Barlow fonts. Their licences are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+The twenty-three built-in MilkDrop presets were written for SUBGRID. The app reads presets from your own folder in place and does not copy or upload them.

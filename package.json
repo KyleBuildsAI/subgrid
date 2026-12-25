@@ -1,0 +1,49 @@
+{
+  "name": "subgrid",
+  "productName": "SUBGRID",
+  "version": "0.2.0-beta.6",
+  "description": "Bass-music player for Windows with beat-reactive 3D visuals and a clean stage output.",
+  "author": "KyleBuildsAI",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "test-audio": "node scripts/make-test-audio.mjs",
+    "icon": "node scripts/make-icon.mjs",
+    "start": "electron .",
+    "smoke": "node scripts/smoke.mjs",
+    "milk:builtin": "node scripts/milk-build-builtin.mjs",
+    "preset:shots": "node scripts/preset-shots.mjs",
+    "milk:sweep": "node scripts/milk-sweep.mjs",
+    "stage:strips": "node scripts/stage-strips.mjs",
+    "stage:cost": "node scripts/stage-cost.mjs",
+    "stage:blocks": "node scripts/stage-blocks.mjs",
+    "scene:shots": "node scripts/scene-shots.mjs",
+    "notices": "node scripts/third-party-notices.mjs",
+    "dist": "npm run icon && npm run notices && npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "hlslparser-js": "0.1.1",
+    "milkdrop-preset-utils": "0.2.1",
+    "music-metadata": "12.5.0"
+  },
+  "devDependencies": {
+    "@assemblyscript/loader": "0.17.14",
+    "@fontsource-variable/tektur": "5.3.0",
+    "@fontsource/barlow": "5.3.0",
+    "@fontsource/barlow-semi-condensed": "5.3.0",
+    "@resvg/resvg-js": "2.6.2",
+    "@types/three": "0.184.1",
+    "electron": "45.3.3",
+    "electron-builder": "26.18.0",
+    "three": "0.184.0",
+    "typescript": "~5.9.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "preset": {
+    "version": 2,
+    "baseVals": {
+      "rating": 5,
+      "gammaadj": 1,
+      "decay": 1,
+      "wave_a": 0,
+      "wrap": 0,
+      "b1ed": 0,
+      "mv_x": 0,
+      "mv_y": 0,
+      "mv_a": 0,
+      "ob_size": 0,
+      "ib_size": 0,
+      "warp": 0
+    },
+    "init_eqs_eel": "",
+    "frame_eqs_eel": "dt = 1/max(1, fps);\nage = age + dt;\nkick = max(kick*exp(-9*dt), min(1, max(0, bass - 1.08)*1.45));\nsnare = max(snare*exp(-7*dt), min(1, max(0, mid - 1.12)*1.6));\nair = max(air*exp(-13*dt), min(1, max(0, treb - 0.92)*1.2));\nq1 = kick;\nq2 = min(1, max(0, bass_att*0.64));\nq3 = snare;\nq4 = air;\nq5 = age;\nq6 = dt*60;\nq7 = min(1, max(0, (age - 0.08)*10));\ngrowth = growth + (0.17 + 0.14*q2 + 0.26*q3)*dt;\nsince = since + dt;\nonset = above(bass, 1.30)*above(bass - bass_att, 0.40 + 0.08*above(since, 1.30));\nhit = onset*above(2.3*bass + 0.5, mid)*above(2.6*bass, treb)*above(since, 0.19);\nflood = hit*above(since, 1.30);\nsince = if(hit, 0, since);\nfirst = below(age, 1.5*dt);\nlaunch = min(1, hit + first + above(reach, 1.06));\necho = if(launch, reach, min(1.6, echo + dt*tailrate));\ntailrate = if(launch, pace, tailrate);\ntailgain = if(launch, vigor, tailgain);\npace = if(launch, if(flood, 3.75, if(hit, 1.09 + 0.26*q1, if(first, 1.05, 0.48))), pace);\nvigor = if(launch, if(flood, 1.38, if(hit, 0.94 + 0.12*q1, 0.86)), vigor);\nreach = if(launch, 0, reach + dt*pace);\nq8 = growth;\nq9 = reach;\nq10 = vigor;\nq11 = echo;\nq12 = tailgain;\nq13 = pace;\nzoom = 1.0008 + 0.002*q1;",
+    "pixel_eqs_eel": "dx = 0.00039*sin(16*y + 2.4*q8) + 0.00021*cos(23*x - 2*q8);\ndy = 0.00036*cos(13*x - 2.2*q8) - 0.00019*sin(26*y + 2*q8);\nrot = 0.0014*sin(5*rad - q8);",
+    "shapes": [
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": ""
+      }
+    ],
+    "waves": [
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      },
+      {
+        "baseVals": {},
+        "init_eqs_eel": "",
+        "frame_eqs_eel": "",
+        "point_eqs_eel": ""
+      }
+    ],
+    "warp": "vec2 matrix_row0(mat2 m, int i) { return vec2( m[0][i], m[1][i] ); }\nvec3 matrix_row0(mat3 m, int i) { return vec3( m[0][i], m[1][i], m[2][i] ); }\nvec4 matrix_row0(mat4 m, int i) { return vec4( m[0][i], m[1][i], m[2][i], m[3][i] ); }\nvec2  m_scalar_swizzle20(float x) { return  vec2(x, x); }\nivec2 m_scalar_swizzle20(int   x) { return ivec2(x, x); }\nvec3  m_scalar_swizzle30(float x) { return  vec3(x, x, x); }\nivec3 m_scalar_swizzle30(int   x) { return ivec3(x, x, x); }\nvec4  m_scalar_swizzle40(float x) { return  vec4(x, x, x, x); }\nivec4 m_scalar_swizzle40(int   x) { return ivec4(x, x, x, x); }\nuvec2 m_scalar_swizzle20(uint  x) { return uvec2(x, x); }\nuvec3 m_scalar_swizzle30(uint  x) { return uvec3(x, x, x); }\nuvec4 m_scalar_swizzle40(uint  x) { return uvec4(x, x, x, x); }\nvec2 bvecTernary0(bvec2 cond, vec2 trueExpr, vec2 falseExpr) { vec2 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; return ret; }\nvec3 bvecTernary0(bvec3 cond, vec3 trueExpr, vec3 falseExpr) { vec3 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; return ret; }\nvec4 bvecTernary0(bvec4 cond, vec4 trueExpr, vec4 falseExpr) { vec4 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; ret.w = cond.w ? trueExpr.w : falseExpr.w; return ret; }\nfloat progress;\nfloat _md_rad;\nfloat _md_ang;\nvec2 _md_uv_orig;\nvec3 _md_hue_shader;\nvec3 md_refract(vec3 i, vec3 n, float eta) {\n    float d = float( dot(n, i) );\n    float k = float( (1.000000 - ((eta * eta) * (1.000000 - (d * d)))) );\n    vec3 r = vec3( vec3(0.000000, 0.000000, 0.000000) );\n    if ((k >= 0.000000)) {\n        (r = ((vec3 (eta) * i) - (vec3 (((eta * d) + sqrt(k))) * n)));\n    }\n    return r;\n}\nvec3 md_faceforward(vec3 n, vec3 i, vec3 ng) {\n    vec3 r = vec3( n );\n    if ((dot(ng, i) >= 0.000000)) {\n        (r = (-n));\n    }\n    return r;\n}\nvec4 main_shader_sentinel(vec2 uv) {\n    vec3 ret;\n    vec2 p = vec2( ((_md_uv_orig - vec2 (0.500000)) * (aspect).xy) );\n    float radius = float( ((2.000000 * length(p)) / length((aspect).xy)) );\n    float core = float( (1.000000 - smoothstep(0.080000, 0.670000, radius)) );\n    vec2 drift = vec2( vec2((q8 * 0.022000), ((-q8) * 0.016000)) );\n    vec2 bed = vec2( (p * vec2 ((1.000000 - (0.380000 * core)))) );\n    vec3 water = vec3( (texture(sampler_noise_hq, ((bed * vec2 (0.210000)) + drift))).rgb );\n    vec3 grain = vec3( (texture(sampler_noise_hq, (((bed * vec2 (0.710000)) - drift) + (vec2 (0.061000) * (water).yz)))).rgb );\n    vec3 buds = vec3( (texture(sampler_noise_mq, (((bed * vec2 (0.970000)) + (vec2 (0.047000) * (water).xy)) + drift))).rgb );\n    float rough = float( (((0.135000 * ((water).x - 0.500000)) + (0.055000 * ((grain).y - 0.500000))) + (0.024000 * ((buds).b - 0.500000))) );\n    float path = float( (radius + (smoothstep(0.000000, 0.180000, radius) * rough)) );\n    float width = float( ((0.061000 + (0.031000 * (grain).z)) + (0.044000 * smoothstep(1.550000, 3.200000, q13))) );\n    float head = float( ((path - q9) / width) );\n    float tail = float( ((path - q11) / 0.074000) );\n    float tide = float( max((q10 * exp(((-head) * head))), (q12 * exp(((-tail) * tail)))) );\n    float scour = float( max((q10 * exp((((-2.000000) * (head - 1.180000)) * (head - 1.180000)))), (q12 * exp((((-2.000000) * (tail - 1.180000)) * (tail - 1.180000))))) );\n    float nursery = float( (exp((((-radius) * radius) * 93.000000)) * ((0.610000 + (0.180000 * cos(((10.000000 * radius) - (2.300000 * q8))))) + (0.320000 * q1))) );\n    float crest = float( clamp((tide + nursery), 0.0, 1.0) );\n    vec3 field = vec3( (texture(sampler_main, uv)).xyz );\n    float small = float( ((((texture(sampler_blur1, uv)).xyz * vec3 (scale1)) + vec3 (bias1))).r );\n    float medium = float( ((((texture(sampler_blur2, uv)).xyz * vec3 (scale2)) + vec3 (bias2))).r );\n    float large = float( ((((texture(sampler_blur3, uv)).xyz * vec3 (scale3)) + vec3 (bias3))).r );\n    float nearMean = float( mix(small, medium, (0.540000 * core)) );\n    float farMean = float( mix(medium, large, (0.920000 * core)) );\n    float food = float( smoothstep(0.280000, 0.700000, ((0.590000 * (water).g) + (0.410000 * (grain).r))) );\n    float seed = float( smoothstep(0.450000, 0.870000, ((buds).x + (0.150000 * ((water).b - 0.500000)))) );\n    float target = float( ((0.085000 + (food * 0.330000)) + (crest * (0.210000 + (0.100000 * q2)))) );\n    float reaction = float( (((1.510000 * (nearMean - farMean)) + (0.560000 * (nearMean - (field).r))) + (0.570000 * (target - farMean))) );\n    float feed = float( (((crest * seed) * (0.220000 + (0.480000 * food))) + ((0.028000 * seed) * food)) );\n    float change = float( ((((0.270000 * reaction) + feed) - ((0.540000 * scour) * (field).r)) - (0.031000 * (1.000000 - food))) );\n    float density = float( mix((seed * (0.280000 + (0.720000 * food))), clamp(((field).r + (q6 * change)), 0.0, 1.0), q7) );\n    float birth = float( clamp(((crest * (0.780000 + (0.330000 * (grain).b))) + (0.290000 * max(0.000000, change))), 0.0, 1.0) );\n    float youth = float( max(birth, (((q7 * (field).g) * pow(0.943000, q6)) - 0.002100)) );\n    float glow = float( ((density * smoothstep(0.390000, 0.980000, youth)) * (0.620000 + (0.380000 * (grain).z))) );\n    (ret = vec3(density, youth, glow));\n    return vec4(ret, 1.000000);\n}\n shader_body {\n_md_rad = rad;\n_md_ang = ang;\n_md_uv_orig = uv_orig;\n_md_hue_shader = vec3(1.0);\nprogress = 0.0;\nvec4 result = main_shader_sentinel(uv);\nret = result.rgb;\n}",
+    "comp": "vec2 matrix_row0(mat2 m, int i) { return vec2( m[0][i], m[1][i] ); }\nvec3 matrix_row0(mat3 m, int i) { return vec3( m[0][i], m[1][i], m[2][i] ); }\nvec4 matrix_row0(mat4 m, int i) { return vec4( m[0][i], m[1][i], m[2][i], m[3][i] ); }\nvec2  m_scalar_swizzle20(float x) { return  vec2(x, x); }\nivec2 m_scalar_swizzle20(int   x) { return ivec2(x, x); }\nvec3  m_scalar_swizzle30(float x) { return  vec3(x, x, x); }\nivec3 m_scalar_swizzle30(int   x) { return ivec3(x, x, x); }\nvec4  m_scalar_swizzle40(float x) { return  vec4(x, x, x, x); }\nivec4 m_scalar_swizzle40(int   x) { return ivec4(x, x, x, x); }\nuvec2 m_scalar_swizzle20(uint  x) { return uvec2(x, x); }\nuvec3 m_scalar_swizzle30(uint  x) { return uvec3(x, x, x); }\nuvec4 m_scalar_swizzle40(uint  x) { return uvec4(x, x, x, x); }\nvec2 bvecTernary0(bvec2 cond, vec2 trueExpr, vec2 falseExpr) { vec2 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; return ret; }\nvec3 bvecTernary0(bvec3 cond, vec3 trueExpr, vec3 falseExpr) { vec3 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; return ret; }\nvec4 bvecTernary0(bvec4 cond, vec4 trueExpr, vec4 falseExpr) { vec4 ret; ret.x = cond.x ? trueExpr.x : falseExpr.x; ret.y = cond.y ? trueExpr.y : falseExpr.y; ret.z = cond.z ? trueExpr.z : falseExpr.z; ret.w = cond.w ? trueExpr.w : falseExpr.w; return ret; }\nfloat progress;\nfloat decay;\nfloat _md_rad;\nfloat _md_ang;\nvec2 _md_uv_orig;\nvec3 _md_hue_shader;\nvec3 md_refract(vec3 i, vec3 n, float eta) {\n    float d = float( dot(n, i) );\n    float k = float( (1.000000 - ((eta * eta) * (1.000000 - (d * d)))) );\n    vec3 r = vec3( vec3(0.000000, 0.000000, 0.000000) );\n    if ((k >= 0.000000)) {\n        (r = ((vec3 (eta) * i) - (vec3 (((eta * d) + sqrt(k))) * n)));\n    }\n    return r;\n}\nvec3 md_faceforward(vec3 n, vec3 i, vec3 ng) {\n    vec3 r = vec3( n );\n    if ((dot(ng, i) >= 0.000000)) {\n        (r = (-n));\n    }\n    return r;\n}\nvec4 main_shader_sentinel(vec2 uv) {\n    vec3 ret;\n    vec3 field = vec3( (texture(sampler_main, uv)).xyz );\n    vec3 soft = vec3( (((texture(sampler_blur1, uv)).xyz * vec3 (scale1)) + vec3 (bias1)) );\n    vec3 cloud = vec3( (((texture(sampler_blur2, uv)).xyz * vec3 (scale2)) + vec3 (bias2)) );\n    vec3 wash = vec3( (((texture(sampler_blur3, uv)).xyz * vec3 (scale3)) + vec3 (bias3)) );\n    vec2 side = vec2( ((texsize).zw * vec2(5.000000, 3.200000)) );\n    float lightSide = float( (((((texture(sampler_blur1, (uv + side))).xyz * vec3 (scale1)) + vec3 (bias1))).r - ((((texture(sampler_blur1, (uv - side))).xyz * vec3 (scale1)) + vec3 (bias1))).r) );\n    float ridge = float( clamp(((0.540000 + (1.310000 * ((soft).r - (cloud).r))) + (0.620000 * lightSide)), 0.0, 1.0) );\n    float body = float( smoothstep(0.040000, 0.970000, (field).r) );\n    float youth = float( (field).g );\n    vec2 p = vec2( ((uv - vec2 (0.500000)) * (aspect).xy) );\n    vec3 flecks = vec3( (texture(sampler_noise_hq, ((p * vec2 (1.920000)) + vec2((q8 * 0.040000), 0.000000)))).rgb );\n    vec2 pearl = vec2( (texture(sampler_noise_mq, ((p * vec2 (4.300000)) + ((flecks).xy * vec2 (0.014000))))).rg );\n    float pin = float( (smoothstep(0.810000, 0.990000, (pearl).x) * smoothstep(0.610000, 0.970000, (pearl).y)) );\n    vec3 shadow = vec3( vec3(0.004000, 0.143000, 0.168000) );\n    vec3 purple = vec3( vec3(0.245000, 0.028000, 0.610000) );\n    vec3 magenta = vec3( vec3(0.940000, 0.025000, 0.380000) );\n    vec3 coral = vec3( vec3(1.000000, 0.124000, 0.062000) );\n    vec3 gold = vec3( vec3(1.000000, 0.740000, 0.270000) );\n    vec3 pigment = vec3( mix(shadow, purple, vec3 (smoothstep(0.045000, 0.350000, youth))) );\n    (pigment = mix(pigment, magenta, vec3 (smoothstep(0.300000, 0.620000, youth))));\n    (pigment = mix(pigment, coral, vec3 (smoothstep(0.560000, 0.840000, youth))));\n    float tips = float( smoothstep(0.770000, 1.070000, ((youth + (0.190000 * ((flecks).g - 0.500000))) + (0.120000 * (ridge - 0.540000)))) );\n    (pigment = mix(pigment, gold, vec3 ((tips * 0.920000))));\n    float pulse = float( ((0.790000 + (0.470000 * q1)) + (0.230000 * q3)) );\n    float pooled = float( (((0.750000 * (soft).r) + (0.250000 * (field).r)) - (0.560000 * (cloud).r)) );\n    float wet = float( (smoothstep(0.330000, 0.720000, (pooled + (0.190000 * lightSide))) * smoothstep(0.390000, 0.940000, (flecks).r)) );\n    float spark = float( (((pin * q4) * smoothstep(0.500000, 0.960000, ridge)) * smoothstep(0.320000, 0.740000, youth)) );\n    vec3 light = vec3( ((((pigment * vec3 (body)) * vec3 ((0.270000 + (0.780000 * ridge)))) * vec3 ((0.290000 + ((1.800000 * youth) * youth)))) * vec3 (pulse)) );\n    (light += ((((vec3(1.000000, 0.740000, 0.410000) * vec3 (((wet * 1.110000) + (spark * 3.600000)))) * vec3 (body)) * vec3 (youth)) * vec3 (youth)));\n    (light += ((coral * vec3 ((((0.330000 * (soft).b) + (0.430000 * (cloud).b)) + (0.430000 * (wash).b)))) * vec3 (pulse)));\n    (light += (((purple * vec3 ((soft).r)) * vec3 (youth)) * vec3 (0.130000)));\n    (ret = (vec3 (1.000000) - exp((-light))));\n    return vec4(ret, 1.000000);\n}\n shader_body {\n_md_rad = rad;\n_md_ang = ang;\n_md_uv_orig = uv_orig;\n_md_hue_shader = hue_shader;\nprogress = 0.0;\ndecay = 1.0;\nvec4 result = main_shader_sentinel(uv);\nret = result.rgb;\n}"
+  },
+  "flags": {
+    "hasWarpShader": true,
+    "hasCompShader": true,
+    "warpIgnoresMeshUv": false
+  },
+  "textures": []
+}

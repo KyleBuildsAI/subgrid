@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "queue": ["D:\\Music\\one.flac", "D:\\Music\\two.mp3"],
+  "current": 1,
+  "volume": 0.6,
+  "palette": "magma",
+  "scene": 4,
+  "autoScene": false,
+  "division": "1/16",
+  "avOffsetMs": 35,
+  "grids": { "D:\\Music\\one.flac": { "bpm": 174, "offset": 0.12, "downbeat": 2 } },
+  "visuals": {
+    "quality": { "motion": "classic", "maxHeight": 1440, "precision": "rgba8", "mesh": "ultra", "fxaa": true },
+    "fpsCap": 120
+  },
+  "milkPreset": "lib:0123456789abcdef",
+  "milkLock": true
+}

@@ -1,0 +1,623 @@
+/* SUBGRID — acid lime on black, poster type, glowing hardware controls. */
+
+:root {
+  --acid: #9dff1e;
+  --acid-rgb: 157, 255, 30;
+  --acid-hot: #e8ff9a;
+  --acid-deep: #2c4d00;
+
+  --bg: #050604;
+  --bg-1: #0a0c08;
+  --bg-2: #10130c;
+  --line: rgba(var(--acid-rgb), 0.14);
+  --line-strong: rgba(var(--acid-rgb), 0.38);
+
+  --metal-hi: #30322d;
+  --metal: #22241f;
+  --metal-lo: #161814;
+
+  --ink: #eef3e6;
+  --ink-val: #d3d9c8;
+  --ink-2: #a3a997;
+  --ink-label: #8d9382;
+  --ink-unit: #5d6355;
+  --ink-3: #5c6255;
+  --ink-on-acid: #071000;
+
+  /* Every recessed slot and LED hole of the control set. */
+  --groove: #020301;
+
+  /* The close button's light. It does not follow the palette. */
+  --warn: #ff4b33;
+  --warn-rgb: 255, 75, 51;
+  --warn-hot: #ffc9b8;
+
+  --glow-sm: 0 0 6px rgba(var(--acid-rgb), 0.55);
+  --glow: 0 0 10px rgba(var(--acid-rgb), 0.6), 0 0 26px rgba(var(--acid-rgb), 0.28);
+
+  --font-display: 'Tektur Variable', 'Tektur', 'Segoe UI', sans-serif;
+  --font-ui: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+  /* Regular-width face for values, labels and readouts on the deck. */
+  --font-ctl: 'Barlow', 'Bahnschrift', 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+
+  color-scheme: dark;
+}
+
+[data-theme='ice'] { --acid: #2ee6ff; --acid-rgb: 46, 230, 255; --acid-hot: #d2fbff; --acid-deep: #003a47; }
+/* In magma the accent is close to the close button's red, so there the warning leans towards pink. */
+[data-theme='magma'] { --acid: #ff5b1f; --acid-rgb: 255, 91, 31; --acid-hot: #ffd59a; --acid-deep: #4d1300; --warn: #ff2f6a; --warn-rgb: 255, 47, 106; --warn-hot: #ffc2d6; }
+[data-theme='uv'] { --acid: #b06bff; --acid-rgb: 176, 107, 255; --acid-hot: #f1dcff; --acid-deep: #2b0b55; }
+
+* { box-sizing: border-box; }
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* Keyboard focus: the hairline every control of the set shows (controls.css). */
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 1px solid rgba(var(--acid-rgb), 0.75);
+  outline-offset: 2px;
+}
+
+svg { display: block; }
+
+[hidden] { display: none !important; }
+
+.app {
+  display: grid;
+  height: 100vh;
+  grid-template-columns: 296px minmax(0, 1fr);
+  /* --deck-zoom is written on resize only (see fitDeck in operator-dom.ts). */
+  grid-template-rows: 46px minmax(0, 1fr) 92px calc(244px * var(--deck-zoom, 1));
+  grid-template-areas:
+    'top top'
+    'queue stage'
+    'wave wave'
+    'deck deck';
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(var(--acid-rgb), 0.05), transparent 60%),
+    var(--bg);
+}
+
+/* ---------- Top bar ---------- */
+
+/* A strip of the same metal as the deck; its buttons are in controls.css. */
+.topbar {
+  grid-area: top;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  /* Keeps the arrows clear of the buttons when a narrow window leaves no spare width. */
+  column-gap: 16px;
+  align-items: center;
+  padding: 0 14px;
+  border-bottom: 1px solid #000;
+  background:
+    radial-gradient(60% 260% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 70%),
+    linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 40%, var(--metal-lo) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  -webkit-app-region: drag;
+}
+
+.topbar:has(.window-buttons) { padding-right: 12px; }
+
+.topbar button,
+.topbar .menu { -webkit-app-region: no-drag; }
+
+.top-left,
+.top-right { display: flex; gap: 12px; align-items: center; }
+.top-right { justify-content: flex-end; }
+/* The light round the last window button reaches 8 px past its cap. The group takes that room out of the bar's own
+   padding, so nothing of it lies outside its box; the column it stands in, and with it the wordmark, stays where it is. */
+.top-right:has(.window-buttons) { margin-right: -8px; padding-right: 8px; }
+
+/* Beat arrows with the wordmark, after the poster's top row */
+.arrows {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.arrows .arrow {
+  width: 26px;
+  height: 18px;
+  color: rgba(238, 243, 230, 0.32);
+}
+
+.arrows .arrow.is-lit { color: var(--ink); filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.5)); }
+.arrows .arrow.outline.is-lit { color: var(--acid); filter: drop-shadow(0 0 6px rgba(var(--acid-rgb), 0.8)); }
+
+.wordmark {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 19px;
+  letter-spacing: 0.08em;
+  color: var(--acid);
+  text-shadow: 0 0 4px rgba(var(--acid-rgb), 0.35);
+  padding: 0 4px;
+  position: relative;
+}
+
+/* Beat glow: the word's wide shadow painted once on its own layer; BeatArrows writes its opacity. */
+.wordmark-glow {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  color: transparent;
+  text-shadow: 0 0 18px rgba(var(--acid-rgb), 0.85);
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+}
+
+/* ---------- Menu ---------- */
+
+.menu { position: relative; }
+
+/* A panel of the deck's metal, opaque: a backdrop blur over the visual canvas would be recomputed on every presented frame. */
+.menu-panel {
+  position: absolute;
+  right: 0;
+  top: 40px;
+  z-index: 50;
+  width: 262px;
+  padding: 16px;
+  border-radius: 14px;
+  font-family: var(--font-ctl);
+  cursor: default;
+  background:
+    radial-gradient(90% 50% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 70%),
+    linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 26%, var(--metal-lo) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.8), 0 18px 44px rgba(0, 0, 0, 0.65), 0 3px 8px rgba(0, 0, 0, 0.45);
+  display: none;
+}
+
+.menu.is-open .menu-panel { display: block; }
+
+.menu-title {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: #7b8171;
+  margin: 2px 0 12px;
+}
+
+.swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 18px; padding-top: 3px; }
+
+.swatch {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: var(--ink-label);
+}
+
+.swatch:hover { color: var(--ink-2); }
+.swatch.is-on { color: var(--ink); }
+
+.range-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; font-size: 11.5px; color: var(--ink-label); letter-spacing: 0.06em; }
+.range-row output { font-size: 12px; font-weight: 500; letter-spacing: 0.04em; color: var(--acid); font-variant-numeric: tabular-nums; }
+.range-row input { grid-column: 1 / -1; width: 100%; }
+.menu-note { font-size: 11px; line-height: 1.45; color: var(--ink-label); margin: 8px 0 0; letter-spacing: 0.02em; }
+
+/* ---------- Queue ---------- */
+
+.queue {
+  grid-area: queue;
+  display: grid;
+  /* One column that cannot grow past the queue's own width, whatever its rows hold. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--bg-1), var(--bg));
+  min-height: 0;
+}
+
+.queue-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 16px 16px 10px;
+}
+
+.queue-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.18em;
+}
+
+.queue-head span { font-size: 12px; color: var(--ink-2); letter-spacing: 0.08em; }
+
+/* Its scrollbar is drawn by the rules in controls.css (a groove with a rod of the caps' material). */
+.queue-list {
+  overflow-y: auto;
+  padding: 0 10px 10px;
+}
+
+/* The list fills its column, so a ring outside it would be hidden on three sides: it is drawn just inside. */
+.queue-list:focus-visible { outline-offset: -2px; }
+
+.track {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 10px 0 6px;
+  border-radius: 10px;
+  cursor: default;
+}
+
+.track:hover { background: var(--bg-2); }
+/* Selected: a key raised out of the list and lit from above, as the highlighted row of the preset list. Held, a plain
+   row goes dark under the finger and the key is pushed in. The playing row keeps its slab of accent colour. */
+.track.is-selected { background: var(--key-face); box-shadow: var(--key-edge); }
+.track.is-selected:not(.is-active):hover { background: var(--key-veil), var(--key-face); }
+.track:active { background: var(--row-in); box-shadow: var(--row-edge-in); }
+.track.is-selected:not(.is-active):active { background: var(--key-face-in); box-shadow: var(--key-edge-in); }
+
+.track-num {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.track-text { min-width: 0; }
+.track-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track-artist { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.04em; }
+.track-side { text-align: right; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; line-height: 1.35; }
+.track-side b { display: block; font-family: var(--font-display); font-weight: 600; font-size: 11px; color: var(--ink-3); letter-spacing: 0.06em; }
+.track.is-error .track-title { color: #ff7a6b; }
+
+.track.is-active { background: var(--acid); color: var(--ink-on-acid); }
+/* The playing row when it is also the selected one: a dark line round the slab. */
+.track.is-active.is-selected { box-shadow: inset 0 0 0 1.5px rgba(7, 16, 0, 0.55); }
+.track.is-active .track-num { background: var(--ink); color: #050505; border-radius: 6px; height: 34px; display: grid; place-items: center; }
+.track.is-active .track-artist,
+.track.is-active .track-side,
+.track.is-active .track-side b { color: rgba(7, 16, 0, 0.72); }
+
+/* The queue's buttons sit on a strip of the deck's metal. With 12 px at the sides and 10 px between them the three
+   caps fit the column, and their bezels end in one line with the rows of the list above (10 px in). */
+.queue-foot {
+  display: flex;
+  gap: 10px;
+  padding: 13px 12px 16px;
+  border-top: 1px solid #000;
+  background: linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 38%, var(--metal-lo) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* 11 px under the strip's upper edge: their light on the strip ends before the list begins. */
+.queue-foot .pill { flex: 1; --reach: 7px; }
+
+.queue-empty {
+  margin: 30px 10px;
+  padding: 22px 16px;
+  border: 1px dashed rgba(var(--acid-rgb), 0.3);
+  border-radius: 14px;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.queue-empty strong { display: block; font-family: var(--font-display); color: var(--acid); font-size: 16px; letter-spacing: 0.16em; margin-bottom: 6px; }
+
+/* ---------- Stage ---------- */
+
+.stage {
+  grid-area: stage;
+  position: relative;
+  overflow: hidden;
+  background: #030402;
+  min-height: 0;
+}
+
+.viz-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: rgba(var(--acid-rgb), 0.55);
+  border-style: solid;
+  border-width: 0;
+  pointer-events: none;
+}
+
+.corner.tl { top: 12px; left: 12px; border-top-width: 2px; border-left-width: 2px; }
+.corner.tr { top: 12px; right: 12px; border-top-width: 2px; border-right-width: 2px; }
+.corner.bl { bottom: 12px; left: 12px; border-bottom-width: 2px; border-left-width: 2px; }
+.corner.br { bottom: 12px; right: 12px; border-bottom-width: 2px; border-right-width: 2px; }
+
+/* ---------- HUD (operator stage, stage mode, output window) ---------- */
+
+.hud { position: absolute; inset: 0; pointer-events: none; }
+
+/* Above the tilted track banner, including a long artist and title. */
+.visual-name {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(130px, 17vh, 226px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 78%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.45em 1em;
+  background: rgba(5, 6, 4, 0.88);
+  border-bottom: 2px solid var(--acid);
+  color: var(--ink);
+  font: 600 clamp(15px, 1.3vw, 26px)/1.2 var(--font-display);
+  letter-spacing: 0.06em;
+  opacity: 0;
+}
+
+.hud-top {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  right: 0;
+  display: none;
+  justify-content: center;
+}
+
+.hud-top .arrows { gap: clamp(22px, 4vw, 70px); }
+.hud-top .arrow { width: clamp(28px, 3vw, 48px); height: clamp(20px, 2.2vw, 34px); }
+.hud-top .wordmark { font-size: clamp(18px, 1.8vw, 30px); }
+
+.np {
+  position: absolute;
+  left: clamp(18px, 3vw, 54px);
+  bottom: clamp(18px, 4vh, 54px);
+  transform: rotate(-2.5deg);
+  transform-origin: left bottom;
+  max-width: min(78%, 900px);
+  display: none;
+}
+
+.np.is-visible { display: block; }
+
+.np-row { display: flex; align-items: stretch; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+
+.np-num {
+  background: var(--ink);
+  color: #050505;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-stretch: 100%;
+  font-size: clamp(26px, 3.2vw, 58px);
+  line-height: 1;
+  padding: 0.22em 0.32em 0.16em;
+  letter-spacing: 0.02em;
+}
+
+.np-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+  background: var(--acid);
+  color: var(--ink-on-acid);
+  padding: 0 0.9em;
+  font-size: clamp(16px, 1.6vw, 28px);
+  font-weight: 600;
+  min-width: clamp(220px, 30vw, 560px);
+  /* Own stacking context, so the glow layer sits under the bar but over the track number. */
+  position: relative;
+  z-index: 0;
+}
+
+/* Kick glow around the title bar: painted once at full strength; Hud writes its opacity. */
+.np-glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-shadow: 0 0 40px rgba(var(--acid-rgb), 0.7);
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+}
+
+.np-bar .tri { width: 1.05em; height: 1.05em; flex: none; }
+.np-title { flex: 1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.np-meta {
+  margin-top: 10px;
+  font-family: var(--font-display);
+  font-size: clamp(11px, 0.9vw, 15px);
+  letter-spacing: 0.24em;
+  color: var(--ink-2);
+  text-transform: uppercase;
+}
+
+/* The scene dots, the tempo chip and the effect capsules are hardware: see controls.css. */
+.hud-chip { position: absolute; top: 16px; right: 18px; }
+.hud-chip b { color: var(--acid); font-weight: 500; }
+
+.drop-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.drop-hint-card { text-align: center; }
+
+.drop-hint h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(34px, 5vw, 76px);
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  text-shadow: 0 0 30px rgba(var(--acid-rgb), 0.35);
+}
+
+.drop-hint p { margin: 12px 0 0; color: var(--ink-2); letter-spacing: 0.2em; font-size: 13px; text-transform: uppercase; }
+.drop-hint .arrows { justify-content: center; margin-bottom: 18px; }
+.drop-hint .arrow { color: var(--acid); width: 34px; height: 24px; }
+
+.app.is-dragging .stage::after {
+  content: 'DROP TO ADD';
+  position: absolute;
+  inset: 14px;
+  border: 2px dashed var(--acid);
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 34px;
+  letter-spacing: 0.14em;
+  color: var(--acid);
+  background: rgba(var(--acid-rgb), 0.06);
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(10, 12, 8, 0.9);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  opacity: 0;
+  transition: opacity 200ms;
+  pointer-events: none;
+}
+
+.toast.is-visible { opacity: 1; }
+.toast.is-error { border-color: #ff7a6b; color: #ffb3a8; }
+
+/* ---------- Waveform ---------- */
+
+.wave {
+  grid-area: wave;
+  position: relative;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #070905, #040503);
+  cursor: pointer;
+}
+
+.wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* The drawing is static. What has not been played lies under a cover in the strip's own colours
+   at 70 %, which shows the drawing at 30 %; its left edge carries the playhead. WaveformView
+   moves the cover, so playback repaints nothing here. */
+.wave-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.wave-ahead { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 9, 5, 0.7), rgba(4, 5, 3, 0.7)); will-change: transform; }
+.wave-ahead::before { content: ''; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); }
+.wave-cue { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: #fff; }
+.wave-cue::before { content: ''; position: absolute; left: 0; top: 0; width: 9px; height: 9px; background: #fff; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.wave.is-empty .wave-ahead::before { display: none; }
+
+.wave-label {
+  position: absolute;
+  left: 14px;
+  top: 8px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+/* ---------- Stage mode ---------- */
+
+.app.is-stage {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+  grid-template-areas: 'stage';
+}
+
+.app.is-stage > :not(.stage) { display: none; }
+/* P opens just the list over the picture. Keep the rail and deck out of stage mode. */
+.app .visual-name { display: none; }
+.app.is-stage > .deck:has(.preset-panel.is-open),
+.app.is-stage .rail,
+.app.is-stage .preset { display: contents; }
+.app.is-stage .deck > :not(.rail),
+.app.is-stage .rail > :not(.preset),
+.app.is-stage .preset > :not(.preset-panel) { display: none; }
+.app.is-stage .preset-panel { position: fixed; bottom: 12vh; }
+.output .hud-top { display: flex; }
+/* Stage mode is the picture and nothing else. */
+.app.is-stage .hud,
+.app.is-stage .toast,
+.output .corner,
+.output .hud-chip { display: none; }
+.app.is-stage.is-idle,
+.output.is-idle { cursor: none; }
+
+/* ---------- Output window ---------- */
+
+.output { position: fixed; inset: 0; background: #030402; }
+.output .stage { position: absolute; inset: 0; }
+
+.output-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 16px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.75), transparent);
+  -webkit-app-region: drag;
+  opacity: 0;
+  transition: opacity 200ms;
+  z-index: 5;
+}
+
+.output.is-awake .output-bar { opacity: 1; }
+.output.is-fullscreen .output-bar { display: none; }
+.output-bar span { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.2em; color: var(--ink-2); }
+.output-bar .actions { display: flex; align-items: center; gap: 12px; -webkit-app-region: no-drag; }
+
+@media (max-width: 1400px) {
+  .app { grid-template-columns: 250px minmax(0, 1fr); }
+  .arrows { gap: 12px; }
+  /* Three buttons have to fit the narrower queue column. */
+  .queue-foot .pill { --pad: 8px; --ls: 0.09em; gap: 6px; }
+}
