@@ -1,5 +1,6 @@
 import type { TrackAnalysis } from '../audio/analysis-core';
-import { analyseInWorker, decodeToMono, MAX_ANALYSIS_SECONDS } from '../audio/analyze-track';
+import { analyseInWorker, decodeToMono, locateInWorker, MAX_ANALYSIS_SECONDS } from '../audio/analyze-track';
+import { ClockCheck } from '../audio/clock-check';
 import { AudioEngine, DELAY_DIVISIONS, eqKnobToDb, type EqBand } from '../audio/engine';
 import { FeatureExtractor, type GridOverride } from '../audio/features';
 import type { MilkPcm, VisualSettings } from '../milk/milk-types';
@@ -139,6 +140,8 @@ export class OperatorApp {
     this.sendFrame(this.sampleFrame(now), now);
     this.stage?.warmHidden(now, (nowMs) => this.readPcm(nowMs));
   });
+  /** The worker holds the analysed track, so there is nothing to compare with before that. */
+  private readonly clockCheck = new ClockCheck(this.engine, async (snippet, searchSeconds) => (this.analysis ? locateInWorker(snippet, searchSeconds) : null));
   /** Samples for the MilkDrop engines of both windows, refilled from the audio tap at most once per frame. */
   private readonly pcm: MilkPcm = createMilkPcm();
   private pcmStamp = Number.NaN;
@@ -230,6 +233,7 @@ export class OperatorApp {
     this.engine.setVolume(this.state.volume);
     this.engine.setDelayDivision(this.state.division);
     this.engine.onEnded = () => void this.next(true);
+    this.engine.onJump = () => this.clockCheck.start();
     this.buildKnobs();
     this.bindControls();
     this.bindKeys();
@@ -598,6 +602,7 @@ export class OperatorApp {
   private stopCurrent(): void {
     this.loadToken++;
     this.engine.unload();
+    this.clockCheck.stop();
     this.currentId = null;
     this.analysis = null;
     this.features.reset();
@@ -638,6 +643,7 @@ export class OperatorApp {
     this.selectedId = id;
     this.cuePoint = null;
     this.analysis = null;
+    this.clockCheck.stop();
     this.waveform.setCue(null);
     this.refs.cueButton.classList.remove('is-on');
     this.features.reset();
@@ -693,6 +699,8 @@ export class OperatorApp {
       this.analysisMs = performance.now() - started;
       this.analysis = analysis;
       this.features.setAnalysis(analysis);
+      // The listener may have jumped while the track was still being analysed.
+      this.clockCheck.start();
       const override = this.gridKey(track) ? this.state.grids[this.gridKey(track) as string] : undefined;
       if (override) this.features.setGrid(override);
       this.applyGrid(track, this.features.getGrid(), false);
@@ -884,8 +892,9 @@ export class OperatorApp {
     return !!(this.stage?.wantsPcm || this.output?.wantsPcm);
   }
 
-  /** A second window can still be crossfading or warming after this one is done. */
+  /** Lines the live sound up with what is heard. A second window can still be crossfading or warming after this one is done. */
   private syncTap(): void {
+    this.engine.syncLiveLevels();
     this.tapActive = this.needsPcm();
     this.engine.pcmTap.setActive(this.tapActive);
     if (this.tapActive) this.engine.syncPcmTap(this.stage?.milkLatencySeconds ?? 0);
@@ -1109,7 +1118,7 @@ export class OperatorApp {
       this.readoutMesh = mesh;
       this.refs.readoutExtra.replaceChildren(...(mesh ? [h('i', null, '/'), 'MESH ', h('b', null, mesh)] : []));
     }
-    // The output latency follows the audio device; this keeps the tap delay with it.
+    // The output latency follows the audio device; this keeps the live sound with it.
     this.syncTap();
   }
 

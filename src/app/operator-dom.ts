@@ -1,4 +1,5 @@
 import { SCENE_KEYS } from './scene-order';
+import { SYNC_MAX_MS } from './state';
 import { PIP_COUNT } from '../ui/visual-display';
 import { installDefs, ledButton, Meter, miniButton, pillButton, pillWell, PlayButton, roundButton, stepLed, windowButtons, type WindowButtons } from '../ui/controls';
 import { h } from '../ui/dom';
@@ -123,7 +124,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   updateButton.hidden = true;
 
   const swatches = PALETTES.map((p) => h('button', { class: 'swatch', type: 'button', 'data-palette': p.id, style: `--sw:${p.main}` }, h('i'), p.label));
-  const syncInput = h('input', { type: 'range', min: -100, max: 200, step: 5, value: 0, 'aria-label': 'Visual sync offset' });
+  const syncInput = h('input', { type: 'range', min: -100, max: SYNC_MAX_MS, step: 5, value: 0, 'aria-label': 'Visual sync offset' });
   const syncOutput = h('output', null, '0 ms');
   const syncReset = pillButton('Reset', 'Back to 0 ms');
   const themeButton = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'true' }, h('span', null, 'COLOR'), icon('caret'));
@@ -136,7 +137,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
       h('div', { class: 'swatches' }, ...swatches),
       h('div', { class: 'menu-title has-action' }, 'VISUAL SYNC', syncReset),
       h('label', { class: 'range-row' }, 'Delay visuals', syncOutput, syncInput),
-      h('p', { class: 'menu-note' }, 'Raise this if hits look early on your speakers or Bluetooth headphones.'),
+      h('p', { class: 'menu-note' }, 'Raise this if hits look early. Bluetooth adds a delay that Windows does not report, often 100 to 300 ms.'),
       h('div', { class: 'menu-title', style: 'margin-top:14px' }, 'KEYS'),
       h('p', { class: 'menu-note' }, 'Left / Right back and next visual · , / . list order · A auto · L lock · P visual list'),
       h('p', { class: 'menu-note' }, '1 to ' + SCENE_KEYS + ' scenes · 9 last MilkDrop preset · [ ] cycle scenes and MilkDrop'),

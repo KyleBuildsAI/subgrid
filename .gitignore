@@ -3,12 +3,10 @@ dist/
 release/
 test-audio/
 smoke-out/
-build/icon.png
-build/icon-*.png
+build/icon.ico
 *.log
 .env
 .env.*
 .vite/
 coverage/
-build/icon.svg
 .scratch/

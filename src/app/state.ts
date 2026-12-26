@@ -48,6 +48,9 @@ const LEGACY_SCENES = ['scene:magnetic', 'scene:orbit', 'scene:grid', 'scene:pul
 const MAX_PRESET_ID_LENGTH = 200;
 
 /** Fresh sessions start with AUTO on and the first native scene already in view. */
+/** Enough for slow Bluetooth headphones. */
+export const SYNC_MAX_MS = 400;
+
 export const DEFAULT_STATE: PersistedState = {
   version: 1,
   queue: [],
@@ -144,7 +147,7 @@ export function sanitizeState(raw: unknown): PersistedState {
     lastPreset: presetId(r.lastPreset === undefined ? r.milkPreset : r.lastPreset, DEFAULT_MILK_PRESET),
     show: sanitizeShow(r.show),
     division: DELAY_DIVISIONS.includes(r.division as DelayDivision) ? (r.division as DelayDivision) : d.division,
-    avOffsetMs: num(r.avOffsetMs, d.avOffsetMs, -100, 200),
+    avOffsetMs: num(r.avOffsetMs, d.avOffsetMs, -100, SYNC_MAX_MS),
     grids,
     visuals: sanitizeVisuals(r.visuals),
   };
