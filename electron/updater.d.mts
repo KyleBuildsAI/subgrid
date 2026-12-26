@@ -4,6 +4,7 @@ export const RELEASES_URL: string;
 export class Updater {
   constructor(options: {
     load: () => Promise<unknown>;
+    installed: string;
     portable: boolean;
     openPage: (url: string) => Promise<void>;
     onChange: (status: UpdateStatus) => void;

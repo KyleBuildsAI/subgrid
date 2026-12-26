@@ -32,9 +32,9 @@ Download one of the two builds from the [releases page](https://github.com/KyleB
 
 ### Updates
 
-About four seconds after it starts, the program asks the releases page on GitHub whether there is a newer version. If there is, a lit **UPDATE** button appears at the top left. One click downloads the new version, installs it and restarts SUBGRID; queue and settings stay. If a track is playing when the download is done, the button changes to **RESTART TO UPDATE** and waits for you. An update you leave waiting installs when you close the program.
+About four seconds after it starts, the program asks the releases page on GitHub whether there is a newer version. The button at the top left shows the answer: **UP TO DATE** for a few seconds, or a lit **UPDATE** with the new version. **CHECK FOR UPDATES** looks again at any time. One click on **UPDATE** downloads the new version, installs it and restarts SUBGRID; queue and settings stay. If a track is playing when the download is done, the button changes to **RESTART TO UPDATE** and waits for you. An update you leave waiting installs when you close the program.
 
-The portable build is a single file and cannot replace itself: its button opens the releases page. Without a connection nothing appears and nothing else changes. Versions up to 0.2.0-beta.6 have no update check, so install the next one by hand.
+The portable build is a single file and cannot replace itself: its button opens the releases page. Without a connection the button stays at **CHECK FOR UPDATES** and nothing else changes. Versions up to 0.2.0-beta.6 have no update check, so install the next one by hand.
 
 ### First start
 

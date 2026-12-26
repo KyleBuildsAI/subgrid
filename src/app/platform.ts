@@ -29,10 +29,15 @@ export interface LaunchInfo {
 
 /** What the shell knows about a newer version of the program. */
 export interface UpdateStatus {
-  /** failed: a download or install the owner asked for went wrong and can be tried again. */
-  phase: 'none' | 'available' | 'downloading' | 'ready' | 'failed';
+  /**
+   * none: not checked yet. unreachable: the check got no answer.
+   * failed: a download or install the owner asked for went wrong and can be tried again.
+   */
+  phase: 'none' | 'checking' | 'current' | 'unreachable' | 'available' | 'downloading' | 'ready' | 'failed';
   /** The newer version; empty while there is none. */
   version: string;
+  /** The version that is running. */
+  installed: string;
   /** Download progress, 0 to 100. */
   percent: number;
   /** The portable build cannot replace itself: its update opens the download page. */
@@ -64,6 +69,7 @@ interface DesktopBridge {
   smokeCapture(name: string, target: 'main' | 'output'): Promise<string>;
   smokeFinish(report: unknown): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
+  updateCheck(): Promise<void>;
   updateDownload(): Promise<void>;
   updateInstall(): Promise<void>;
   onUpdateStatus(callback: (status: UpdateStatus) => void): void;
@@ -111,6 +117,8 @@ export interface Platform {
   smokeFinish(report: unknown): Promise<void>;
   /** The shell looks for a newer version once per start. In the browser there never is one. */
   updateStatus(): Promise<UpdateStatus>;
+  /** Looks again now; the answer arrives through onUpdateStatus. */
+  updateCheck(): Promise<void>;
   /** Downloads the newer version; progress arrives through onUpdateStatus. */
   updateDownload(): Promise<void>;
   /** Closes the program, installs the downloaded version and starts it. */
@@ -233,6 +241,7 @@ function desktopPlatform(bridge: DesktopBridge): Platform {
     smokeCapture: (name, target) => bridge.smokeCapture(name, target),
     smokeFinish: (report) => bridge.smokeFinish(report),
     updateStatus: () => bridge.updateStatus(),
+    updateCheck: () => bridge.updateCheck(),
     updateDownload: () => bridge.updateDownload(),
     updateInstall: () => bridge.updateInstall(),
     onUpdateStatus: (callback) => bridge.onUpdateStatus(callback),
@@ -351,7 +360,8 @@ function browserPlatform(): Platform {
     onOutputClosed: () => undefined,
     smokeCapture: async () => '',
     smokeFinish: async () => undefined,
-    updateStatus: async () => ({ phase: 'none', version: '', percent: 0, portable: false }),
+    updateStatus: async () => ({ phase: 'none', version: '', installed: '', percent: 0, portable: false }),
+    updateCheck: async () => undefined,
     updateDownload: async () => undefined,
     updateInstall: async () => undefined,
     onUpdateStatus: () => undefined,

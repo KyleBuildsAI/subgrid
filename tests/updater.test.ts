@@ -18,8 +18,9 @@ function setUp(portable = false) {
   const client = new Client();
   const seen: UpdateStatus[] = [];
   const openPage = vi.fn(async () => undefined);
-  const updater = new Updater({ load: async () => client, portable, openPage, onChange: (status) => seen.push(status) });
-  return { client, seen, openPage, updater };
+  const load = vi.fn(async () => client);
+  const updater = new Updater({ load, installed: '0.2.0-beta.7', portable, openPage, onChange: (status) => seen.push(status) });
+  return { client, load, seen, openPage, updater };
 }
 
 describe('the update check', () => {
@@ -32,15 +33,16 @@ describe('the update check', () => {
   it('reports a newer version and downloads nothing by itself', async () => {
     const { client, updater } = setUp();
     await updater.check();
-    expect(updater.status).toEqual({ phase: 'available', version: '0.2.0-beta.8', percent: 0, portable: false });
+    expect(updater.status).toEqual({ phase: 'available', version: '0.2.0-beta.8', installed: '0.2.0-beta.7', percent: 0, portable: false });
     expect(client.autoDownload).toBe(false);
     expect(client.downloadUpdate).not.toHaveBeenCalled();
   });
 
-  it('shows nothing when the version is current or the computer is offline', async () => {
+  it('says when the version is current and when GitHub could not be reached', async () => {
     const current = setUp();
     current.client.checkForUpdates.mockResolvedValue({ isUpdateAvailable: false, updateInfo: { version: '0.2.0-beta.7' } });
     await current.updater.check();
+    expect(current.seen.map(({ phase }) => phase)).toEqual(['checking', 'current']);
     const offline = setUp();
     offline.client.checkForUpdates.mockImplementation(async () => {
       const error = new Error('net::ERR_INTERNET_DISCONNECTED');
@@ -48,9 +50,29 @@ describe('the update check', () => {
       throw error;
     });
     await offline.updater.check();
-    expect([...current.seen, ...offline.seen]).toEqual([]);
+    expect(offline.seen.map(({ phase }) => phase)).toEqual(['checking', 'unreachable']);
     await offline.updater.download();
     expect(offline.client.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not call a build without update information current', async () => {
+    const { client, updater } = setUp();
+    client.checkForUpdates.mockResolvedValue(null as never);
+    await updater.check();
+    expect(updater.status.phase).toBe('unreachable');
+  });
+
+  it('can check again, one check at a time, and listens to the client once', async () => {
+    const { client, load, updater } = setUp();
+    client.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: '0.2.0-beta.7' } });
+    await Promise.all([updater.check(), updater.check()]);
+    expect(client.checkForUpdates).toHaveBeenCalledTimes(1);
+    await updater.check();
+    expect(updater.status.phase).toBe('available');
+    await updater.check();
+    expect(client.checkForUpdates).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(client.listenerCount('error')).toBe(1);
   });
 
   it('downloads in whole percent steps, then installs without questions and starts again', async () => {
@@ -60,7 +82,7 @@ describe('the update check', () => {
     expect(client.quitAndInstall).not.toHaveBeenCalled();
     await Promise.all([updater.download(), updater.download()]);
     expect(client.downloadUpdate).toHaveBeenCalledTimes(1);
-    expect(seen.map(({ phase, percent }) => `${phase} ${percent}`)).toEqual(['available 0', 'downloading 0', 'downloading 41', 'downloading 100', 'ready 100']);
+    expect(seen.map(({ phase, percent }) => `${phase} ${percent}`)).toEqual(['checking 0', 'available 0', 'downloading 0', 'downloading 41', 'downloading 100', 'ready 100']);
     updater.install();
     expect(client.quitAndInstall).toHaveBeenCalledWith(true, true);
   });
@@ -98,27 +120,73 @@ describe('the update check', () => {
 });
 
 describe('the update button', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
   function wire(playing: boolean) {
-    const button = Object.assign(new EventTarget(), { hidden: true, disabled: false, textContent: '', title: '' });
+    const lit = new Set<string>();
+    const classList = { toggle: (name: string, on: boolean) => (on ? lit.add(name) : lit.delete(name)) };
+    const button = Object.assign(new EventTarget(), { disabled: false, textContent: '', title: '', classList });
     let push: (status: UpdateStatus) => void = () => undefined;
     const source = {
-      updateStatus: async (): Promise<UpdateStatus> => ({ phase: 'none', version: '', percent: 0, portable: false }),
+      updateStatus: async (): Promise<UpdateStatus> => ({ phase: 'none', version: '', installed: '0.2.0-beta.7', percent: 0, portable: false }),
+      updateCheck: vi.fn(async () => undefined),
       updateDownload: vi.fn(async () => undefined),
       updateInstall: vi.fn(async () => undefined),
       onUpdateStatus: (callback: (status: UpdateStatus) => void) => { push = callback; },
     };
-    const onError = vi.fn();
-    wireUpdateButton(button as unknown as HTMLButtonElement, { source, isPlaying: () => playing, onError });
-    const show = (phase: UpdateStatus['phase'], percent = 0) => push({ phase, version: '0.2.0-beta.8', percent, portable: false });
-    return { button, source, show, onError, click: () => button.dispatchEvent(new Event('click')) };
+    const notify = vi.fn();
+    wireUpdateButton(button as unknown as HTMLButtonElement, { source, isPlaying: () => playing, notify });
+    const show = (phase: UpdateStatus['phase'], percent = 0) => push({ phase, version: '0.2.0-beta.8', installed: '0.2.0-beta.7', percent, portable: false });
+    return { button, lit, source, show, notify, click: () => button.dispatchEvent(new Event('click')) };
   }
 
-  it('stays hidden without an update and goes from one click to the restart', async () => {
-    const { button, source, show, click } = wire(false);
-    await Promise.resolve();
-    expect(button.hidden).toBe(true);
+  it('checks on a click and says that the version is current', async () => {
+    const { button, lit, source, show, notify, click } = wire(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([button.textContent, lit.has('primary')]).toEqual(['Check for updates', false]);
+    click();
+    expect(source.updateCheck).toHaveBeenCalledTimes(1);
+    show('checking');
+    expect([button.disabled, button.textContent]).toEqual([true, 'Checking']);
+    show('current');
+    expect([button.disabled, button.textContent]).toEqual([false, 'Up to date']);
+    expect(notify).toHaveBeenCalledWith('SUBGRID 0.2.0-beta.7 is the newest version.', false);
+    vi.advanceTimersByTime(10_000);
+    expect(button.textContent).toBe('Check for updates');
+    click();
+    expect(source.updateCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the check at the start on the button only, also when the computer is offline', () => {
+    const { button, show, notify } = wire(false);
+    show('checking');
+    show('current');
+    expect(button.textContent).toBe('Up to date');
+    show('checking');
+    show('unreachable');
+    expect(button.textContent).toBe('Check for updates');
+    vi.advanceTimersByTime(10_000);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('says when a check the owner asked for did not get through', () => {
+    const { source, show, notify, click } = wire(false);
+    show('unreachable');
+    click();
+    show('checking');
+    show('unreachable');
+    expect(source.updateCheck).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith('Could not check for updates. Check the connection and try again.', true);
+  });
+
+  it('keeps the update on the button when one is found, and goes from one click to the restart', () => {
+    const { button, lit, source, show, click } = wire(false);
+    show('current');
     show('available');
-    expect([button.hidden, button.textContent]).toEqual([false, 'Update 0.2.0-beta.8']);
+    vi.advanceTimersByTime(10_000);
+    expect([button.textContent, lit.has('primary')]).toEqual(['Update 0.2.0-beta.8', true]);
     click();
     expect(source.updateDownload).toHaveBeenCalledTimes(1);
     show('downloading', 42);
@@ -138,10 +206,10 @@ describe('the update button', () => {
   });
 
   it('says when it did not work and offers another try', () => {
-    const { button, source, show, onError, click } = wire(false);
+    const { button, source, show, notify, click } = wire(false);
     show('downloading', 10);
     show('failed');
-    expect(onError).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
     expect(button.textContent).toBe('Retry update');
     click();
     expect(source.updateDownload).toHaveBeenCalledTimes(1);

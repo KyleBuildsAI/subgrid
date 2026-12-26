@@ -235,6 +235,7 @@ async function pickMilkFolder() {
 function createUpdater() {
   return new Updater({
     load: async () => (await import('electron-updater')).default.autoUpdater,
+    installed: app.getVersion(),
     portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
     openPage: (url) => shell.openExternal(url),
     onChange: (status) => mainWindow?.webContents.send('update:status-changed', status),

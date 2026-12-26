@@ -120,8 +120,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   installDefs();
   const arrows = new BeatArrows();
   const formatInfo = h('span', { class: 'pill small', title: 'Current file format' }, 'NO TRACK');
-  const updateButton = pill('', null, 'primary update');
-  updateButton.hidden = true;
+  const updateButton = pill('Check for updates', null, 'update');
 
   const swatches = PALETTES.map((p) => h('button', { class: 'swatch', type: 'button', 'data-palette': p.id, style: `--sw:${p.main}` }, h('i'), p.label));
   const syncInput = h('input', { type: 'range', min: -100, max: SYNC_MAX_MS, step: 5, value: 0, 'aria-label': 'Visual sync offset' });
@@ -157,7 +156,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   const topbar = h(
     'header',
     { class: 'topbar' },
-    h('div', { class: 'top-left' }, formatInfo, updateButton),
+    h('div', { class: 'top-left' }, formatInfo, isDesktop ? updateButton : null),
     arrows.el,
     h('div', { class: 'top-right' }, themeMenu, visualsMenu, outputButton, stageButton, windowSet?.el),
   );
