@@ -4,6 +4,23 @@
 /** The phases in which there is nothing better to do than to look for a newer version. */
 const CAN_CHECK = new Set(['none', 'current', 'unreachable']);
 
+/** On a busy computer a request can get stuck without an error, and the update client's own time limit does not work in Electron. */
+const ANSWER_LIMIT_MS = 12_000;
+/** How long ending a stuck request may take. */
+const DROP_LIMIT_MS = 2000;
+const NO_ANSWER = Symbol('no answer');
+
+/** The promise's own result, or NO_ANSWER when it takes longer than the limit. */
+async function within(promise, limitMs) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, limitMs, NO_ANSWER); });
+  try {
+    return await Promise.race([promise, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Where the portable build sends the owner: it is a single file and cannot replace itself. */
 export const RELEASES_URL = 'https://github.com/KyleBuildsAI/subgrid/releases';
 
@@ -58,13 +75,25 @@ export class Updater {
     return client;
   }
 
+  async #ask() {
+    const request = this.#client.checkForUpdates();
+    const result = await within(request, ANSWER_LIMIT_MS);
+    if (result !== NO_ANSWER) return result;
+    // Until the stuck request has ended, the client answers every new check with that same request.
+    this.#client.netSession.closeAllConnections().catch((error) => console.warn(`[subgrid] could not drop a stuck update check: ${error.message}`));
+    await within(request.catch(() => undefined), DROP_LIMIT_MS);
+    return NO_ANSWER;
+  }
+
   /** Being offline is normal for a player, so a failed check is a phase of its own and not an error. */
   async check() {
     if (!CAN_CHECK.has(this.#status.phase)) return;
     this.#set({ phase: 'checking' });
     try {
       this.#client ??= await this.#connect();
-      const result = await this.#client.checkForUpdates();
+      let result = await this.#ask();
+      if (result === NO_ANSWER) result = await this.#ask();
+      if (result === NO_ANSWER) throw new Error('no answer from the releases page');
       if (!result) throw new Error('this build has no update information');
       if (result.isUpdateAvailable) this.#set({ phase: 'available', version: result.updateInfo.version });
       else this.#set({ phase: 'current' });
