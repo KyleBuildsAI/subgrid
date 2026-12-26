@@ -11,12 +11,20 @@ files:
 extraFiles:
   - LICENSE
   - THIRD-PARTY-NOTICES.md
+  - from: build/app-update.yml
+    to: resources/app-update.yml
 asar: true
 fileAssociations:
   - ext: [mp3, wav, flac, ogg, oga, opus, m4a, aac, weba]
     name: SUBGRID Audio
     description: Audio track
     role: Viewer
+# The installed program looks for updates here. Nothing is uploaded by a build (see npm run dist).
+publish:
+  provider: github
+  owner: KyleBuildsAI
+  repo: subgrid
+  releaseType: prerelease
 win:
   icon: build/icon.png
   target:

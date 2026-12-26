@@ -201,6 +201,9 @@ svg { display: block; }
   margin: 2px 0 12px;
 }
 
+/* A title with a small button at its right end. */
+.menu-title.has-action { display: flex; align-items: center; justify-content: space-between; }
+
 .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 18px; padding-top: 3px; }
 
 .swatch {

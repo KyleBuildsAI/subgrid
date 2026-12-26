@@ -176,6 +176,10 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
   refs.syncInput.addEventListener('input', () => {
     refs.syncOutput.textContent = `${refs.syncInput.value} ms`;
   });
+  refs.syncReset.addEventListener('click', () => {
+    refs.syncInput.value = '0';
+    refs.syncOutput.textContent = '0 ms';
+  });
 
   // VISUALS menu.
   const menu = new VisualsMenu(refs.visualsPanel, {
@@ -667,7 +671,6 @@ function startLab(root: HTMLElement): void {
       const palette = PALETTES.find((candidate) => candidate.id === id) ?? PALETTES[0];
       document.documentElement.dataset.theme = palette.id;
       if (!lab.refs) return;
-      lab.refs.themeLabel.textContent = palette.label;
       for (const swatch of lab.refs.swatches) swatch.classList.toggle('is-on', swatch.dataset.palette === palette.id);
     },
     setFx(reverb, delay) {

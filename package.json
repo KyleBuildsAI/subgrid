@@ -1,7 +1,7 @@
 {
   "name": "subgrid",
   "productName": "SUBGRID",
-  "version": "0.2.0-beta.6",
+  "version": "0.2.0-beta.7",
   "description": "Bass-music player for Windows with beat-reactive 3D visuals and a clean stage output.",
   "author": "KyleBuildsAI",
   "license": "MIT",
@@ -25,9 +25,10 @@
     "stage:blocks": "node scripts/stage-blocks.mjs",
     "scene:shots": "node scripts/scene-shots.mjs",
     "notices": "node scripts/third-party-notices.mjs",
-    "dist": "npm run icon && npm run notices && npm run build && electron-builder --win"
+    "dist": "npm run icon && npm run notices && npm run build && electron-builder --win --publish never"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
     "hlslparser-js": "0.1.1",
     "milkdrop-preset-utils": "0.2.1",
     "music-metadata": "12.5.0"
