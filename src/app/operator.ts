@@ -515,7 +515,7 @@ export class OperatorApp {
     wireUpdateButton(this.refs.updateButton, {
       source: this.platform,
       isPlaying: () => this.engine.playing,
-      onError: (message) => this.toast(message, true),
+      notify: (message, isError) => this.toast(message, isError),
     });
   }
 

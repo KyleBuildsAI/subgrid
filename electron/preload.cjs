@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('subgrid', {
   smokeOutputKey: (key) => ipcRenderer.invoke('smoke:output-key', key),
   smokeFinish: (report) => ipcRenderer.invoke('smoke:finish', report),
   updateStatus: () => ipcRenderer.invoke('update:status'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
   updateDownload: () => ipcRenderer.invoke('update:download'),
   updateInstall: () => ipcRenderer.invoke('update:install'),
   onUpdateStatus: (callback) => ipcRenderer.on('update:status-changed', (_event, status) => callback(status)),

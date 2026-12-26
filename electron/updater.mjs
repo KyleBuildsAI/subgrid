@@ -1,13 +1,17 @@
-// Looks for a newer SUBGRID on the GitHub releases page once per start. Downloading and installing
-// only happen when the owner asks for them in the page.
+// Looks for a newer SUBGRID on the GitHub releases page, once per start and when the owner asks.
+// Downloading and installing only happen when the owner asks for them in the page.
+
+/** The phases in which there is nothing better to do than to look for a newer version. */
+const CAN_CHECK = new Set(['none', 'current', 'unreachable']);
 
 /** Where the portable build sends the owner: it is a single file and cannot replace itself. */
 export const RELEASES_URL = 'https://github.com/KyleBuildsAI/subgrid/releases';
 
 /**
  * @typedef {object} UpdateStatus
- * @property {'none' | 'available' | 'downloading' | 'ready' | 'failed'} phase failed: a download or install the owner asked for went wrong and can be tried again
+ * @property {'none' | 'checking' | 'current' | 'unreachable' | 'available' | 'downloading' | 'ready' | 'failed'} phase none: not checked yet; unreachable: the check got no answer; failed: a download or install the owner asked for went wrong and can be tried again
  * @property {string} version the newer version; empty while there is none
+ * @property {string} installed the version that is running
  * @property {number} percent download progress, 0 to 100
  * @property {boolean} portable the update opens the releases page instead of installing
  */
@@ -22,16 +26,17 @@ export class Updater {
 
   /**
    * @param {object} options
-   * @param {() => Promise<import('electron-updater').AppUpdater>} options.load loads the update client; not called before the first check
+   * @param {() => Promise<import('electron-updater').AppUpdater>} options.load loads the update client; called once, by the first check
+   * @param {string} options.installed the version that is running
    * @param {boolean} options.portable
    * @param {(url: string) => Promise<void>} options.openPage
    * @param {(status: UpdateStatus) => void} options.onChange
    */
-  constructor({ load, portable, openPage, onChange }) {
+  constructor({ load, installed, portable, openPage, onChange }) {
     this.#load = load;
     this.#openPage = openPage;
     this.#onChange = onChange;
-    this.#status = { phase: 'none', version: '', percent: 0, portable };
+    this.#status = { phase: 'none', version: '', installed, percent: 0, portable };
   }
 
   get status() {
@@ -43,19 +48,29 @@ export class Updater {
     this.#onChange(this.status);
   }
 
-  /** Being offline is normal for a player, so a failed check is logged and shows nothing. */
+  async #connect() {
+    const client = await this.#load();
+    client.autoDownload = false;
+    client.logger = null;
+    client.on('download-progress', ({ percent }) => this.#progress(percent));
+    // Without a listener an error event would end the program. A failed check or download also rejects its call.
+    client.on('error', (error) => this.#failed(error));
+    return client;
+  }
+
+  /** Being offline is normal for a player, so a failed check is a phase of its own and not an error. */
   async check() {
+    if (!CAN_CHECK.has(this.#status.phase)) return;
+    this.#set({ phase: 'checking' });
     try {
-      this.#client = await this.#load();
-      this.#client.autoDownload = false;
-      this.#client.logger = null;
-      this.#client.on('download-progress', ({ percent }) => this.#progress(percent));
-      // Without a listener an error event would end the program. A failed check or download also rejects its call.
-      this.#client.on('error', (error) => this.#failed(error));
+      this.#client ??= await this.#connect();
       const result = await this.#client.checkForUpdates();
-      if (result?.isUpdateAvailable) this.#set({ phase: 'available', version: result.updateInfo.version });
+      if (!result) throw new Error('this build has no update information');
+      if (result.isUpdateAvailable) this.#set({ phase: 'available', version: result.updateInfo.version });
+      else this.#set({ phase: 'current' });
     } catch (error) {
       console.warn(`[subgrid] could not check for updates: ${error.message}`);
+      this.#set({ phase: 'unreachable' });
     }
   }
 
@@ -100,6 +115,7 @@ export class Updater {
  */
 export function registerUpdateIpc({ ipcMain, updater, isMain }) {
   ipcMain.handle('update:status', () => updater.status);
+  ipcMain.handle('update:check', (event) => (isMain(event.sender) ? updater.check() : undefined));
   ipcMain.handle('update:download', (event) => (isMain(event.sender) ? updater.download() : undefined));
   ipcMain.handle('update:install', (event) => (isMain(event.sender) ? updater.install() : undefined));
 }
