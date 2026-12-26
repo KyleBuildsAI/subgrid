@@ -12,6 +12,14 @@ class Client extends EventEmitter {
     for (const percent of [0.4, 41.2, 41.9, 100]) this.emit('download-progress', { percent });
   });
   quitAndInstall = vi.fn();
+  /** Fails the request that is under way, like the real session does. */
+  dropRequest: (error: Error) => void = () => undefined;
+  netSession = { closeAllConnections: vi.fn(async () => { this.dropRequest(new Error('net::ERR_ABORTED')); }) };
+
+  /** The next check gets no answer and no error. */
+  stick() {
+    this.checkForUpdates.mockImplementationOnce(() => new Promise((_resolve, reject) => { this.dropRequest = reject; }));
+  }
 }
 
 function setUp(portable = false) {
@@ -28,7 +36,10 @@ describe('the update check', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
-  afterEach(() => { vi.restoreAllMocks(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('reports a newer version and downloads nothing by itself', async () => {
     const { client, updater } = setUp();
@@ -59,6 +70,41 @@ describe('the update check', () => {
     const { client, updater } = setUp();
     client.checkForUpdates.mockResolvedValue(null as never);
     await updater.check();
+    expect(updater.status.phase).toBe('unreachable');
+  });
+
+  it('drops a request that gets no answer and asks once more', async () => {
+    vi.useFakeTimers();
+    const { client, updater } = setUp();
+    client.stick();
+    const check = updater.check();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await check;
+    expect(client.netSession.closeAllConnections).toHaveBeenCalledTimes(1);
+    expect(updater.status.phase).toBe('available');
+  });
+
+  it('gives up after two requests without an answer, and can check again', async () => {
+    vi.useFakeTimers();
+    const { client, updater } = setUp();
+    client.stick();
+    client.stick();
+    const check = updater.check();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await check;
+    expect(updater.status.phase).toBe('unreachable');
+    await updater.check();
+    expect(updater.status.phase).toBe('available');
+  });
+
+  it('stays usable when a stuck request cannot be dropped', async () => {
+    vi.useFakeTimers();
+    const { client, updater } = setUp();
+    client.netSession.closeAllConnections.mockImplementation(() => new Promise(() => undefined));
+    client.stick();
+    client.stick();
+    void updater.check();
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(updater.status.phase).toBe('unreachable');
   });
 
