@@ -64,7 +64,7 @@ Left and Right work in stage mode and the output window too. Text fields and ran
 
 Drag a knob up or down (Shift for fine control), turn the mouse wheel, or press Up or Down while focused. Double-click to reset.
 
-If hits look early on your speakers (Bluetooth adds delay), raise **Visual sync** in the **COLOR** menu. **RESET** puts it back to 0 ms.
+The visuals wait for the delay that Windows reports for the audio device. Bluetooth headphones add more than that, often 100 to 300 ms. If hits look early, raise **Visual sync** in the **COLOR** menu (up to 400 ms). **RESET** puts it back to 0 ms.
 
 ## Develop
 

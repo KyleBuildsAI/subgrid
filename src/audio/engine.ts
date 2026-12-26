@@ -2,14 +2,17 @@
  * Playback graph. The media element streams the file from a blob URL (works for
  * hour-long mixes), Web Audio adds DJ-style EQ, filter, send FX and a safety limiter.
  *
- *  element -> trim -> EQ low/mid/high -> HP -> LP --+--> fx bus -> master -> limiter -> analyser -> monitor -> out
- *                                                   +--> delay send --> delay loop --+   |
- *                                                   +--> reverb send -> convolver ---+   +--> PCM tap (MilkDrop)
+ *  element -> trim -> EQ low/mid/high -> HP -> LP --+--> fx bus -> master -> limiter -> monitor -> out
+ *                                                   +--> delay send --> delay loop --+   |          |
+ *                                                   +--> reverb send -> convolver ---+   |          +--> live delay -> analyser
+ *                                                                                        +--> PCM tap (MilkDrop)
  *
  * The fx bus carries the track with its effects before the volume control, so the picture does
- * not shrink when the owner turns the volume down.
+ * not shrink when the owner turns the volume down. The live delay holds the analyser back until its
+ * samples are heard.
  */
-import { PcmTap, tapDelaySeconds } from '../milk/pcm-tap';
+import { MAX_TAP_DELAY_SECONDS, PcmTap, tapDelaySeconds } from '../milk/pcm-tap';
+import type { CheckedEngine, LiveSnippet } from './clock-check';
 
 export type DelayDivision = '1/4' | '1/8' | '1/8T' | '1/16' | '3/16';
 
@@ -33,6 +36,18 @@ const RAMP = 0.015;
  */
 export const LIMITER_LOOKAHEAD_SECONDS = 0.006;
 
+/**
+ * How far the live levels trail the analyser's newest sample. They come from a window of 4096
+ * samples, and a hit has to fill part of it before it shows: 31 to 46 ms measured on kicks and snares.
+ */
+export const LIVE_LEVEL_LAG_SECONDS = 0.04;
+
+/** The live delay follows the audio device; steps below this are not worth a glitch in the delay line. */
+const LIVE_DELAY_STEP_SECONDS = 0.004;
+
+/** Long enough to hold several hits, short enough to be ready soon after a jump. */
+const SNIPPET_SAMPLES = 32768;
+
 function makeImpulse(ctx: BaseAudioContext, seconds: number, decay: number): AudioBuffer {
   const length = Math.floor(ctx.sampleRate * seconds);
   const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
@@ -55,13 +70,15 @@ export function eqKnobToDb(value: number): number {
   return -40 * Math.pow((0.5 - value) / 0.5, 1.5);
 }
 
-export class AudioEngine {
+export class AudioEngine implements CheckedEngine {
   readonly ctx: AudioContext;
   readonly element: HTMLAudioElement;
   readonly analyser: AnalyserNode;
   /** Stereo samples after the effects and before the volume control, for the MilkDrop engine. */
   readonly pcmTap: PcmTap;
 
+  private readonly liveDelay: DelayNode;
+  private readonly recorder: AnalyserNode;
   private readonly trim: GainNode;
   private readonly eq: Record<EqBand, BiquadFilterNode>;
   private readonly highpass: BiquadFilterNode;
@@ -85,6 +102,10 @@ export class AudioEngine {
   private delayAmount = 0;
   /** Extra visual offset in seconds (positive delays visuals). */
   avOffset = 0;
+  /** How far the media clock is ahead of the samples it plays, in seconds. A jump can change it, see ClockCheck. */
+  clockLead = 0;
+  /** After every jump inside the track. */
+  onJump: (() => void) | null = null;
   onEnded: (() => void) | null = null;
 
   constructor() {
@@ -132,6 +153,10 @@ export class AudioEngine {
     this.analyser.minDecibels = -110;
     this.analyser.maxDecibels = 0;
     this.monitor = ctx.createGain();
+    this.liveDelay = ctx.createDelay(MAX_TAP_DELAY_SECONDS);
+    this.recorder = ctx.createAnalyser();
+    this.recorder.fftSize = SNIPPET_SAMPLES;
+    this.trim.connect(this.recorder);
 
     const fxBus = ctx.createGain();
     source.connect(this.trim).connect(low).connect(mid).connect(high).connect(this.highpass).connect(this.lowpass);
@@ -163,7 +188,8 @@ export class AudioEngine {
 
     fxBus.connect(this.master);
     this.pcmTap = new PcmTap(ctx, fxBus);
-    this.master.connect(limiter).connect(this.analyser).connect(this.monitor).connect(ctx.destination);
+    this.master.connect(limiter).connect(this.monitor).connect(ctx.destination);
+    limiter.connect(this.liveDelay).connect(this.analyser);
     this.setVolume(0.85);
     this.updateDelay();
   }
@@ -174,6 +200,7 @@ export class AudioEngine {
     if (this.objectUrl && this.objectUrl !== url) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = url.startsWith('blob:') ? url : null;
     this.element.src = url;
+    this.clockLead = 0;
     this.lastElementTime = 0;
     this.lastElementStamp = performance.now();
     await new Promise<void>((resolve, reject) => {
@@ -238,6 +265,8 @@ export class AudioEngine {
     this.element.currentTime = Math.max(0, Math.min(this.duration || 0, seconds));
     this.lastElementTime = this.element.currentTime;
     this.lastElementStamp = performance.now();
+    this.clockLead = 0;
+    this.onJump?.();
   }
 
   /** Raw playback position in seconds, interpolated between media-clock updates. */
@@ -255,8 +284,31 @@ export class AudioEngine {
 
   /** Position of what is audible right now, for visuals. */
   get audiblePosition(): number {
-    const latency = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
-    return Math.max(0, this.position - latency - this.avOffset);
+    const latency = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0) + LIMITER_LOOKAHEAD_SECONDS;
+    return Math.max(0, this.position - latency - this.avOffset - this.clockLead);
+  }
+
+  get clockOffset(): number {
+    return this.position - this.ctx.currentTime;
+  }
+
+  snippet(clockOffset: number): LiveSnippet {
+    const samples = new Float32Array(SNIPPET_SAMPLES);
+    this.recorder.getFloatTimeDomainData(samples);
+    return { samples, sampleRate: this.ctx.sampleRate, position: this.ctx.currentTime + clockOffset };
+  }
+
+  /** Holds the live levels back until they are heard. Call when the sync offset changes, and now and then: the output latency follows the audio device. */
+  syncLiveLevels(): void {
+    const next = tapDelaySeconds({
+      outputLatency: this.ctx.outputLatency,
+      baseLatency: this.ctx.baseLatency,
+      graphLatency: 0,
+      avOffset: this.avOffset,
+      engineLatency: LIVE_LEVEL_LAG_SECONDS,
+    });
+    const { delayTime } = this.liveDelay;
+    if (Math.abs(next - delayTime.value) >= LIVE_DELAY_STEP_SECONDS) delayTime.value = next;
   }
 
   /**

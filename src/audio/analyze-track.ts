@@ -1,21 +1,23 @@
 import { ANALYSIS_SAMPLE_RATE, type TrackAnalysis } from './analysis-core';
+import type { WorkerRequest, WorkerResponse } from './analysis.worker';
+import type { LiveSnippet } from './clock-check';
 
 /** Longest track that gets full offline analysis; longer mixes run on live analysis only. */
 export const MAX_ANALYSIS_SECONDS = 30 * 60;
 
 let worker: Worker | null = null;
 let nextId = 1;
-const pending = new Map<number, { resolve: (a: TrackAnalysis) => void; reject: (e: Error) => void }>();
+const pending = new Map<number, { resolve: (result: never) => void; reject: (e: Error) => void }>();
 
 function getWorker(): Worker {
   if (worker) return worker;
   worker = new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' });
-  worker.onmessage = (event: MessageEvent<{ id: number; ok: boolean; analysis?: TrackAnalysis; error?: string }>) => {
+  worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     const job = pending.get(event.data.id);
     if (!job) return;
     pending.delete(event.data.id);
-    if (event.data.ok && event.data.analysis) job.resolve(event.data.analysis);
-    else job.reject(new Error(event.data.error ?? 'Analysis failed'));
+    if (event.data.ok) job.resolve(event.data.result as never);
+    else job.reject(new Error(event.data.error));
   };
   worker.onerror = (event) => {
     const error = new Error(event.message || 'Analysis worker crashed');
@@ -44,9 +46,18 @@ export async function decodeToMono(bytes: ArrayBuffer): Promise<Float32Array> {
 }
 
 export function analyseInWorker(mono: Float32Array, bpmHint: number | null): Promise<TrackAnalysis> {
+  return ask((id) => ({ id, mono, sampleRate: ANALYSIS_SAMPLE_RATE, bpmHint }), mono);
+}
+
+/** How far the media clock is ahead of what plays, found in the last analysed track; see findClockLead. */
+export function locateInWorker(snippet: LiveSnippet, searchSeconds: number): Promise<number | null> {
+  return ask((id) => ({ id, snippet, searchSeconds }), snippet.samples);
+}
+
+function ask<Result>(request: (id: number) => WorkerRequest, samples: Float32Array): Promise<Result> {
   const id = nextId++;
-  return new Promise((resolve, reject) => {
+  return new Promise<Result>((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    getWorker().postMessage({ id, mono, sampleRate: ANALYSIS_SAMPLE_RATE, bpmHint }, [mono.buffer]);
+    getWorker().postMessage(request(id), [samples.buffer]);
   });
 }
