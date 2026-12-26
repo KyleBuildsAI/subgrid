@@ -1,0 +1,5 @@
+# Tells the installed program where its updates are. Same place as "publish" in electron-builder.yml.
+provider: github
+owner: KyleBuildsAI
+repo: subgrid
+updaterCacheDirName: subgrid-updater

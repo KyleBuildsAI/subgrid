@@ -27,6 +27,18 @@ export interface LaunchInfo {
   version: string;
 }
 
+/** What the shell knows about a newer version of the program. */
+export interface UpdateStatus {
+  /** failed: a download or install the owner asked for went wrong and can be tried again. */
+  phase: 'none' | 'available' | 'downloading' | 'ready' | 'failed';
+  /** The newer version; empty while there is none. */
+  version: string;
+  /** Download progress, 0 to 100. */
+  percent: number;
+  /** The portable build cannot replace itself: its update opens the download page. */
+  portable: boolean;
+}
+
 /** Exposed by electron/preload.cjs as window.subgrid. */
 interface DesktopBridge {
   launchInfo(): Promise<LaunchInfo>;
@@ -51,6 +63,10 @@ interface DesktopBridge {
   smokeOutputKey(key: 'ArrowLeft' | 'ArrowRight'): Promise<boolean>;
   smokeCapture(name: string, target: 'main' | 'output'): Promise<string>;
   smokeFinish(report: unknown): Promise<void>;
+  updateStatus(): Promise<UpdateStatus>;
+  updateDownload(): Promise<void>;
+  updateInstall(): Promise<void>;
+  onUpdateStatus(callback: (status: UpdateStatus) => void): void;
   milkStatus(): Promise<MilkLibraryStatus>;
   milkList(): Promise<MilkPresetEntry[]>;
   milkLoad(id: string): Promise<{ ok: true; body: MilkPresetBody } | { ok: false; message: string }>;
@@ -93,6 +109,13 @@ export interface Platform {
   onOutputClosed(callback: () => void): void;
   smokeCapture(name: string, target: 'main' | 'output'): Promise<string>;
   smokeFinish(report: unknown): Promise<void>;
+  /** The shell looks for a newer version once per start. In the browser there never is one. */
+  updateStatus(): Promise<UpdateStatus>;
+  /** Downloads the newer version; progress arrives through onUpdateStatus. */
+  updateDownload(): Promise<void>;
+  /** Closes the program, installs the downloaded version and starts it. */
+  updateInstall(): Promise<void>;
+  onUpdateStatus(callback: (status: UpdateStatus) => void): void;
   /** The MilkDrop preset folder the shell found or the owner chose. Empty in the browser. */
   milkStatus(): Promise<MilkLibraryStatus>;
   milkList(): Promise<MilkPresetEntry[]>;
@@ -209,6 +232,10 @@ function desktopPlatform(bridge: DesktopBridge): Platform {
     onOutputClosed: (callback) => bridge.onOutputClosed(callback),
     smokeCapture: (name, target) => bridge.smokeCapture(name, target),
     smokeFinish: (report) => bridge.smokeFinish(report),
+    updateStatus: () => bridge.updateStatus(),
+    updateDownload: () => bridge.updateDownload(),
+    updateInstall: () => bridge.updateInstall(),
+    onUpdateStatus: (callback) => bridge.onUpdateStatus(callback),
     milkStatus: () => bridge.milkStatus(),
     milkList: () => bridge.milkList(),
     async milkLoad(id) {
@@ -324,6 +351,10 @@ function browserPlatform(): Platform {
     onOutputClosed: () => undefined,
     smokeCapture: async () => '',
     smokeFinish: async () => undefined,
+    updateStatus: async () => ({ phase: 'none', version: '', percent: 0, portable: false }),
+    updateDownload: async () => undefined,
+    updateInstall: async () => undefined,
+    onUpdateStatus: () => undefined,
     milkStatus: async () => ({ ...NO_MILK_LIBRARY }),
     milkList: async () => [],
     milkLoad: async () => {

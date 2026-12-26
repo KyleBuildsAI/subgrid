@@ -11,12 +11,14 @@ export interface OperatorRefs {
   app: HTMLElement;
   arrows: BeatArrows;
   formatInfo: HTMLElement;
+  /** Hidden until there is a newer version; wireUpdateButton fills it. */
+  updateButton: HTMLButtonElement;
   themeMenu: HTMLElement;
   themeButton: HTMLButtonElement;
-  themeLabel: HTMLElement;
   swatches: HTMLButtonElement[];
   syncInput: HTMLInputElement;
   syncOutput: HTMLOutputElement;
+  syncReset: HTMLButtonElement;
   /** Visual engine settings next to the colour menu; the VisualsMenu fills visualsPanel. */
   visualsMenu: HTMLElement;
   visualsButton: HTMLButtonElement;
@@ -117,12 +119,14 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   installDefs();
   const arrows = new BeatArrows();
   const formatInfo = h('span', { class: 'pill small', title: 'Current file format' }, 'NO TRACK');
+  const updateButton = pill('', null, 'primary update');
+  updateButton.hidden = true;
 
   const swatches = PALETTES.map((p) => h('button', { class: 'swatch', type: 'button', 'data-palette': p.id, style: `--sw:${p.main}` }, h('i'), p.label));
   const syncInput = h('input', { type: 'range', min: -100, max: 200, step: 5, value: 0, 'aria-label': 'Visual sync offset' });
   const syncOutput = h('output', null, '0 ms');
-  const themeLabel = h('span', null, 'ACID');
-  const themeButton = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'true' }, themeLabel, icon('caret'));
+  const syncReset = pillButton('Reset', 'Back to 0 ms');
+  const themeButton = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'true' }, h('span', null, 'COLOR'), icon('caret'));
   const themeMenu = menu(
     themeButton,
     h(
@@ -130,7 +134,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
       { class: 'menu-panel' },
       h('div', { class: 'menu-title' }, 'COLOR'),
       h('div', { class: 'swatches' }, ...swatches),
-      h('div', { class: 'menu-title' }, 'VISUAL SYNC'),
+      h('div', { class: 'menu-title has-action' }, 'VISUAL SYNC', syncReset),
       h('label', { class: 'range-row' }, 'Delay visuals', syncOutput, syncInput),
       h('p', { class: 'menu-note' }, 'Raise this if hits look early on your speakers or Bluetooth headphones.'),
       h('div', { class: 'menu-title', style: 'margin-top:14px' }, 'KEYS'),
@@ -152,7 +156,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   const topbar = h(
     'header',
     { class: 'topbar' },
-    h('div', { class: 'top-left' }, formatInfo),
+    h('div', { class: 'top-left' }, formatInfo, updateButton),
     arrows.el,
     h('div', { class: 'top-right' }, themeMenu, visualsMenu, outputButton, stageButton, windowSet?.el),
   );
@@ -240,12 +244,13 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
     app,
     arrows,
     formatInfo,
+    updateButton,
     themeMenu,
     themeButton,
-    themeLabel,
     swatches,
     syncInput,
     syncOutput,
+    syncReset,
     visualsMenu,
     visualsButton,
     visualsPanel,

@@ -1,5 +1,5 @@
 // SUBGRID desktop shell: windows, file access, Open-with, output window wiring.
-import { app, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, net, protocol, screen } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, net, protocol, screen, shell } from 'electron';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,6 +7,7 @@ import { AUDIO_EXTENSIONS, expandPaths, isAudioPath } from './file-scan.mjs';
 import { registerMilkIpc } from './milk/ipc.mjs';
 import { MilkLibrary } from './milk/library.mjs';
 import { StateStore } from './state-store.mjs';
+import { registerUpdateIpc, Updater } from './updater.mjs';
 import { registerWindowControls, reportMaximized } from './window-controls.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -47,9 +48,12 @@ let outputWindow = null;
 let launchFiles = [];
 let milkLibrary = null;
 let stateStore = null;
+let updater = null;
 /** When the main page last crashed. A second time within the window ends the program instead of looping. */
 let crashedAt = 0;
 const CRASH_WINDOW_MS = 60000;
+/** The update check waits this long, so that it never competes with the start of the picture. */
+const UPDATE_CHECK_DELAY_MS = 4000;
 const consoleLog = [];
 
 /** Audio files and folders passed on the command line (Open with, drag onto the exe, shortcuts). */
@@ -228,6 +232,15 @@ async function pickMilkFolder() {
   return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
 }
 
+function createUpdater() {
+  return new Updater({
+    load: async () => (await import('electron-updater')).default.autoUpdater,
+    portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+    openPage: (url) => shell.openExternal(url),
+    onChange: (status) => mainWindow?.webContents.send('update:status-changed', status),
+  });
+}
+
 function registerIpc() {
   ipcMain.handle('app:launch-info', () => {
     const files = launchFiles ?? [];
@@ -277,6 +290,7 @@ function registerIpc() {
   ipcMain.handle('output:open', () => createOutputWindow());
   ipcMain.handle('output:close', () => outputWindow?.close());
   ipcMain.on('output:ready', () => connectOutput());
+  registerUpdateIpc({ ipcMain, updater, isMain: (sender) => sender === mainWindow?.webContents });
   registerMilkIpc({
     ipcMain,
     library: milkLibrary,
@@ -356,8 +370,11 @@ async function start() {
   milkLibrary = createMilkLibrary();
   // The scan runs beside window creation; the preset channels wait for it.
   milkLibrary.start().catch((error) => console.warn('[subgrid] preset folder could not be opened:', error.message));
+  updater = createUpdater();
   registerIpc();
   createMainWindow();
+  // Only a packaged program can replace itself, and the automated check stays off the network.
+  if (app.isPackaged && !smokeDir) setTimeout(() => updater.check(), UPDATE_CHECK_DELAY_MS);
 
   if (smokeDir) {
     await mkdir(smokeDir, { recursive: true });

@@ -13,6 +13,7 @@ import { icon } from '../ui/icons';
 import { Knob } from '../ui/knob';
 import { PresetPanel } from '../ui/preset-panel';
 import { QueueView } from '../ui/queue';
+import { wireUpdateButton } from '../ui/update-button';
 import { VisualDisplay } from '../ui/visual-display';
 import { VisualsMenu } from '../ui/visuals-menu';
 import { WaveformView } from '../ui/waveform';
@@ -26,7 +27,7 @@ import { mimeFor, sourceFileName, sourceName, type Platform, type TrackMeta, typ
 import { sceneShortcut } from './scene-order';
 import { Show, type Showing } from './show';
 import { StageView } from './stage-view';
-import { DEFAULT_MILK_PRESET, sanitizeState, type PersistedState } from './state';
+import { DEFAULT_MILK_PRESET, DEFAULT_STATE, sanitizeState, type PersistedState } from './state';
 import type { ShowSettings } from './visual';
 import { runShowKey, ShowKeys, type ShowKey } from './visual-keys';
 import { VisualList } from './visual-list';
@@ -228,7 +229,6 @@ export class OperatorApp {
     };
     this.engine.setVolume(this.state.volume);
     this.engine.setDelayDivision(this.state.division);
-    this.engine.avOffset = this.state.avOffsetMs / 1000;
     this.engine.onEnded = () => void this.next(true);
     this.buildKnobs();
     this.bindControls();
@@ -244,8 +244,7 @@ export class OperatorApp {
     this.library.start().catch(() => this.toast('Could not read the preset folder.', true));
     void this.library.ready.then(() => { this.presetsRead = true; });
     void restoreVisual(this.state.visual, this.library.ready, () => !!this.target, (id) => this.show.start(id));
-    this.refs.syncInput.value = String(this.state.avOffsetMs);
-    this.refs.syncOutput.textContent = `${this.state.avOffsetMs} ms`;
+    this.setSync(this.state.avOffsetMs);
     this.refs.hud.setFx(false, false);
     this.renderQueue();
 
@@ -394,14 +393,8 @@ export class OperatorApp {
       for (const [menu] of menus) if (!menu.contains(event.target as Node)) menu.classList.remove('is-open');
     });
     for (const swatch of r.swatches) swatch.addEventListener('click', () => this.applyPalette(swatch.dataset.palette ?? 'acid'));
-    r.syncInput.addEventListener('input', () => {
-      const ms = Number(r.syncInput.value);
-      this.state.avOffsetMs = ms;
-      this.engine.avOffset = ms / 1000;
-      r.syncOutput.textContent = `${ms} ms`;
-      this.syncTap();
-      this.persist();
-    });
+    r.syncInput.addEventListener('input', () => this.setSync(Number(r.syncInput.value)));
+    r.syncReset.addEventListener('click', () => this.setSync(DEFAULT_STATE.avOffsetMs));
     r.stage.addEventListener('dblclick', () => this.setStage(!this.stageOn));
     this.waveform.onSeek = (seconds) => this.engine.seek(seconds);
     window.addEventListener('mousemove', () => this.wake());
@@ -515,6 +508,11 @@ export class OperatorApp {
       this.outputFeed.stop();
     });
     onLinkPort((port) => this.attachPort(port));
+    wireUpdateButton(this.refs.updateButton, {
+      source: this.platform,
+      isPlaying: () => this.engine.playing,
+      onError: (message) => this.toast(message, true),
+    });
   }
 
   // ---------- Queue ----------
@@ -907,10 +905,19 @@ export class OperatorApp {
     this.state.palette = palette.id;
     document.documentElement.dataset.theme = palette.id;
     this.stage?.setPalette(palette);
-    this.refs.themeLabel.textContent = palette.label;
     for (const swatch of this.refs.swatches) swatch.classList.toggle('is-on', swatch.dataset.palette === palette.id);
     this.waveform.markDirty();
     this.sendLook();
+    this.persist();
+  }
+
+  /** How long the visuals wait for the speakers. */
+  private setSync(ms: number): void {
+    this.state.avOffsetMs = ms;
+    this.engine.avOffset = ms / 1000;
+    this.refs.syncInput.value = String(ms);
+    this.refs.syncOutput.textContent = `${ms} ms`;
+    this.syncTap();
     this.persist();
   }
 

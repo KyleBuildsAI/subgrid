@@ -30,6 +30,14 @@ Download one of the two builds from the [releases page](https://github.com/KyleB
 | `SUBGRID-Setup-<version>.exe` | Installer. Adds Start menu and desktop shortcuts and the *Open with* entries. Per-user, no admin needed. |
 | `SUBGRID-<version>-portable.exe` | Single file, no install. Use *Open with → Choose another app → Browse* to point audio files at it. |
 
+### Updates
+
+About four seconds after it starts, the program asks the releases page on GitHub whether there is a newer version. If there is, a lit **UPDATE** button appears at the top left. One click downloads the new version, installs it and restarts SUBGRID; queue and settings stay. If a track is playing when the download is done, the button changes to **RESTART TO UPDATE** and waits for you. An update you leave waiting installs when you close the program.
+
+The portable build is a single file and cannot replace itself: its button opens the releases page. Without a connection nothing appears and nothing else changes. Versions up to 0.2.0-beta.6 have no update check, so install the next one by hand.
+
+### First start
+
 The builds are not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time. Choose *More info → Run anyway*.
 
 ## Keys
@@ -56,7 +64,7 @@ Left and Right work in stage mode and the output window too. Text fields and ran
 
 Drag a knob up or down (Shift for fine control), turn the mouse wheel, or press Up or Down while focused. Double-click to reset.
 
-If hits look early on your speakers (Bluetooth adds delay), raise **Visual sync** in the colour menu.
+If hits look early on your speakers (Bluetooth adds delay), raise **Visual sync** in the **COLOR** menu. **RESET** puts it back to 0 ms.
 
 ## Develop
 
@@ -73,6 +81,8 @@ npm run test-audio     # writes synthetic test tracks to test-audio/
 npm run smoke          # end-to-end run of the built app, muted: every scene, stage, output window
 npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
 ```
+
+`npm run dist` uploads nothing. For the update check to find a release on GitHub, attach these files from `release/` to it: the installer, its `.blockmap`, the portable build and `latest.yml` (betas too). The tag is `v<version>`.
 
 The smoke test writes screenshots, `report.json` and the full renderer console to `.scratch/smoke-out/` and fails on any console error or warning.
 
