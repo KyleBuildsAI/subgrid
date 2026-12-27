@@ -1,5 +1,6 @@
 import { INTENSITY_RATE, type TrackAnalysis } from './analysis-core';
 import type { AudioEngine } from './engine';
+import { analysedGrid } from './tempo';
 import { createFrame, SPECTRUM_BANDS, WAVE_POINTS, type VizFrame } from '../viz/frame';
 
 interface BinRange {
@@ -222,7 +223,7 @@ export class FeatureExtractor {
 
   setAnalysis(analysis: TrackAnalysis | null): void {
     this.analysis = analysis;
-    this.grid = analysis && analysis.bpm ? { bpm: analysis.bpm, offset: analysis.beatOffset, downbeat: analysis.downbeat } : null;
+    this.grid = analysedGrid(analysis);
     this.reposition(this.engine.audiblePosition);
   }
 

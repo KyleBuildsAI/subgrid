@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["node"],
+    "erasableSyntaxOnly": true
+  },
+  "include": ["../app-check.mjs", "./**/*.ts", "./entry.mjs"]
+}

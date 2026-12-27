@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: ws://localhost:* http://localhost:*"
+    />
+    <title>SUBGRID DJ lab</title>
+    <style>
+      #root {
+        min-height: 100vh;
+        display: grid;
+        align-content: center;
+        justify-items: center;
+        gap: 18px;
+        background: radial-gradient(120% 80% at 50% 0%, rgba(var(--acid-rgb), 0.05), transparent 60%), var(--bg);
+      }
+      .lab-frame {
+        width: 1600px;
+        display: grid;
+        gap: 12px;
+        padding: 16px;
+        background:
+          radial-gradient(70% 150% at 50% 0%, rgba(255, 255, 255, 0.055), transparent 70%),
+          linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 26%, var(--metal-lo) 100%);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      .lab-controls, .lab-controls div { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
+      .lab-controls { gap: 32px; }
+      .lab-controls output { min-width: 215px; color: var(--ink-2); }
+      [data-capture] .lab-controls { display: none; }
+      [data-capture] .lab-stage { position: absolute; left: 0; top: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/dj/ui/dj-lab.ts"></script>
+  </body>
+</html>

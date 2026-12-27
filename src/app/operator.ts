@@ -3,6 +3,7 @@ import { analyseInWorker, decodeToMono, locateInWorker, MAX_ANALYSIS_SECONDS } f
 import { ClockCheck } from '../audio/clock-check';
 import { AudioEngine, DELAY_DIVISIONS, eqKnobToDb, type EqBand } from '../audio/engine';
 import { FeatureExtractor, type GridOverride } from '../audio/features';
+import { addTap, analysedGrid, gridFromTaps, MAX_BPM, MIN_BPM, sameGrid, scaleGrid, TAP_PAUSE_MS, TAPS_NEEDED, type Tap } from '../audio/tempo';
 import type { MilkPcm, VisualSettings } from '../milk/milk-types';
 import { createMilkPcm } from '../milk/pcm-tap';
 import { PresetLibrary, type LibraryChange } from '../milk/preset-library';
@@ -20,11 +21,13 @@ import { VisualsMenu } from '../ui/visuals-menu';
 import { WaveformView } from '../ui/waveform';
 import { createFrame, type VizFrame } from '../viz/frame';
 import { paletteById } from '../viz/palette';
+import { DjMode, type DjSong } from './dj-mode';
 import { Director } from './director';
 import { onLinkPort, type LinkMessage, type LinkReply, type OutputStats } from './link';
 import { OutputStage } from './output-stage';
 import { buildOperatorDom, type OperatorRefs } from './operator-dom';
-import { mimeFor, sourceFileName, sourceName, type Platform, type TrackMeta, type TrackSource } from './platform';
+import { mimeFor, sourceFileName, sourceName, trackNames, type Platform, type TrackMeta, type TrackSource } from './platform';
+import { Ratings } from './ratings';
 import { sceneShortcut } from './scene-order';
 import { Show, type Showing } from './show';
 import { StageView } from './stage-view';
@@ -35,7 +38,7 @@ import { VisualList } from './visual-list';
 import { loadVisual, restoreVisual } from './visual-loader';
 import { wireWindowButtons } from './window-buttons';
 
-interface Track {
+export interface Track {
   id: number;
   source: TrackSource;
   name: string;
@@ -105,6 +108,8 @@ export class OperatorApp {
   private readonly refs: OperatorRefs;
   private readonly waveform: WaveformView;
   private readonly queueView: QueueView;
+  private readonly dj: DjMode;
+  private readonly ratings: Ratings;
   private readonly library: PresetLibrary;
   private readonly list: VisualList;
   private readonly presetPanel: PresetPanel;
@@ -123,7 +128,8 @@ export class OperatorApp {
   private cuePoint: number | null = null;
   private port: MessagePort | null = null;
   private stageOn = false;
-  private taps: number[] = [];
+  private taps: Tap[] = [];
+  private tapTimer = 0;
   private timeText = '';
   private stepKey = '';
   private queueRestored = false;
@@ -198,13 +204,37 @@ export class OperatorApp {
       onResetFolder: () => void this.changePresetFolder(false),
     });
     this.waveform = new WaveformView(this.refs.wave);
+    this.ratings = new Ratings(platform, (source) => this.refreshRatings(source), (message) => this.toast(message, true));
+    this.dj = new DjMode({
+      audio: this.engine, platform, state, refs: this.refs,
+      find: (id) => this.tracks.find((track) => track.id === id),
+      current: () => this.current(),
+      selected: () => this.tracks.find((track) => track.id === this.selectedId) ?? this.tracks[0],
+      analysis: () => this.analysis,
+      add: (sources) => this.addSources(sources, false),
+      begin: () => this.resetTransport(),
+      follow: (song) => this.followTrack(song),
+      restore: (song, bytes) => this.restorePlayer(song, bytes),
+      sharedKey: (key, shift) => this.sharedKey(key, shift),
+      refresh: () => this.renderQueue(),
+      sendTrack: () => this.sendTrack(),
+      volume: (value) => this.volumeKnob?.setValue(value, true),
+      save: () => this.persist(),
+      notify: (message, error) => this.toast(message, error),
+    });
     this.queueView = new QueueView(this.refs.queueList, this.refs.queueCount, {
-      onPlay: (id) => void this.playTrack(id, true),
+      onPlay: (id) => void (this.dj.active ? this.dj.loadOther(id) : this.playTrack(id, true)),
+      onLoad: (deck, id) => void this.dj.load(deck, id),
       onSelect: (id) => {
         this.selectedId = id;
         this.renderQueue();
       },
       onRemove: (id) => this.removeTrack(id),
+      onRate: (id, changes) => {
+        const track = this.tracks.find((item) => item.id === id);
+        if (track && this.state.rateSongs) void this.ratings.set(track.source, changes, track.bpm);
+      },
+      position: () => this.engine.position,
     });
   }
 
@@ -232,8 +262,8 @@ export class OperatorApp {
     };
     this.engine.setVolume(this.state.volume);
     this.engine.setDelayDivision(this.state.division);
-    this.engine.onEnded = () => void this.next(true);
-    this.engine.onJump = () => this.clockCheck.start();
+    this.engine.onEnded = () => { if (!this.dj.active) void this.next(true); };
+    this.engine.onJump = () => { if (!this.dj.active) this.clockCheck.start(); };
     this.buildKnobs();
     this.bindControls();
     this.bindKeys();
@@ -257,6 +287,7 @@ export class OperatorApp {
     void stage.prepareAll();
 
     const launch = await this.platform.launchInfo();
+    this.refs.settings.setVersion(launch.version);
     const params = new URLSearchParams(location.search);
     if (launch.smoke || params.get('mute') === '1') this.engine.setMonitorMuted(true);
     if (launch.smoke) this.show.setSettings({ auto: false });
@@ -265,12 +296,12 @@ export class OperatorApp {
     await this.restoreQueue(launch.files.length === 0 && !launch.crashed && !params.get('demo'));
     if (launch.crashed) this.toast('SUBGRID had to restart this window.', true);
     this.persist();
-    if (launch.files.length) this.addSources(await this.platform.sourcesFromPaths(launch.files), true);
+    if (launch.files.length) this.addSources(launch.files, true);
     else if (params.get('demo')) this.addSources([{ kind: 'url', url: params.get('demo') as string }], true);
     if (launch.smoke) {
       const { runSmoke } = await import('./smoke');
       void runSmoke({
-        stage, show: this.show, director: this.director, list: this.list, library: this.library,
+        stage, dj: this.dj, show: this.show, director: this.director, list: this.list, library: this.library,
         engine: this.engine, features: this.features, refs: this.refs, presetPanel: this.presetPanel,
         analysis: () => this.analysis, analysisMs: () => this.analysisMs,
         outputShowing: () => this.output?.rendering?.id ?? null,
@@ -361,6 +392,7 @@ export class OperatorApp {
 
   private bindControls(): void {
     const r = this.refs;
+    r.djButton.addEventListener('click', () => void this.dj.toggle());
     r.play.el.addEventListener('click', () => void this.togglePlay());
     r.prevButton.addEventListener('click', () => void this.previous());
     r.nextButton.addEventListener('click', () => void this.next(false));
@@ -382,19 +414,15 @@ export class OperatorApp {
     r.halfButton.addEventListener('click', () => this.scaleTempo(0.5));
     r.doubleButton.addEventListener('click', () => this.scaleTempo(2));
     r.tapButton.addEventListener('click', () => this.tap());
-    const menus: [HTMLElement, HTMLButtonElement][] = [
-      [r.themeMenu, r.themeButton],
-      [r.visualsMenu, r.visualsButton],
-    ];
-    for (const [menu, button] of menus) {
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        for (const [other] of menus) if (other !== menu) other.classList.remove('is-open');
-        menu.classList.toggle('is-open');
-      });
-    }
-    document.addEventListener('click', (event) => {
-      for (const [menu] of menus) if (!menu.contains(event.target as Node)) menu.classList.remove('is-open');
+    r.bpmReset.addEventListener('click', () => this.resetTempo());
+    r.settings.bind(this.state, (name, on) => {
+      this.state[name] = on;
+      this.renderQueue();
+      if (name === 'artistNames') {
+        this.dj.refreshNames();
+        this.sendTrack();
+      } else if (on) void this.loadRatings(this.tracks, true);
+      this.persist();
     });
     for (const swatch of r.swatches) swatch.addEventListener('click', () => this.applyPalette(swatch.dataset.palette ?? 'acid'));
     r.syncInput.addEventListener('input', () => this.setSync(Number(r.syncInput.value)));
@@ -405,7 +433,7 @@ export class OperatorApp {
   }
 
   private sharedKey(key: ShowKey, shift: boolean): void {
-    runShowKey(key, shift, this.show, (delta) => this.engine.seek(this.engine.position + delta), () => void this.togglePlay());
+    runShowKey(key, shift, this.show, (delta) => this.dj.active ? this.dj.seek(delta) : this.engine.seek(this.engine.position + delta), () => void this.togglePlay());
   }
 
   private bindKeys(): void {
@@ -427,14 +455,7 @@ export class OperatorApp {
         }
         return;
       }
-      const menu = this.openMenu();
-      if (menu) {
-        if (key === 'Escape') {
-          menu.classList.remove('is-open');
-          event.preventDefault();
-        }
-        return;
-      }
+      if (this.refs.app.querySelector('.topbar .menu.is-open')) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (shared.handle(event)) return;
@@ -454,8 +475,10 @@ export class OperatorApp {
       else if (key === 'p' || key === 'P') this.togglePresetPanel();
       else if (key === 'f' || key === 'F' || key === 'F11') this.setStage(!this.stageOn);
       else if (key === 'Escape' && this.stageOn) this.setStage(false);
-      else if (key === 't' || key === 'T') this.tap();
-      else if (key === 'PageUp') void this.previous();
+      else if (this.dj.shortcut(event)) return;
+      else if (key === 't' || key === 'T') {
+        if (!event.repeat) this.tap();
+      } else if (key === 'PageUp') void this.previous();
       else if (key === 'PageDown') void this.next(false);
       else if (key === 'Delete' && this.selectedId !== null) this.removeTrack(this.selectedId);
       else return;
@@ -463,15 +486,16 @@ export class OperatorApp {
     });
   }
 
-  /** The menu of the top bar that is open, if one is. */
-  private openMenu(): HTMLElement | null {
-    return [this.refs.themeMenu, this.refs.visualsMenu].find((menu) => menu.classList.contains('is-open')) ?? null;
-  }
-
   private bindDrop(): void {
     const app = this.refs.app;
     let depth = 0;
+    // A deck handles its own drops and stops propagation before the window sees them.
+    window.addEventListener('drop', () => {
+      depth = 0;
+      app.classList.remove('is-dragging');
+    }, true);
     window.addEventListener('dragenter', (event) => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
       event.preventDefault();
       depth++;
       app.classList.add('is-dragging');
@@ -483,9 +507,7 @@ export class OperatorApp {
     });
     window.addEventListener('drop', (event) => {
       event.preventDefault();
-      depth = 0;
-      app.classList.remove('is-dragging');
-      if (!event.dataTransfer) return;
+      if (!event.dataTransfer?.files.length) return;
       this.platform
         .sourcesFromDrop(event.dataTransfer)
         .then((sources) => {
@@ -512,11 +534,16 @@ export class OperatorApp {
       this.outputFeed.stop();
     });
     onLinkPort((port) => this.attachPort(port));
-    wireUpdateButton(this.refs.updateButton, {
-      source: this.platform,
-      isPlaying: () => this.engine.playing,
-      notify: (message, isError) => this.toast(message, isError),
-    });
+    window.addEventListener('focus', () => void this.loadRatings(this.tracks, true));
+    const settings = this.refs.settings;
+    if (settings.updateButton) {
+      wireUpdateButton(settings.updateButton, {
+        source: this.platform,
+        isPlaying: () => this.engine.playing,
+        notify: (message, isError) => this.toast(message, isError),
+        onWaiting: (waiting) => settings.setWaiting(waiting),
+      });
+    }
   }
 
   // ---------- Queue ----------
@@ -530,23 +557,38 @@ export class OperatorApp {
     }
   }
 
-  private addSources(sources: TrackSource[], playFirst: boolean): void {
+  private addSources(sources: TrackSource[], playFirst: boolean): Track[] {
     const added: Track[] = sources.map((source) => ({ id: this.nextId++, source, name: sourceName(source), meta: null, duration: null, bpm: null, error: null }));
     this.tracks.push(...added);
     this.renderQueue();
     this.persist();
     void this.loadMetas(added);
-    if (playFirst && added.length) void this.playTrack(added[0].id, true);
+    void this.loadRatings(added);
+    if (playFirst && added.length && !this.dj.active) void this.playTrack(added[0].id, true);
+    return added;
   }
 
   private async restoreQueue(loadCurrent: boolean): Promise<void> {
     if (!this.platform.isDesktop || this.state.queue.length === 0) return;
-    const restored: Track[] = this.state.queue.map((path) => ({ id: this.nextId++, source: { kind: 'path', path }, name: sourceName({ kind: 'path', path }), meta: null, duration: null, bpm: null, error: null }));
-    this.tracks.push(...restored);
-    this.renderQueue();
-    void this.loadMetas(restored);
+    const restored = this.addSources(this.state.queue.map((path, index) => ({ kind: 'path', path, folder: this.state.folders[index] ?? undefined })), false);
     const current = restored[this.state.current];
     if (current && loadCurrent) await this.playTrack(current.id, false);
+  }
+
+  private async loadRatings(tracks: Track[], refresh = false): Promise<void> {
+    if (!this.state.rateSongs) return;
+    await this.ratings.load(tracks.map((track) => track.source), refresh);
+    this.refreshRatings();
+  }
+
+  /** The same song can be queued more than once. Change its controls in place, including on rollback. */
+  private refreshRatings(changed?: TrackSource): void {
+    if (!this.state.rateSongs) return;
+    for (const { id, source } of this.tracks) {
+      if (source.kind !== 'path' || (changed?.kind === 'path' && source.path.toLowerCase() !== changed.path.toLowerCase())) continue;
+      const rating = this.ratings.get(source);
+      if (rating) this.queueView.updateRating(id, rating);
+    }
   }
 
   /** A few files at a time: a big folder must not open thousands of them at once. */
@@ -572,6 +614,7 @@ export class OperatorApp {
       if (track.meta?.duration && !track.duration) track.duration = track.meta.duration;
       if (track.meta?.bpm && !track.bpm) track.bpm = track.meta.bpm;
       this.renderQueueSoon();
+      if (this.dj.active) this.dj.refreshNames(track.id);
       if (track.id === this.currentId) {
         this.sendTrack();
         this.refs.formatInfo.textContent = this.formatLabel(track);
@@ -586,7 +629,8 @@ export class OperatorApp {
     if (index < 0) return;
     this.tracks.splice(index, 1);
     if (this.selectedId === id) this.selectedId = this.tracks[Math.min(index, this.tracks.length - 1)]?.id ?? null;
-    if (this.currentId === id) this.stopCurrent();
+    if (this.dj.active) this.dj.remove(id);
+    else if (this.currentId === id) this.stopCurrent();
     this.renderQueue();
     this.persist();
   }
@@ -594,37 +638,36 @@ export class OperatorApp {
   private clearQueue(): void {
     this.tracks = [];
     this.selectedId = null;
-    this.stopCurrent();
+    if (this.dj.active) this.dj.remove();
+    else this.stopCurrent();
     this.renderQueue();
     this.persist();
   }
 
   private stopCurrent(): void {
-    this.loadToken++;
+    this.resetTransport();
     this.engine.unload();
-    this.clockCheck.stop();
-    this.currentId = null;
-    this.analysis = null;
-    this.features.reset();
-    this.director.setTrack(null);
     this.waveform.clear();
-    this.refs.formatInfo.textContent = 'NO TRACK';
-    this.refreshBpm();
-    this.sendTrack();
+    this.followTrack(null);
   }
 
   private renderQueue(): void {
     this.queueView.render(
-      this.tracks.map((t) => ({
-        id: t.id,
-        title: t.meta?.title || t.name,
-        artist: t.meta?.artist || t.meta?.album || '',
-        duration: t.duration,
-        bpm: t.bpm,
-        error: t.error,
-      })),
+      this.tracks.map((track) => {
+        const { title, artist } = trackNames(track.name, track.meta, this.state.artistNames);
+        return {
+          id: track.id,
+          title,
+          artist: artist || (this.state.artistNames && track.meta?.album) || '',
+          duration: track.duration,
+          bpm: track.bpm,
+          error: track.error,
+          rating: this.state.rateSongs ? this.ratings.get(track.source) : undefined,
+        };
+      }),
       this.currentId,
       this.selectedId,
+      this.dj.active ? this.dj.loaded : undefined,
     );
     this.refs.hud.showDropHint(this.tracks.length === 0);
   }
@@ -635,25 +678,52 @@ export class OperatorApp {
     return this.tracks.find((t) => t.id === this.currentId);
   }
 
+  private resetTransport(): number {
+    this.clockCheck.stop();
+    this.endTaps();
+    this.cuePoint = null;
+    this.waveform.setCue(null);
+    this.refs.cueButton.classList.remove('is-on');
+    return ++this.loadToken;
+  }
+
+  private restorePlayer(song: DjSong | null, bytes?: ArrayBuffer): void {
+    if (!song || !bytes) return this.stopCurrent();
+    this.followTrack(song);
+    if (song.analysis) this.waveform.setAnalysis(song.analysis, this.engine.duration, song.grid);
+    else this.waveform.setLive(this.engine.duration, 'LIVE ANALYSIS');
+    // ClockCheck searches the worker's last track, which may have been on the other deck.
+    void this.analyse(song.track, bytes, ++this.loadToken);
+  }
+
+  private followTrack(song: DjSong | null): void {
+    const track = song?.track;
+    this.currentId = track?.id ?? null;
+    this.analysis = song?.analysis ?? null;
+    const grid = song?.grid ?? null;
+    this.features.reset();
+    this.features.setAnalysis(this.analysis);
+    this.features.setGrid(grid);
+    this.director.setTrack(this.analysis, grid);
+    this.refs.formatInfo.textContent = track ? this.formatLabel(track) : 'NO TRACK';
+    this.engine.setTempo(grid?.bpm ?? 0);
+    this.refreshBpm();
+    this.sendTrack();
+    this.renderQueue();
+    this.persist();
+  }
+
   private async playTrack(id: number, autoplay: boolean): Promise<void> {
     const track = this.tracks.find((t) => t.id === id);
     if (!track) return;
-    const token = ++this.loadToken;
-    this.currentId = id;
+    const token = this.resetTransport();
     this.selectedId = id;
-    this.cuePoint = null;
-    this.analysis = null;
-    this.clockCheck.stop();
-    this.waveform.setCue(null);
-    this.refs.cueButton.classList.remove('is-on');
-    this.features.reset();
-    this.director.setTrack(null);
-    this.engine.setTempo(0);
     this.waveform.setLoading(track.duration ?? 0);
-    this.refs.formatInfo.textContent = this.formatLabel(track);
-    this.renderQueue();
-    this.sendTrack();
-    this.refreshBpm();
+    // A long mix can have a saved grid even though it gets no analysis.
+    const grid = this.savedGrid(track);
+    if (grid) track.bpm = grid.bpm;
+    this.waveform.setGrid(grid);
+    this.followTrack({ track, analysis: null, grid });
 
     let bytes: ArrayBuffer;
     try {
@@ -701,10 +771,10 @@ export class OperatorApp {
       this.features.setAnalysis(analysis);
       // The listener may have jumped while the track was still being analysed.
       this.clockCheck.start();
-      const override = this.gridKey(track) ? this.state.grids[this.gridKey(track) as string] : undefined;
-      if (override) this.features.setGrid(override);
-      this.applyGrid(track, this.features.getGrid(), false);
-      this.waveform.setAnalysis(analysis, duration, this.features.getGrid());
+      const grid = this.savedGrid(track) ?? analysedGrid(analysis);
+      this.director.setAnalysis(analysis, grid);
+      this.applyGrid(track, grid);
+      this.waveform.setAnalysis(analysis, duration, grid);
     } catch (error) {
       if (token !== this.loadToken) return;
       console.error('[subgrid] analysis failed', error);
@@ -724,6 +794,7 @@ export class OperatorApp {
   }
 
   private async togglePlay(): Promise<void> {
+    if (this.dj.active) return this.dj.togglePlay();
     if (this.currentId === null || !this.engine.hasTrack) {
       const id = this.selectedId ?? this.tracks[0]?.id;
       if (id !== undefined) await this.playTrack(id, true);
@@ -769,52 +840,84 @@ export class OperatorApp {
     return track.source.kind === 'path' ? track.source.path : null;
   }
 
-  private applyGrid(track: Track, grid: GridOverride | null, save: boolean): void {
+  private savedGrid(track: Track): GridOverride | null {
+    const key = this.gridKey(track);
+    return (key && this.state.grids[key]) || null;
+  }
+
+  private applyGrid(track: Track, grid: GridOverride | null): void {
     this.features.setGrid(grid);
-    if (save) this.director.setGrid(grid);
-    else this.director.setAnalysis(this.analysis, grid);
     this.engine.setTempo(grid?.bpm ?? 0);
     this.waveform.setGrid(grid);
     track.bpm = grid?.bpm ?? track.meta?.bpm ?? null;
-    const key = this.gridKey(track);
-    if (save && key && grid) {
-      this.state.grids[key] = grid;
-      this.persist();
-    }
     this.renderQueue();
     this.refreshBpm();
     this.refs.hud.setBpm(grid?.bpm ?? 0);
     this.sendTrack();
   }
 
+  /** A tempo set by hand. It is remembered with the track until it is the measured one again. */
+  private setTempo(track: Track, grid: GridOverride | null): void {
+    this.director.setGrid(grid);
+    const key = this.gridKey(track);
+    if (key) {
+      if (grid && !sameGrid(grid, analysedGrid(this.analysis))) this.state.grids[key] = grid;
+      else delete this.state.grids[key];
+      this.persist();
+    }
+    this.applyGrid(track, grid);
+  }
+
   private scaleTempo(factor: number): void {
     const track = this.current();
     const grid = this.features.getGrid();
-    if (!track || !grid) return;
-    const bpm = Math.round(grid.bpm * factor * 1000) / 1000;
-    if (bpm < 40 || bpm > 400) return;
-    this.applyGrid(track, { ...grid, bpm }, true);
+    if (!track || !grid) {
+      this.toast(track ? 'No BPM yet. Tap along with TAP to set it.' : 'Play a track first.');
+      return;
+    }
+    const scaled = scaleGrid(grid, factor);
+    if (scaled) this.setTempo(track, scaled);
+    else this.toast(`The BPM stays between ${MIN_BPM} and ${MAX_BPM}.`);
+  }
+
+  private resetTempo(): void {
+    const track = this.current();
+    this.endTaps();
+    if (track) this.setTempo(track, analysedGrid(this.analysis));
   }
 
   private tap(): void {
-    const now = performance.now();
-    if (this.taps.length && now - this.taps[this.taps.length - 1] > 2000) this.taps = [];
-    this.taps.push(now);
-    if (this.taps.length > 8) this.taps.shift();
-    this.refs.tapButton.classList.add('is-on');
-    setTimeout(() => this.refs.tapButton.classList.remove('is-on'), 90);
     const track = this.current();
-    if (this.taps.length < 4 || !track) return;
-    const intervals = this.taps.slice(1).map((t, i) => t - this.taps[i]).sort((a, b) => a - b);
-    const median = intervals[Math.floor(intervals.length / 2)];
-    const bpm = Math.round((60000 / median) * 10) / 10;
-    this.applyGrid(track, { bpm, offset: this.engine.audiblePosition, downbeat: 0 }, true);
+    if (!track) {
+      this.toast('Play a track first, then tap along.');
+      return;
+    }
+    const { tapButton } = this.refs;
+    this.taps = addTap(this.taps, { at: performance.now(), position: this.engine.playing ? this.engine.audiblePosition : null });
+    const count = this.taps.length;
+    tapButton.textContent = count < TAPS_NEEDED ? `${count}/${TAPS_NEEDED}` : 'TAP';
+    tapButton.classList.add('is-on');
+    setTimeout(() => tapButton.classList.remove('is-on'), 90);
+    window.clearTimeout(this.tapTimer);
+    this.tapTimer = window.setTimeout(() => this.endTaps(), TAP_PAUSE_MS);
+    const grid = gridFromTaps(this.taps, analysedGrid(this.analysis));
+    if (grid) this.setTempo(track, grid);
+    else if (count >= TAPS_NEEDED) this.toast(`The BPM stays between ${MIN_BPM} and ${MAX_BPM}.`);
+  }
+
+  private endTaps(): void {
+    window.clearTimeout(this.tapTimer);
+    this.taps = [];
+    this.refs.tapButton.textContent = 'TAP';
   }
 
   private refreshBpm(): void {
     const grid = this.features.getGrid();
-    const value = this.refs.bpmValue;
-    value.replaceChildren(grid ? grid.bpm.toFixed(1) : '---', h('small', null, 'BPM'));
+    this.refs.bpmValue.replaceChildren(grid ? grid.bpm.toFixed(1) : '---', h('small', null, 'BPM'));
+    const isByHand = grid !== null && !sameGrid(grid, analysedGrid(this.analysis));
+    this.refs.bpmReset.disabled = !isByHand;
+    this.refs.bpmReset.classList.toggle('is-disabled', !isByHand);
+    this.refs.bpmReset.classList.toggle('is-on', isByHand);
   }
 
   // ---------- Look ----------
@@ -916,6 +1019,7 @@ export class OperatorApp {
     this.stage?.setPalette(palette);
     for (const swatch of this.refs.swatches) swatch.classList.toggle('is-on', swatch.dataset.palette === palette.id);
     this.waveform.markDirty();
+    this.dj.markDirty();
     this.sendLook();
     this.persist();
   }
@@ -1045,9 +1149,8 @@ export class OperatorApp {
     if (!track) return null;
     return {
       number: this.tracks.indexOf(track) + 1,
-      title: track.meta?.title || track.name,
-      artist: track.meta?.artist || '',
-      bpm: this.features.getGrid()?.bpm ?? 0,
+      ...trackNames(track.name, track.meta, this.state.artistNames),
+      bpm: this.dj.active ? this.dj.bpm : this.features.getGrid()?.bpm ?? 0,
     };
   }
 
@@ -1069,7 +1172,9 @@ export class OperatorApp {
 
   /** Decide before the draw so a hot cue starts on this frame, including the pull into a drop. */
   private sampleFrame(now: number): VizFrame {
+    if (this.dj.active) this.dj.update();
     const frame = this.features.compute(now);
+    if (this.dj.active) frame.bpm = this.dj.bpm;
     if (this.target) this.show.frame(frame.time, now / 1000, frame.playing);
     if (this.tapActive !== this.needsPcm()) this.syncTap();
     return frame;
@@ -1082,14 +1187,15 @@ export class OperatorApp {
     this.display.countdown(this.director.progress);
     // Everything else writes to the DOM. Nobody can read more than 60 updates a second there,
     // and at 240 Hz the main thread has about 4 ms per frame for the visuals.
-    if (this.interfaceGate.due(now)) this.updateInterface(f);
+    if (this.interfaceGate.due(now)) this.updateInterface(f, now);
     if (this.readoutGate.due(now)) this.updateReadout();
   }
 
-  private updateInterface(f: VizFrame): void {
+  private updateInterface(f: VizFrame, now: number): void {
     const r = this.refs;
     r.arrows.update(f);
     r.hud.update(f);
+    if (this.dj.active) return this.dj.draw(now);
     this.waveform.update(f.time);
     this.updateSteps(f);
     this.updateTime();
@@ -1170,9 +1276,17 @@ export class OperatorApp {
     if (!this.queueRestored) return;
     window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
-      const paths = this.tracks.filter((t) => t.source.kind === 'path');
-      this.state.queue = paths.map((t) => (t.source as { path: string }).path);
-      this.state.current = paths.findIndex((t) => t.id === this.currentId);
+      const queue: string[] = [];
+      const folders: (string | null)[] = [];
+      this.state.current = -1;
+      for (const { id, source } of this.tracks) {
+        if (source.kind !== 'path') continue;
+        if (id === this.currentId) this.state.current = queue.length;
+        queue.push(source.path);
+        folders.push(source.folder?.trim() ? source.folder : null);
+      }
+      this.state.queue = queue;
+      this.state.folders = folders;
       this.platform.saveState(this.state);
     }, 400);
   }

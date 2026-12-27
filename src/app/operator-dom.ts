@@ -5,6 +5,7 @@ import { installDefs, ledButton, Meter, miniButton, pillButton, pillWell, PlayBu
 import { h } from '../ui/dom';
 import { Hud, BeatArrows } from '../ui/hud';
 import { icon } from '../ui/icons';
+import { SettingsMenu, wireMenus } from '../ui/settings-menu';
 import { PALETTES } from '../viz/palette';
 
 /** The two windows share a HUD, the operator also owns the deck. */
@@ -12,8 +13,9 @@ export interface OperatorRefs {
   app: HTMLElement;
   arrows: BeatArrows;
   formatInfo: HTMLElement;
-  /** Hidden until there is a newer version; wireUpdateButton fills it. */
-  updateButton: HTMLButtonElement;
+  settings: SettingsMenu;
+  settingsMenu: HTMLElement;
+  showMenu(open: HTMLElement | null): void;
   themeMenu: HTMLElement;
   themeButton: HTMLButtonElement;
   swatches: HTMLButtonElement[];
@@ -47,12 +49,14 @@ export interface OperatorRefs {
   halfButton: HTMLButtonElement;
   doubleButton: HTMLButtonElement;
   tapButton: HTMLButtonElement;
+  bpmReset: HTMLButtonElement;
   steps: HTMLElement[];
   play: PlayButton;
   nextWell: HTMLButtonElement;
   nextName: HTMLElement;
   nextPips: HTMLElement;
   paceButton: HTMLButtonElement;
+  djButton: HTMLButtonElement;
   /** LED toggle on the left of the rail; switch it with setPressed(). */
   autoButton: HTMLButtonElement;
   /** Previous button, well and next button of the visual selector in the middle of the rail; the preset panel is mounted in it. */
@@ -104,7 +108,8 @@ function menu(button: HTMLButtonElement, panel: HTMLElement): HTMLElement {
 function fitDeck(app: HTMLElement): void {
   let applied = '';
   new ResizeObserver((entries) => {
-    const width = entries[entries.length - 1].contentRect.width;
+    const { width, height } = entries[entries.length - 1].contentRect;
+    app.style.setProperty('--deck-height-zoom', Math.max(0.75, (height - 376) / 458).toFixed(4));
     const zoom = Math.min(1, (width - DECK_SIDE_PADDING * 2) / DECK_DESIGN_WIDTH).toFixed(4);
     if (zoom === applied) return;
     applied = zoom;
@@ -120,7 +125,6 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   installDefs();
   const arrows = new BeatArrows();
   const formatInfo = h('span', { class: 'pill small', title: 'Current file format' }, 'NO TRACK');
-  const updateButton = pill('Check for updates', null, 'update');
 
   const swatches = PALETTES.map((p) => h('button', { class: 'swatch', type: 'button', 'data-palette': p.id, style: `--sw:${p.main}` }, h('i'), p.label));
   const syncInput = h('input', { type: 'range', min: -100, max: SYNC_MAX_MS, step: 5, value: 0, 'aria-label': 'Visual sync offset' });
@@ -140,7 +144,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
       h('div', { class: 'menu-title', style: 'margin-top:14px' }, 'KEYS'),
       h('p', { class: 'menu-note' }, 'Left / Right back and next visual · , / . list order · A auto · L lock · P visual list'),
       h('p', { class: 'menu-note' }, '1 to ' + SCENE_KEYS + ' scenes · 9 last MilkDrop preset · [ ] cycle scenes and MilkDrop'),
-      h('p', { class: 'menu-note' }, 'Space play / pause · Shift + Left / Right seek 5 s · PgUp / PgDn track · F or F11 stage · Esc leave · T tap tempo'),
+      h('p', { class: 'menu-note' }, 'D DJ deck · Space play / pause · Shift + Left / Right seek 5 s · PgUp / PgDn track · F or F11 stage · Esc leave · T tap tempo'),
       h('p', { class: 'menu-note' }, 'Up / Down browse list · Enter choose · Ctrl+O add files · Delete remove track'),
     ),
   );
@@ -151,14 +155,17 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   outputButton.title = 'Open a clean visuals window for a second screen or OBS window capture';
   const stageButton = pill('Stage', 'stage', 'primary');
   stageButton.title = 'Fullscreen visuals with the title overlay (F)';
+  const settings = new SettingsMenu(isDesktop);
+  const settingsMenu = menu(settings.button, settings.panel);
+  const showMenu = wireMenus([[themeMenu, themeButton], [visualsMenu, visualsButton], [settingsMenu, settings.button]]);
   const windowSet = hasWindowButtons ? windowButtons() : null;
 
   const topbar = h(
     'header',
     { class: 'topbar' },
-    h('div', { class: 'top-left' }, formatInfo, isDesktop ? updateButton : null),
+    h('div', { class: 'top-left' }, formatInfo),
     arrows.el,
-    h('div', { class: 'top-right' }, themeMenu, visualsMenu, outputButton, stageButton, windowSet?.el),
+    h('div', { class: 'top-right' }, themeMenu, visualsMenu, outputButton, stageButton, settingsMenu, windowSet?.el),
   );
 
   const queueList = h('div', { class: 'queue-list', tabindex: 0 });
@@ -187,6 +194,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
 
   const autoButton = ledButton('AUTO', { title: 'Change visuals with the music (A)' });
   const paceButton = pillButton('FLOW', 'Change pace');
+  const djButton = ledButton('DJ DECK', { title: 'Switch the DJ deck on or off (D)' });
   const presetPrev = miniButton('chevLeft', 'Back to the previous visual (Left arrow)');
   const presetNext = miniButton('chevRight', 'Next visual (Right arrow)');
   const presetIndex = h('b', { class: 'preset-index' });
@@ -199,7 +207,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   const readoutSize = h('b', { class: 'readout-size' });
   const readoutExtra = h('span', { class: 'readout-extra' });
   const readout = h('div', { class: 'readout', title: 'Presented frames per second and visual canvas size' }, readoutFps, ' FPS', h('i', null, '/'), readoutSize, readoutExtra);
-  const rail = h('div', { class: 'rail' }, h('div', { class: 'rail-left' }, autoButton, paceButton), presetGroup, h('div', { class: 'rail-right' }, lockButton, readout));
+  const rail = h('div', { class: 'rail' }, h('div', { class: 'rail-left' }, autoButton, paceButton, djButton), presetGroup, h('div', { class: 'rail-right' }, lockButton, readout));
 
   // Sections.
   const prevButton = roundButton('prev', 'Previous / restart (PgUp)');
@@ -212,9 +220,10 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
   const bpmValue = h('div', { class: 'bpm-value' }, '---');
   const halfButton = pillButton('½', 'Halve BPM');
   const doubleButton = pillButton('×2', 'Double BPM');
-  const tapButton = pillButton('TAP', 'Tap on the downbeat to set tempo (T)');
+  const tapButton = pillButton('TAP', 'Tap along with the beat, first tap on the 1: four taps set the tempo (T)');
+  const bpmReset = pillButton('RESET', 'Back to the BPM SUBGRID measured');
   const steps = Array.from({ length: 8 }, (_, i) => stepLed(String((i % 4) + 1), i % 4 === 0));
-  const beat = h('div', { class: 'beat' }, h('div', { class: 'bpm' }, bpmValue, h('div', { class: 'bpm-tools' }, halfButton, doubleButton, tapButton)), h('div', { class: 'steps' }, ...steps));
+  const beat = h('div', { class: 'beat' }, h('div', { class: 'bpm' }, bpmValue, h('div', { class: 'bpm-tools' }, halfButton, doubleButton, tapButton, bpmReset)), h('div', { class: 'steps' }, ...steps));
 
   const play = new PlayButton('Play / pause (Space)');
   const eqSlot = sectionBody('');
@@ -244,7 +253,9 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
     app,
     arrows,
     formatInfo,
-    updateButton,
+    settings,
+    settingsMenu,
+    showMenu,
     themeMenu,
     themeButton,
     swatches,
@@ -276,12 +287,14 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
     halfButton,
     doubleButton,
     tapButton,
+    bpmReset,
     steps,
     play,
     nextWell,
     nextName,
     nextPips,
     paceButton,
+    djButton,
     autoButton,
     presetGroup,
     presetPrev,

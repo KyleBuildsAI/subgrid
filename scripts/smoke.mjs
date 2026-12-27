@@ -16,6 +16,7 @@ const args = process.argv.slice(2);
 const exeIndex = args.indexOf('--exe');
 const exe = exeIndex >= 0 ? path.resolve(args[exeIndex + 1]) : null;
 const track = path.join(root, 'test-audio', 'demo-dnb-174.wav');
+const secondTrack = path.join(root, 'test-audio', 'demo-dubstep-140.wav');
 /** Preset folder of the run: four presets, one of them broken on purpose. The owner's own folder is never read here. */
 const presetFolder = path.join(root, 'tests', 'fixtures', 'milk');
 const FOLDER_PRESETS = 4;
@@ -207,13 +208,13 @@ export function checkLibrary(report) {
 }
 
 async function runSmoke() {
-  if (!existsSync(track)) throw new Error('Missing test audio. Run: npm run test-audio');
+  if (!existsSync(track) || !existsSync(secondTrack)) throw new Error('Missing test audio. Run: npm run test-audio');
   if (!exe && !existsSync(path.join(root, 'dist', 'index.html'))) throw new Error('Missing dist/. Run: npm run build');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(root, '.scratch', 'smoke-out', `${exe ? 'exe' : 'electron'}-${stamp}`);
   await mkdir(outDir, { recursive: true });
   const command = exe ?? (await import('electron')).default;
-  const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`, `--milk-presets=${presetFolder}`, track];
+  const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`, `--milk-presets=${presetFolder}`, track, secondTrack];
   console.log(`[smoke] ${path.basename(command)} -> ${outDir}`);
   let step = 'starting Electron';
   const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
@@ -259,7 +260,11 @@ async function runSmoke() {
   for (const problem of milkProblems) console.error(`[smoke] MilkDrop: ${problem}`);
   const libraryProblems = report && !report.error ? checkLibrary(report) : [];
   for (const problem of libraryProblems) console.error(`[smoke] visuals: ${problem}`);
-  const ok = code === 0 && log && report && !report.error && problems.length === 0 && milkProblems.length === 0 && libraryProblems.length === 0;
+  const dj = report?.dj;
+  const djOk = dj?.advancedA > 0 && dj.advancedB > 0 && dj.peak > 0 && Number.isFinite(dj.phaseMs) && dj.phaseMs < 5
+    && existsSync(path.join(outDir, '17-dj-deck.png'));
+  if (!djOk) console.error('[smoke] Missing or failed DJ playback, beat sync or screenshot');
+  const ok = djOk && code === 0 && log && report && !report.error && problems.length === 0 && milkProblems.length === 0 && libraryProblems.length === 0;
   console.log(ok ? '[smoke] PASS' : `[smoke] FAIL (${report?.error ?? step}, exit code ${code})`);
   return ok ? 0 : 1;
 }

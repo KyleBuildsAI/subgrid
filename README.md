@@ -7,11 +7,38 @@ Look and feel: acid lime on black, poster typography, glowing hardware knobs. Fo
 ## What it does
 
 - **Deck**: play/pause, previous/next, cue, seek on the waveform, 3-band DJ EQ (down to a kill), bipolar low-pass / high-pass filter, tempo-synced delay (1/4, 1/8, 1/8T, 1/16, 3/16), reverb, master volume with a safety limiter.
-- **Track analysis** (in a background worker, about half a second per track): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP and the correction is remembered per file.
+- **Track analysis** (in a background worker, about half a second per track): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP, RESET goes back to the measured value, and the correction is remembered per file.
 - **Waveform**: band-coloured overview with bar ticks, phrase numbers and DROP markers.
 - **Stage mode** (F or double-click the visuals): the visuals fullscreen and nothing else. P still opens the list. The output window keeps the `#001 ▷ Title ◁` overlay.
 - **Output window**: a clean, frameless visuals window for a second screen, projector or OBS (use OBS *Window Capture* on "SUBGRID Output"). Double-click it for fullscreen on whichever screen it is on.
 - **Open with**: the installer registers SUBGRID for audio files, so you can right-click a track and choose *Open with → SUBGRID* (tick *Always use this app* if you want it as the default). Files dropped onto the window or the `.exe` are added too. The queue, volume, theme and visual are remembered between sessions.
+
+## DJ deck
+
+Press **D** or click **DJ DECK** beside FLOW. The current song moves to A at its playing or paused position. Switch back to continue the leading song in the regular player. Both decks then unload. The pictures, beat lights and output follow the louder channel, even when the other deck sets the tempo.
+
+- **Load a song.** Hover over a queue row or select it and click **A** or **B**. Lit letters show where the song is loaded. Double-click the row to load the other deck, or click a deck title to load the selected track. You can also drag a row or drop audio files from Explorer onto a deck. A file drop adds all the songs and loads the first. Tracks can be up to 20 minutes long. Repeat a load within three seconds to replace a live channel.
+- **Find the beat.** Click or drag the thin overview to seek. Drag the moving waveform or the face of the wheel to scratch. Drag the rim to bend the speed briefly. Scroll over either waveform to zoom both. **CUE** sets a return point while paused, jumps back and stops during playback, or previews while held at that point.
+- **Mark and repeat.** Click an empty pad to store a hot cue for that file. Click it again to jump, or hold it while paused to preview. Shift-click or right-click to clear. **IN** and **OUT** mark a loop. Click the beat count to loop by beats, halve or double its length, then use **EXIT** or **RELOOP**. **BEAT JUMP** moves by the selected number of beats.
+- **Match tempos.** Choose **MASTER** on one deck and **SYNC** on the other. **Q** snaps cues to beats and lines up a synced start. The tempo fader changes speed and the percentage button changes its range. **KEY** holds pitch, **SLIP** keeps the song moving underneath scratches and loops, and **REV** plays backwards. The decks use any beat grid you corrected in the regular player.
+- **Mix.** Match the channel meters with **TRIM**, shape the high, middle and low bands, then raise the channel fader. Slide the crossfader toward A or B. **SMOOTH** fades gradually and **SHARP** cuts near the ends. Drag faders or knobs, hold Shift for fine changes, or double-click to reset. The **MASTER** knob shares the regular player's **VOLUME**.
+- **Effects and headphones.** Choose a COLOR FX and turn a channel's COLOR knob away from centre. Choose a BEAT FX, its length and target, then set DEPTH and press ON. For a private preview, choose a separate headphone output, press the channel's headphone button and adjust MIX between cue and master. LEVEL controls the headphones. Select Off to disconnect them.
+
+**Space** plays or pauses the leading deck. **Shift + Left / Right** seeks five seconds there. Both use A when neither deck is audible. **PgUp / PgDn** are disabled in DJ mode.
+
+## Ratings and artist names
+
+Open **Settings** with the gear beside **STAGE**. **ARTIST NAMES** starts on and controls the queue, stage and output window. If both tags are missing, SUBGRID reads `Artist - Title` or `Artist – Title` from the filename.
+
+Turn on **RATE SONGS** (off by default) to show stars and a pencil under each local track. Click a star to rate the song, or click the same star again to clear it. The pencil opens a one-line note of up to 500 characters. On the current track, the clock inserts the playing time. Enter or leaving the field saves. Escape cancels.
+
+SUBGRID saves **SUBGRID ratings.md** in the folder you opened or dropped. For a single file it uses the song's own folder. The file starts with `# RATINGS <folder> (<date>) from SUBGRID`, a guide to the stars and a table with one row per rated song.
+
+| Stars | Track | BPM | Note | Rated |
+| --- | --- | --- | --- | --- |
+| 4 | Warmup/Intro.flac | 174 | 0:42 Bring in the drums | 2026-12-26 |
+
+Clear both stars and note to remove the row. You can edit the file by hand. SUBGRID reads it again when you return to the window and leaves your audio files untouched.
 
 ## Visuals
 
@@ -32,7 +59,7 @@ Download one of the two builds from the [releases page](https://github.com/KyleB
 
 ### Updates
 
-About four seconds after it starts, the program asks the releases page on GitHub whether there is a newer version. The button at the top left shows the answer: **UP TO DATE** for a few seconds, or a lit **UPDATE** with the new version. **CHECK FOR UPDATES** looks again at any time. One click on **UPDATE** downloads the new version, installs it and restarts SUBGRID; queue and settings stay. If a track is playing when the download is done, the button changes to **RESTART TO UPDATE** and waits for you. An update you leave waiting installs when you close the program.
+About four seconds after it starts, SUBGRID checks GitHub for a newer version. The gear beside **STAGE** lights up when an update is waiting. Open **Settings** to see the installed version and **CHECK FOR UPDATES**. The button shows **UP TO DATE** for a few seconds or lights up with **UPDATE** and the new version. One click on **UPDATE** downloads the new version, installs it and restarts SUBGRID with your queue and settings intact. If a track is playing when the download is done, the button changes to **RESTART TO UPDATE** and waits for you. An update you leave waiting installs when you close the program.
 
 The portable build is a single file and cannot replace itself: its button opens the releases page. Without a connection the button stays at **CHECK FOR UPDATES** and nothing else changes. Versions up to 0.2.0-beta.6 have no update check, so install the next one by hand.
 
@@ -45,6 +72,7 @@ The builds are not code-signed, so Windows SmartScreen shows "Windows protected 
 | Key | Action |
 |---|---|
 | Space | Play / pause |
+| D | Switch DJ deck on or off |
 | F, F11, double-click visuals | Stage mode (Esc to leave) |
 | Left / Right | Back / next visual |
 | Shift + Left / Right | Seek 5 seconds back / forward |
@@ -55,8 +83,8 @@ The builds are not code-signed, so Windows SmartScreen shows "Windows protected 
 | A / L | Toggle AUTO / LOCK |
 | P | Open the visual list |
 | Up / Down, Enter | Move through the list, show the selection |
-| T | Tap tempo (tap on the downbeat) |
-| PgUp / PgDn | Previous / next track |
+| T | Tap the tempo: tap along with the beat, first tap on the 1. Four taps set it |
+| PgUp / PgDn | Previous / next track in the regular player |
 | Delete | Remove selected track |
 | Ctrl+O | Add files |
 
@@ -102,7 +130,6 @@ docs/design design documents
 ## Limits
 
 - Analysis has been tested on synthetic patterns, not yet on a library of real releases. If a BPM or bar phase is off, fix it with ½, ×2 or TAP.
-- Single deck: no crossfading or beat-matched mixing between two tracks yet.
 - No video export; record the output window with OBS instead.
 - Mixes longer than 30 minutes get live (not offline) beat detection.
 - AIFF and ALAC are not supported by the built-in decoder.

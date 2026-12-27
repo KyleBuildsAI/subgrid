@@ -20,11 +20,32 @@ ipcRenderer.on('app:files-opened', (_event, paths) => {
   else waitingFiles.push(...paths);
 });
 
+// The page owns edits that have not yet reached the shell, including the open note.
+let flushRatings;
+ipcRenderer.on('ratings:flush', async () => {
+  try {
+    await flushRatings?.();
+    ipcRenderer.send('ratings:flushed');
+  } catch (error) {
+    ipcRenderer.send('ratings:flushed', error.message || 'Could not finish saving ratings.');
+  }
+});
+
+async function requestRatings(channel, ...args) {
+  const result = await ipcRenderer.invoke(channel, ...args);
+  if (!result.ok) throw new Error(result.message);
+  return result.value;
+}
+
 contextBridge.exposeInMainWorld('subgrid', {
   launchInfo: () => ipcRenderer.invoke('app:launch-info'),
   openFiles: () => ipcRenderer.invoke('dialog:open-files'),
   openFolder: () => ipcRenderer.invoke('dialog:open-folder'),
   expandPaths: (paths) => ipcRenderer.invoke('fs:expand', paths),
+  expandTracks: (paths) => ipcRenderer.invoke('fs:expand-tracks', paths),
+  onRatingsFlush: (callback) => { flushRatings = callback; },
+  readRatings: (folder) => requestRatings('ratings:read', folder),
+  writeRating: (folder, track, rating) => requestRatings('ratings:write', folder, track, rating),
   pathForFile: (file) => webUtils.getPathForFile(file),
   readFile: (filePath) => ipcRenderer.invoke('file:read', filePath),
   readMeta: (filePath) => ipcRenderer.invoke('meta:read', filePath),

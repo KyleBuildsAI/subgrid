@@ -1,5 +1,6 @@
 import { INTENSITY_RATE, type TrackAnalysis } from '../audio/analysis-core';
 import type { GridOverride } from '../audio/features';
+import { analysedGrid } from '../audio/tempo';
 import { CUT, type ShowPace, type Transition, type TransitionStyle } from './visual';
 
 /** Song seconds at the landing, with the transition to start ahead of it. */
@@ -28,10 +29,6 @@ const MAX_DISSOLVE = 4; // Seconds for the longest low-energy blend.
 const LOW = ['melt', 'luma'] as const;
 const MEDIUM = ['zoom', 'luma', 'swirl', 'melt'] as const;
 const HIGH = ['shock', 'zoom', 'slice', 'swirl'] as const;
-
-function analysedGrid(track: Timeline | null): GridOverride | null {
-  return track?.bpm ? { bpm: track.bpm, offset: track.beatOffset, downbeat: track.downbeat } : null;
-}
 
 /** Plans only when the timeline or a choice changes. All clocks are in seconds. */
 export class Director {

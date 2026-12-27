@@ -22,6 +22,12 @@ describe('sanitizeState', () => {
     const state = sanitizeState(BETA_3);
     expect(state).toEqual({
       ...SESSION,
+      rateSongs: false,
+      artistNames: true,
+      folders: [null, null],
+      hotCues: {},
+      phonesDevice: null,
+      dj: null,
       visuals: BETA_3.visuals,
       visual: BETA_3.milkPreset,
       lastPreset: BETA_3.milkPreset,
@@ -39,11 +45,40 @@ describe('sanitizeState', () => {
       });
     });
     expect(sanitizeState({ ...SESSION, scene: 3, autoScene: false })).toEqual({
-      ...DEFAULT_STATE, ...SESSION, visual: 'scene:pulse',
+      ...DEFAULT_STATE, ...SESSION, folders: [null, null], visual: 'scene:pulse',
     });
     for (const scene of [5, -1, 3.6, Number.NaN, '2', null]) {
       expect(sanitizeState({ ...BETA_3, scene }).visual).toBe(DEFAULT_STATE.visual);
     }
+  });
+
+  it('keeps each copy of a song with its opened folder when an earlier entry is dropped', () => {
+    const path = 'D:/Music/Set/Echo.flac';
+    const state = sanitizeState({
+      queue: [path, null, path, 'D:/Next.mp3'],
+      folders: ['D:/Music', 'D:/Bad', 'D:/Music/Set', 'D:/', 'D:/Extra'],
+      current: 2,
+    });
+    expect(state.queue).toEqual([path, path, 'D:/Next.mp3']);
+    expect(state.current).toBe(1);
+    expect(state.folders).toEqual(['D:/Music', 'D:/Music/Set', 'D:/']);
+    expect(sanitizeState(state)).toEqual(state);
+  });
+
+  it('clears the current index if the playing entry itself is invalid', () => {
+    const state = sanitizeState({ queue: ['one', 42, 'two'], current: 1 });
+    expect(state.current).toBe(-1);
+  });
+
+  it('fills blank, invalid and missing folders with null and ignores a map keyed by path', () => {
+    const queue = ['one', 'two', 'three', 'four', 'five'];
+    expect(sanitizeState({ queue, folders: ['', '  ', 42, 'Music'] }).folders).toEqual([null, null, null, 'Music', null]);
+    expect(sanitizeState({ queue, folders: { one: 'Music' } }).folders).toEqual([null, null, null, null, null]);
+  });
+
+  it('keeps every tempo the BPM buttons can set', () => {
+    const grids = { slow: { bpm: 40, offset: 0, downbeat: 0 }, fast: { bpm: 400, offset: 0.1, downbeat: 3 } };
+    expect(sanitizeState({ ...SESSION, grids }).grids).toEqual(grids);
   });
 
   it('returns the defaults for anything that is not an object', () => {

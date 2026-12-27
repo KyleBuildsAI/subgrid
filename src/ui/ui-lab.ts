@@ -8,12 +8,13 @@ import '@fontsource/barlow/400.css';
 import '@fontsource/barlow/500.css';
 import '../styles/app.css';
 import '../styles/controls.css';
+import { version } from '../../package.json';
 import { buildOperatorDom, type OperatorRefs } from '../app/operator-dom';
 import { DEFAULT_VISUAL_SETTINGS, type MilkLibraryStatus, type MilkPresetFailure, type VisualSettings } from '../milk/milk-types';
 import { DEFAULT_SHOW_SETTINGS, type ShowSettings, type VisualEntry } from '../app/visual';
 import { NATIVE_SCENES } from '../viz/scene-info';
 import { ShowKeys, keepsArrow } from '../app/visual-keys';
-import { EXAMPLES, generateEntries, generateFailures, type Example } from './ui-lab-data';
+import { EXAMPLES, generateEntries, generateFailures } from './ui-lab-data';
 import { VisualDisplay } from './visual-display';
 import { createFrame } from '../viz/frame';
 import { PALETTES } from '../viz/palette';
@@ -30,7 +31,7 @@ import { VisualsMenu } from './visuals-menu';
  * Development page for the visual controls with generated data and no audio or visual engine.
  * Run node scripts/ui-shots.mjs for every named state. It is outside the production build.
  *
- * state=scene|preset|off|locked|long|warming|empty|list|failed|menu-flow|menu-calm|menu-wild|stage.
+ * state=scene|preset|off|locked|long|warming|empty|list|failed|menu-flow|menu-calm|menu-wild|stage|ratings|settings.
  * Query: view=window (the whole operator window, default), view=specimen (every button-like
  * control in every state beside the knobs, in sheets of one window each) or view=output (the
  * output window's bar); theme=acid|ice|magma|uv; entries=<count>; bare=1 hides the lab's own box;
@@ -40,6 +41,8 @@ import { VisualsMenu } from './visuals-menu';
 const LAB_FOLDER = 'C:\\Users\\Operator\\AppData\\Roaming\\WACUP\\Plugins\\Milkdrop2\\presets';
 const STATUS_STEP_MS = 100;
 const STATUS_STEP_PRESETS = 137;
+const WINDOW_EXAMPLES = [...EXAMPLES, 'ratings', 'settings'] as const;
+type Example = (typeof WINDOW_EXAMPLES)[number];
 
 interface LabHandle {
   examples: readonly Example[];
@@ -116,14 +119,45 @@ function labKnobs(refs: OperatorRefs): void {
   refs.meter.setLevel(0.62);
 }
 
-function labQueue(refs: OperatorRefs): void {
+function labQueue(refs: OperatorRefs) {
   const rows: QueueRow[] = [
     { id: 1, title: 'Lab track one', artist: 'Interface Lab', duration: 252, bpm: 174, error: null },
     { id: 2, title: 'Lab track two', artist: 'Interface Lab', duration: 318, bpm: 140, error: null },
     { id: 3, title: 'Lab track three', artist: 'Interface Lab', duration: 207, bpm: 128, error: null },
   ];
-  const view = new QueueView(refs.queueList, refs.queueCount, { onPlay: () => undefined, onSelect: () => undefined, onRemove: () => undefined });
-  view.render(rows, 1, 2);
+  const ratings = [
+    { stars: 4, note: '0:42 Bring in the drums' },
+    { stars: 5, note: 'Long outro for a blend' },
+    { stars: 0, note: '' },
+  ];
+  const view = new QueueView(refs.queueList, refs.queueCount, {
+    onPlay: () => undefined, onSelect: () => undefined, onRemove: () => undefined,
+    position: () => 42.7,
+    onRate: (id, changes) => {
+      const rating = ratings[id - 1];
+      Object.assign(rating, changes);
+      view.updateRating(id, rating);
+    },
+  });
+  const state = { rateSongs: false, artistNames: true };
+  const render = () => {
+    view.render(rows.map((row, index) => ({
+      ...row, artist: state.artistNames ? row.artist : '', rating: state.rateSongs ? ratings[index] : undefined,
+    })), 1, 2);
+    refs.hud.setTrack({ number: 1, title: rows[0].title, artist: state.artistNames ? rows[0].artist : '', bpm: 174 });
+  };
+  refs.settings.setVersion(version);
+  refs.settings.bind(state, (name, on) => {
+    state[name] = on;
+    render();
+  });
+  return (edit: boolean) => {
+    state.rateSongs = edit;
+    state.artistNames = true;
+    refs.settings.set(state);
+    render();
+    if (edit) refs.queueList.querySelector<HTMLButtonElement>('.track.is-active .rating-pencil')?.click();
+  };
 }
 
 /** The whole operator window as the app builds it, with the new parts mounted the way the app is meant to mount them. */
@@ -131,9 +165,8 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
   const refs = buildOperatorDom(root, true, true);
   lab.refs = refs;
   labKnobs(refs);
-  labQueue(refs);
+  const showQueue = labQueue(refs);
   refs.formatInfo.textContent = 'FLAC · 24-BIT · 96 KHZ';
-  refs.hud.setTrack({ number: 1, title: 'Lab track one', artist: 'Interface Lab', bpm: 174 });
   refs.hud.update({ ...createFrame(), playing: true, hasGrid: true, bpm: 174, bar: 41 });
   refs.timeNow.textContent = '00:42.7';
   refs.timeLeft.textContent = '-3:29';
@@ -156,21 +189,6 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
     });
   }
 
-  // Top-bar menus and toggles, wired as the operator wires them.
-  const menus: [HTMLElement, HTMLButtonElement][] = [
-    [refs.themeMenu, refs.themeButton],
-    [refs.visualsMenu, refs.visualsButton],
-  ];
-  for (const [menu, button] of menus) {
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      for (const [other] of menus) if (other !== menu) other.classList.remove('is-open');
-      menu.classList.toggle('is-open');
-    });
-  }
-  document.addEventListener('click', (event) => {
-    for (const [menu] of menus) if (!menu.contains(event.target as Node)) menu.classList.remove('is-open');
-  });
   for (const swatch of refs.swatches) swatch.addEventListener('click', () => lab.setTheme(swatch.dataset.palette ?? 'acid'));
   refs.outputButton.addEventListener('click', () => refs.outputButton.classList.toggle('is-on'));
   refs.syncInput.addEventListener('input', () => {
@@ -263,15 +281,15 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
     if (key === 'a') refs.autoButton.click();
     if (key === 'l') refs.lockButton.click();
   });
-  window.addEventListener('keydown', (event) => keys.handle(event, panel.isOpen));
+  window.addEventListener('keydown', (event) => keys.handle(event, panel.isOpen || !!refs.app.querySelector('.topbar .menu.is-open')));
 
   const preset = entries.findIndex((entry) => entry.id === 'builtin:neon-mandala');
   const long = entries.findIndex((entry) => entry.name.length > 100);
   lab.example = (name) => {
     panel.close();
     refs.presetWell.classList.remove('is-open');
-    refs.themeMenu.classList.remove('is-open');
-    refs.visualsMenu.classList.toggle('is-open', name.startsWith('menu-'));
+    showQueue(name === 'ratings');
+    refs.showMenu(name === 'settings' ? refs.settingsMenu : name.startsWith('menu-') ? refs.visualsMenu : null);
     refs.app.classList.toggle('is-stage', name === 'stage');
     progress = name === 'scene' ? 0 : name === 'warming' ? 0.875 : 0.375;
     controls.setSettings({
@@ -633,7 +651,7 @@ function buildLabBox(lab: LabHandle): HTMLElement {
   return h(
     'div',
     { class: 'lab-box' },
-    ...EXAMPLES.map((name) => button(name, () => lab.example?.(name))),
+    ...lab.examples.map((name) => button(name, () => lab.example?.(name))),
     ...PALETTES.map((palette) => button(palette.label, () => lab.setTheme(palette.id))),
     button('FX', () => {
       reverb = !reverb;
@@ -654,7 +672,7 @@ function startLab(root: HTMLElement): void {
   let timer = 0;
 
   const lab: LabHandle = {
-    examples: EXAMPLES,
+    examples: WINDOW_EXAMPLES,
     refs: null,
     panel: null,
     menu: null,
@@ -714,7 +732,7 @@ function startLab(root: HTMLElement): void {
     buildOutputView(root);
   } else {
     buildWindowView(root, lab, entries, failures);
-    const example = EXAMPLES.find((name) => name === params.get('state')) ?? 'scene';
+    const example = lab.examples.find((name) => name === params.get('state')) ?? 'scene';
     lab.example?.(example);
     if (lab.refs && params.get('anim') === '1') runBackdrop(lab.refs.stage);
     if (lab.refs && params.get('bare') !== '1') lab.refs.stage.append(buildLabBox(lab));

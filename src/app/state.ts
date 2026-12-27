@@ -1,5 +1,7 @@
 import { DELAY_DIVISIONS, type DelayDivision } from '../audio/engine';
 import type { GridOverride } from '../audio/features';
+import { MAX_BPM } from '../audio/tempo';
+import { HOT_CUES } from '../dj/dj-types';
 import { BUILTIN_PRESETS } from '../milk/builtin';
 import {
   DEFAULT_VISUAL_SETTINGS,
@@ -19,6 +21,10 @@ import { DEFAULT_SHOW_SETTINGS, SHOW_MIXES, SHOW_PACES, type ShowSettings, type 
 export interface PersistedState {
   version: 1;
   queue: string[];
+  /** Each queue entry can come from a different folder, even for the same song. */
+  folders: (string | null)[];
+  rateSongs: boolean;
+  artistNames: boolean;
   current: number;
   volume: number;
   palette: string;
@@ -30,6 +36,9 @@ export interface PersistedState {
   avOffsetMs: number;
   /** Manual BPM / grid corrections, keyed by file path. */
   grids: Record<string, GridOverride>;
+  hotCues: Record<string, (number | null)[]>;
+  phonesDevice: string | null;
+  dj: unknown;
   /** Picture quality and frame rate. */
   visuals: VisualSettings;
 }
@@ -54,6 +63,9 @@ export const SYNC_MAX_MS = 400;
 export const DEFAULT_STATE: PersistedState = {
   version: 1,
   queue: [],
+  folders: [],
+  rateSongs: false,
+  artistNames: true,
   current: -1,
   volume: 0.85,
   palette: 'acid',
@@ -63,8 +75,50 @@ export const DEFAULT_STATE: PersistedState = {
   division: '1/8T',
   avOffsetMs: 0,
   grids: {},
+  hotCues: {},
+  phonesDevice: null,
+  dj: null,
   visuals: DEFAULT_VISUAL_SETTINGS,
 };
+
+export const MAX_DJ_SECONDS = 20 * 60;
+const MAX_CUE_FILES = 2000;
+
+function cuePads(value: unknown): (number | null)[] | null {
+  if (!Array.isArray(value)) return null;
+  const pads = Array.from({ length: HOT_CUES }, (_, index) => {
+    const time: unknown = value[index];
+    return typeof time === 'number' && time >= 0 && time <= MAX_DJ_SECONDS ? time : null;
+  });
+  return pads.some((pad) => pad !== null) ? pads : null;
+}
+
+/** File paths retain insertion order on disk. Move an edited song to the newest end. */
+export function rememberHotCues(files: PersistedState['hotCues'], path: string, cues: readonly (number | null)[]): void {
+  if (!path.trim() || path === '__proto__') return;
+  delete files[path];
+  const pads = cuePads(cues);
+  if (!pads) return;
+  files[path] = pads;
+  const paths = Object.keys(files);
+  if (paths.length > MAX_CUE_FILES) delete files[paths[0]];
+}
+
+function sanitizeCues(raw: unknown): PersistedState['hotCues'] {
+  const files: PersistedState['hotCues'] = {};
+  if (Array.isArray(raw)) return files;
+  const entries = Object.entries(record(raw));
+  let count = 0;
+  for (let index = entries.length - 1; index >= 0 && count < MAX_CUE_FILES; index--) {
+    const [path, value] = entries[index];
+    const pads = cuePads(value);
+    if (pads && path.trim() && path !== '__proto__') {
+      files[path] = pads;
+      count++;
+    }
+  }
+  return Object.fromEntries(Object.entries(files).reverse());
+}
 
 function num(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
@@ -78,7 +132,7 @@ function oneOf<T>(value: unknown, allowed: readonly T[], fallback: T): T {
 function isGrid(value: unknown): value is GridOverride {
   if (!value || typeof value !== 'object') return false;
   const g = value as Record<string, unknown>;
-  return typeof g.bpm === 'number' && g.bpm > 20 && g.bpm < 400 && typeof g.offset === 'number' && typeof g.downbeat === 'number';
+  return typeof g.bpm === 'number' && g.bpm > 20 && g.bpm <= MAX_BPM && typeof g.offset === 'number' && typeof g.downbeat === 'number';
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -133,14 +187,29 @@ function visualId(r: Record<string, unknown>): VisualId {
 export function sanitizeState(raw: unknown): PersistedState {
   const d = DEFAULT_STATE;
   const r = record(raw);
+  const paths: unknown[] = Array.isArray(r.queue) ? r.queue : [];
+  const savedFolders: unknown[] = Array.isArray(r.folders) ? r.folders : [];
+  const queue: string[] = [];
+  const folders: (string | null)[] = [];
+  let current = d.current;
+  for (const [index, path] of paths.entries()) {
+    if (typeof path !== 'string' || !path.trim()) continue;
+    if (index === r.current) current = queue.length;
+    const folder = savedFolders[index];
+    queue.push(path);
+    folders.push(typeof folder === 'string' && folder.trim() ? folder : null);
+  }
   const grids: Record<string, GridOverride> = {};
   if (r.grids && typeof r.grids === 'object') {
     for (const [key, value] of Object.entries(r.grids as Record<string, unknown>)) if (isGrid(value)) grids[key] = value;
   }
   return {
     version: 1,
-    queue: Array.isArray(r.queue) ? r.queue.filter((p): p is string => typeof p === 'string') : [],
-    current: num(r.current, d.current, -1, 1e6),
+    queue,
+    folders,
+    rateSongs: typeof r.rateSongs === 'boolean' ? r.rateSongs : d.rateSongs,
+    artistNames: typeof r.artistNames === 'boolean' ? r.artistNames : d.artistNames,
+    current,
     volume: num(r.volume, d.volume, 0, 1),
     palette: PALETTES.some((p) => p.id === r.palette) ? (r.palette as string) : d.palette,
     visual: visualId(r),
@@ -149,6 +218,9 @@ export function sanitizeState(raw: unknown): PersistedState {
     division: DELAY_DIVISIONS.includes(r.division as DelayDivision) ? (r.division as DelayDivision) : d.division,
     avOffsetMs: num(r.avOffsetMs, d.avOffsetMs, -100, SYNC_MAX_MS),
     grids,
+    hotCues: sanitizeCues(r.hotCues),
+    phonesDevice: typeof r.phonesDevice === 'string' && r.phonesDevice.trim() && r.phonesDevice.length <= 512 ? r.phonesDevice : null,
+    dj: r.dj && typeof r.dj === 'object' && !Array.isArray(r.dj) ? r.dj : null,
     visuals: sanitizeVisuals(r.visuals),
   };
 }

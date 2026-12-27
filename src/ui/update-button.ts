@@ -1,3 +1,4 @@
+import { saveOpenNote } from '../app/ratings';
 import type { Platform, UpdateStatus } from '../app/platform';
 
 type UpdateSource = Pick<Platform, 'updateStatus' | 'updateCheck' | 'updateDownload' | 'updateInstall' | 'onUpdateStatus'>;
@@ -7,6 +8,7 @@ interface UpdateButtonOptions {
   /** True while a track plays: then the restart waits for a second click. */
   isPlaying: () => boolean;
   notify: (message: string, isError: boolean) => void;
+  onWaiting?: (waiting: boolean) => void;
 }
 
 const CHECK_LABEL = 'Check for updates';
@@ -34,13 +36,18 @@ function hint({ phase, version, installed, portable }: UpdateStatus): string {
   return `Downloads SUBGRID ${version}, installs it and restarts`;
 }
 
-/** The top bar's update button: looks for a newer version, and takes the owner through the update in one click. */
-export function wireUpdateButton(button: HTMLButtonElement, { source, isPlaying, notify }: UpdateButtonOptions): void {
+/** The button in Settings also lights the gear while there is an update. */
+export function wireUpdateButton(button: HTMLButtonElement, { source, isPlaying, notify, onWaiting }: UpdateButtonOptions): void {
   let status: UpdateStatus | null = null;
   let labelTimer: ReturnType<typeof setTimeout> | undefined;
   /** The check at the start only shows on the button; one the owner asked for also gets an answer in words. */
   let askedByOwner = false;
   const report = (error: unknown): void => notify(`Update failed: ${error instanceof Error ? error.message : String(error)}`, true);
+
+  const restart = () => {
+    saveOpenNote();
+    source.updateInstall().catch(report);
+  };
 
   const answer = ({ phase, installed }: UpdateStatus): void => {
     if (phase === 'checking') return;
@@ -54,18 +61,20 @@ export function wireUpdateButton(button: HTMLButtonElement, { source, isPlaying,
     status = next;
     clearTimeout(labelTimer);
     button.disabled = next.phase === 'checking' || next.phase === 'downloading';
-    button.classList.toggle('primary', HAS_UPDATE.has(next.phase));
+    const waiting = HAS_UPDATE.has(next.phase);
+    button.classList.toggle('primary', waiting);
+    onWaiting?.(waiting);
     button.textContent = label(next);
     button.title = hint(next);
     if (next.phase === 'current') labelTimer = setTimeout(() => { button.textContent = CHECK_LABEL; }, CURRENT_SHOWN_MS);
     answer(next);
     if (next.phase === 'failed' && (before === 'downloading' || before === 'ready')) notify('The update did not work. Check the connection and try again.', true);
     // Never cut off music: with a track playing, the owner picks the moment.
-    if (next.phase === 'ready' && before === 'downloading' && !isPlaying()) source.updateInstall().catch(report);
+    if (next.phase === 'ready' && before === 'downloading' && !isPlaying()) restart();
   };
 
   button.addEventListener('click', () => {
-    if (status?.phase === 'ready') source.updateInstall().catch(report);
+    if (status?.phase === 'ready') restart();
     else if (status?.phase === 'available' || status?.phase === 'failed') source.updateDownload().catch(report);
     else {
       askedByOwner = true;

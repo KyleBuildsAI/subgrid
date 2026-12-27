@@ -11,6 +11,7 @@
  * not shrink when the owner turns the volume down. The live delay holds the analyser back until its
  * samples are heard.
  */
+import djWorkletUrl from '../dj/dj-worklet.ts?worker&url';
 import { MAX_TAP_DELAY_SECONDS, PcmTap, tapDelaySeconds } from '../milk/pcm-tap';
 import type { CheckedEngine, LiveSnippet } from './clock-check';
 
@@ -70,13 +71,23 @@ export function eqKnobToDb(value: number): number {
   return -40 * Math.pow((0.5 - value) / 0.5, 1.5);
 }
 
+export interface PlaybackClock {
+  position: number;
+  duration: number;
+  playing: boolean;
+}
+
 export class AudioEngine implements CheckedEngine {
+  readonly djInput: GainNode;
+  private standIn: PlaybackClock | null = null;
+  private mediaLead = 0;
   readonly ctx: AudioContext;
   readonly element: HTMLAudioElement;
   readonly analyser: AnalyserNode;
   /** Stereo samples after the effects and before the volume control, for the MilkDrop engine. */
   readonly pcmTap: PcmTap;
 
+  private readonly outputReady: Promise<void>;
   private readonly liveDelay: DelayNode;
   private readonly recorder: AnalyserNode;
   private readonly trim: GainNode;
@@ -103,13 +114,26 @@ export class AudioEngine implements CheckedEngine {
   /** Extra visual offset in seconds (positive delays visuals). */
   avOffset = 0;
   /** How far the media clock is ahead of the samples it plays, in seconds. A jump can change it, see ClockCheck. */
-  clockLead = 0;
+  get clockLead(): number {
+    return this.standIn ? 0 : this.mediaLead;
+  }
+
+  set clockLead(seconds: number) {
+    this.mediaLead = seconds;
+  }
+
+  setStandIn(clock: PlaybackClock | null): void {
+    this.standIn = clock;
+  }
   /** After every jump inside the track. */
   onJump: (() => void) | null = null;
   onEnded: (() => void) | null = null;
 
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
+    // The first worklet module makes Chromium close and reopen the sound output. Loaded together with the DJ deck,
+    // that silenced the playing song for up to several seconds, so it is loaded before anything plays.
+    this.outputReady = this.ctx.audioWorklet.addModule(djWorkletUrl).catch((error) => globalThis.reportError(error));
     this.element = new Audio();
     this.element.preload = 'auto';
     this.element.addEventListener('ended', () => this.onEnded?.());
@@ -159,6 +183,9 @@ export class AudioEngine implements CheckedEngine {
     this.trim.connect(this.recorder);
 
     const fxBus = ctx.createGain();
+    // The DJ mixer has its own tone controls and sends. Share only the program output.
+    this.djInput = ctx.createGain();
+    this.djInput.connect(fxBus);
     source.connect(this.trim).connect(low).connect(mid).connect(high).connect(this.highpass).connect(this.lowpass);
     this.lowpass.connect(fxBus);
 
@@ -240,6 +267,7 @@ export class AudioEngine implements CheckedEngine {
   }
 
   async play(): Promise<void> {
+    await this.outputReady;
     if (this.ctx.state !== 'running') await this.ctx.resume();
     await this.element.play();
   }
@@ -249,15 +277,15 @@ export class AudioEngine implements CheckedEngine {
   }
 
   get playing(): boolean {
-    return !this.element.paused && !this.element.ended;
+    return this.standIn?.playing ?? (!this.element.paused && !this.element.ended);
   }
 
   get duration(): number {
-    return Number.isFinite(this.element.duration) ? this.element.duration : 0;
+    return this.standIn?.duration ?? (Number.isFinite(this.element.duration) ? this.element.duration : 0);
   }
 
   get hasTrack(): boolean {
-    return !!this.element.src;
+    return this.standIn ? this.standIn.duration > 0 : !!this.element.src;
   }
 
   seek(seconds: number): void {
@@ -271,6 +299,7 @@ export class AudioEngine implements CheckedEngine {
 
   /** Raw playback position in seconds, interpolated between media-clock updates. */
   get position(): number {
+    if (this.standIn) return this.standIn.position;
     const elementTime = this.element.currentTime;
     const now = performance.now();
     if (elementTime !== this.lastElementTime) {

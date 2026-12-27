@@ -3,9 +3,10 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, net, pro
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { AUDIO_EXTENSIONS, expandPaths, isAudioPath } from './file-scan.mjs';
+import { AUDIO_EXTENSIONS, expandPaths, expandTracks, isAudioPath, ratingsFolder, validateRating } from './file-scan.mjs';
 import { registerMilkIpc } from './milk/ipc.mjs';
 import { MilkLibrary } from './milk/library.mjs';
+import { readRatings, waitForRatings, writeRating } from './ratings.mjs';
 import { StateStore } from './state-store.mjs';
 import { registerUpdateIpc, Updater } from './updater.mjs';
 import { registerWindowControls, reportMaximized } from './window-controls.mjs';
@@ -76,12 +77,15 @@ async function filesFromArgv(argv, workingDirectory = process.cwd()) {
       if (error.code !== 'ENOENT' && error.code !== 'EINVAL') console.warn(`[subgrid] could not read argument ${arg}: ${error.message}`);
     }
   }
-  return expandPaths(candidates);
+  return expandTracks(candidates);
+}
+
+function viewUrl(query) {
+  return DEV_URL ? new URL(query, DEV_URL).toString() : `${APP_URL}${query}`;
 }
 
 function loadView(win, query) {
-  const target = DEV_URL ? new URL(query, DEV_URL).toString() : `${APP_URL}${query}`;
-  win.loadURL(target).catch((error) => console.error('[subgrid] failed to load window', error));
+  win.loadURL(viewUrl(query)).catch((error) => console.error('[subgrid] failed to load window', error));
 }
 
 function trackConsole(win, name) {
@@ -152,6 +156,43 @@ function parkForSmoke(window) {
   window.showInactive();
 }
 
+// Keep the page alive until it has sent its last edit and received the write results.
+let finishingRatings = null;
+let ratingsReady = false;
+
+async function finishRatings() {
+  const contents = mainWindow?.webContents;
+  let acknowledge;
+  const page = new Promise((resolve) => {
+    if (!contents || contents.isDestroyed() || contents.isCrashed()) {
+      resolve();
+      return;
+    }
+    acknowledge = (event, error) => {
+      if (event.sender !== contents || event.senderFrame !== contents.mainFrame) return;
+      if (error) console.warn('[subgrid] could not finish saving ratings:', error);
+      resolve();
+    };
+    ipcMain.on('ratings:flushed', acknowledge);
+    contents.send('ratings:flush');
+  }).catch((error) => {
+    // The page can disappear during the request. Still wait for writes already in the shell.
+    console.warn('[subgrid] could not ask the page to save ratings:', error.message);
+  });
+  try {
+    if (!await waitForRatings(page)) console.warn('[subgrid] timed out waiting for song ratings.');
+  } finally {
+    if (acknowledge) ipcMain.removeListener('ratings:flushed', acknowledge);
+    ratingsReady = true;
+  }
+}
+
+function prepareToQuit() {
+  // Closing during an update must share its three seconds, not start another wait.
+  finishingRatings ??= finishRatings();
+  return finishingRatings;
+}
+
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1600,
@@ -173,6 +214,11 @@ function createMainWindow() {
   sendFullscreen(mainWindow);
   reportMaximized(mainWindow);
   mainWindow.once('ready-to-show', () => (smokeDir ? parkForSmoke(mainWindow) : mainWindow.show()));
+  mainWindow.on('close', (event) => {
+    if (ratingsReady) return;
+    event.preventDefault();
+    if (!finishingRatings) void prepareToQuit().then(() => mainWindow?.close());
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
     outputWindow?.close();
@@ -238,8 +284,29 @@ function createUpdater() {
     installed: app.getVersion(),
     portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
     openPage: (url) => shell.openExternal(url),
-    onChange: (status) => mainWindow?.webContents.send('update:status-changed', status),
+    onChange: (status) => {
+      if (status.phase === 'failed') {
+        finishingRatings = null;
+        ratingsReady = false;
+      }
+      mainWindow?.webContents.send('update:status-changed', status);
+    },
   });
+}
+
+/** Send the message itself so that the toast does not include the shell's IPC error prefix. */
+function ratingsHandler(action) {
+  return async (event, requestedFolder, ...args) => {
+    try {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.url !== viewUrl('')) {
+        throw new Error('Only the main window can open song ratings.');
+      }
+      const folder = await ratingsFolder(requestedFolder);
+      return { ok: true, value: await action(folder, ...args) };
+    } catch (error) {
+      return { ok: false, message: error.message || 'Could not access SUBGRID ratings.md.' };
+    }
+  };
 }
 
 function registerIpc() {
@@ -258,9 +325,16 @@ function registerIpc() {
   });
   ipcMain.handle('dialog:open-folder', async () => {
     const result = await dialog.showOpenDialog(mainWindow, { title: 'Add a folder of tracks', properties: ['openDirectory'] });
-    return result.canceled ? [] : expandPaths(result.filePaths);
+    return result.canceled ? [] : expandTracks(result.filePaths);
   });
-  ipcMain.handle('fs:expand', (_event, paths) => expandPaths(Array.isArray(paths) ? paths.filter((p) => typeof p === 'string') : []));
+  const filePaths = (paths) => Array.isArray(paths) ? paths.filter((item) => typeof item === 'string') : [];
+  ipcMain.handle('fs:expand', (_event, paths) => expandPaths(filePaths(paths)));
+  ipcMain.handle('fs:expand-tracks', (_event, paths) => expandTracks(filePaths(paths)));
+  ipcMain.handle('ratings:read', ratingsHandler(readRatings));
+  ipcMain.handle('ratings:write', ratingsHandler((folder, requested, changes) => {
+    const { track, rating } = validateRating(folder, requested, changes);
+    return writeRating(folder, track, rating);
+  }));
   ipcMain.handle('file:read', async (_event, filePath) => {
     if (typeof filePath !== 'string' || !isAudioPath(filePath)) throw new Error('Only audio files can be opened.');
     return readFile(filePath);
@@ -291,7 +365,7 @@ function registerIpc() {
   ipcMain.handle('output:open', () => createOutputWindow());
   ipcMain.handle('output:close', () => outputWindow?.close());
   ipcMain.on('output:ready', () => connectOutput());
-  registerUpdateIpc({ ipcMain, updater, isMain: (sender) => sender === mainWindow?.webContents });
+  registerUpdateIpc({ ipcMain, updater, isMain: (sender) => sender === mainWindow?.webContents, beforeInstall: prepareToQuit });
   registerMilkIpc({
     ipcMain,
     library: milkLibrary,
@@ -353,7 +427,13 @@ async function start() {
     });
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => {
+  app.on('will-quit', (event) => {
+    // A destroyed window may have skipped its normal close event.
+    if (!ratingsReady) {
+      event.preventDefault();
+      void prepareToQuit().then(() => app.quit());
+      return;
+    }
     milkLibrary?.dispose().catch((error) => console.warn('[subgrid] preset library did not shut down cleanly:', error.message));
   });
 

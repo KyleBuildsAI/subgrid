@@ -3,6 +3,8 @@
  * (used for development and in-browser checks).
  */
 
+import type { ExpandedTrack } from '../../electron/file-scan.mjs';
+import type { Rating, RatingChanges } from '../../electron/ratings.mjs';
 import type { MilkLibraryStatus, MilkPresetBody, MilkPresetEntry, MilkPresetFailure, MilkTextureFile } from '../milk/milk-types';
 
 export interface TrackMeta {
@@ -17,10 +19,10 @@ export interface TrackMeta {
   bitsPerSample: number | null;
 }
 
-export type TrackSource = { kind: 'path'; path: string } | { kind: 'url'; url: string } | { kind: 'file'; file: File };
+export type TrackSource = ({ kind: 'path' } & ExpandedTrack) | { kind: 'url'; url: string } | { kind: 'file'; file: File };
 
-export interface LaunchInfo {
-  files: string[];
+export interface LaunchInfo<Source = TrackSource> {
+  files: Source[];
   /** The page before this one crashed. Do not open its track again. */
   crashed: boolean;
   smoke: { outDir: string } | null;
@@ -46,10 +48,14 @@ export interface UpdateStatus {
 
 /** Exposed by electron/preload.cjs as window.subgrid. */
 interface DesktopBridge {
-  launchInfo(): Promise<LaunchInfo>;
+  launchInfo(): Promise<LaunchInfo<ExpandedTrack>>;
   openFiles(): Promise<string[]>;
-  openFolder(): Promise<string[]>;
+  openFolder(): Promise<ExpandedTrack[]>;
   expandPaths(paths: string[]): Promise<string[]>;
+  expandTracks(paths: string[]): Promise<ExpandedTrack[]>;
+  readRatings(folder: string): Promise<Record<string, Rating>>;
+  writeRating(folder: string, track: string, changes: RatingChanges): Promise<Rating>;
+  onRatingsFlush(callback: () => Promise<void>): void;
   pathForFile(file: File): string;
   readFile(path: string): Promise<Uint8Array>;
   readMeta(path: string): Promise<TrackMeta | null>;
@@ -59,7 +65,7 @@ interface DesktopBridge {
   openOutput(): Promise<void>;
   closeOutput(): Promise<void>;
   outputReady(): void;
-  onFilesOpened(callback: (paths: string[]) => void): void;
+  onFilesOpened(callback: (tracks: ExpandedTrack[]) => void): void;
   onFullscreenChanged(callback: (on: boolean) => void): void;
   onOutputClosed(callback: () => void): void;
   /** Report the active check even if the renderer hangs before writing its report. */
@@ -100,6 +106,9 @@ export interface Platform {
   pickFolder(): Promise<TrackSource[]>;
   sourcesFromDrop(data: DataTransfer): Promise<TrackSource[]>;
   sourcesFromPaths(paths: string[]): Promise<TrackSource[]>;
+  readRatings(folder: string): Promise<Record<string, Rating>>;
+  writeRating(folder: string, track: string, changes: RatingChanges): Promise<Rating>;
+  onRatingsFlush?(callback: () => Promise<void>): void;
   readBytes(source: TrackSource): Promise<ArrayBuffer>;
   readMeta(source: TrackSource): Promise<TrackMeta | null>;
   loadState(): Promise<unknown>;
@@ -191,6 +200,24 @@ export function sourceName(source: TrackSource): string {
   return dot > 0 ? base.slice(0, dot) : base;
 }
 
+/** Split a missing title out of the filename before hiding the artist in either window. */
+export function trackNames(name: string, tags: Pick<TrackMeta, 'title' | 'artist'> | null, artistNames: boolean): { title: string; artist: string } {
+  let title = tags?.title || name;
+  let artist = tags?.artist || '';
+  if (!tags?.title) {
+    const split = name.search(/ [-\u2013] /);
+    if (split >= 0) {
+      const left = name.slice(0, split).trim();
+      const right = name.slice(split + 3).trim();
+      if (left && right) {
+        artist ||= left;
+        title = right;
+      }
+    }
+  }
+  return { title, artist: artistNames ? artist : '' };
+}
+
 export function sourceFileName(source: TrackSource): string {
   if (source.kind === 'file') return source.file.name;
   const raw = source.kind === 'path' ? source.path : source.url.split('?')[0];
@@ -203,19 +230,25 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 function desktopPlatform(bridge: DesktopBridge): Platform {
-  const fromPaths = (paths: string[]): TrackSource[] => paths.map((path) => ({ kind: 'path', path }));
+  const fromTracks = (tracks: ExpandedTrack[]): TrackSource[] => tracks.map((track) => ({ kind: 'path', ...track }));
   return {
     isDesktop: true,
-    launchInfo: () => bridge.launchInfo(),
-    pickFiles: async () => fromPaths(await bridge.openFiles()),
-    pickFolder: async () => fromPaths(await bridge.openFolder()),
+    async launchInfo() {
+      const launch = await bridge.launchInfo();
+      return { ...launch, files: fromTracks(launch.files) };
+    },
+    pickFiles: async () => (await bridge.openFiles()).map((path) => ({ kind: 'path', path })),
+    pickFolder: async () => fromTracks(await bridge.openFolder()),
     async sourcesFromDrop(data) {
       const paths = Array.from(data.files)
         .map((file) => bridge.pathForFile(file))
         .filter(Boolean);
-      return fromPaths(await bridge.expandPaths(paths));
+      return fromTracks(await bridge.expandTracks(paths));
     },
-    sourcesFromPaths: async (paths) => fromPaths(await bridge.expandPaths(paths)),
+    sourcesFromPaths: async (paths) => fromTracks(await bridge.expandTracks(paths)),
+    readRatings: (folder) => bridge.readRatings(folder),
+    writeRating: (folder, track, changes) => bridge.writeRating(folder, track, changes),
+    onRatingsFlush: (callback) => bridge.onRatingsFlush(callback),
     async readBytes(source) {
       if (source.kind === 'path') return toArrayBuffer(await bridge.readFile(source.path));
       if (source.kind === 'file') return source.file.arrayBuffer();
@@ -235,7 +268,7 @@ function desktopPlatform(bridge: DesktopBridge): Platform {
     },
     closeOutput: () => bridge.closeOutput(),
     outputReady: () => bridge.outputReady(),
-    onFilesOpened: (callback) => bridge.onFilesOpened((paths) => callback(fromPaths(paths))),
+    onFilesOpened: (callback) => bridge.onFilesOpened((tracks) => callback(fromTracks(tracks))),
     onFullscreenChanged: (callback) => bridge.onFullscreenChanged(callback),
     onOutputClosed: (callback) => bridge.onOutputClosed(callback),
     smokeCapture: (name, target) => bridge.smokeCapture(name, target),
@@ -318,6 +351,8 @@ function browserPlatform(): Platform {
         .filter((file) => isAudioName(file.name))
         .map((file) => ({ kind: 'file', file })),
     sourcesFromPaths: async () => [],
+    readRatings: async () => ({}),
+    writeRating: async () => { throw new Error('Saving ratings needs the desktop app.'); },
     async readBytes(source) {
       if (source.kind === 'file') return source.file.arrayBuffer();
       if (source.kind === 'url') {

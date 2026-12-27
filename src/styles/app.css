@@ -224,6 +224,25 @@ svg { display: block; }
 .range-row input { grid-column: 1 / -1; width: 100%; }
 .menu-note { font-size: 11px; line-height: 1.45; color: var(--ink-label); margin: 8px 0 0; letter-spacing: 0.02em; }
 
+.settings-panel { width: 296px; max-height: calc(100vh - 64px); overflow-y: auto; }
+.settings-panel > .menu-title { color: var(--ink-val); margin-bottom: 6px; }
+.setting {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: center;
+  width: 100%;
+  padding: 12px 0;
+  text-align: left;
+  border-radius: 4px;
+}
+.setting-label { font-weight: 500; font-size: 12px; letter-spacing: 0.12em; color: var(--ink-val); }
+.setting:hover .setting-label { color: var(--ink); }
+.setting .menu-note { grid-column: 1; margin: 0; color: var(--ink-2); }
+.settings-updates { margin-top: 6px; padding: 12px 2px 3px; border-top: 1px solid var(--groove); box-shadow: inset 0 1px rgba(255, 255, 255, 0.06); }
+.settings-version { color: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; letter-spacing: 0.05em; }
+.settings-updates .update { width: 100%; }
+
 /* ---------- Queue ---------- */
 
 .queue {
@@ -257,6 +276,7 @@ svg { display: block; }
 /* Its scrollbar is drawn by the rules in controls.css (a groove with a rod of the caps' material). */
 .queue-list {
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 0 10px 10px;
 }
 
@@ -279,8 +299,8 @@ svg { display: block; }
    row goes dark under the finger and the key is pushed in. The playing row keeps its slab of accent colour. */
 .track.is-selected { background: var(--key-face); box-shadow: var(--key-edge); }
 .track.is-selected:not(.is-active):hover { background: var(--key-veil), var(--key-face); }
-.track:active { background: var(--row-in); box-shadow: var(--row-edge-in); }
-.track.is-selected:not(.is-active):active { background: var(--key-face-in); box-shadow: var(--key-edge-in); }
+.track:active:where(:not(:has(.track-rating:active))) { background: var(--row-in); box-shadow: var(--row-edge-in); }
+.track.is-selected:not(.is-active):active:where(:not(:has(.track-rating:active))) { background: var(--key-face-in); box-shadow: var(--key-edge-in); }
 
 .track-num {
   font-family: var(--font-display);
@@ -305,6 +325,60 @@ svg { display: block; }
 .track.is-active .track-artist,
 .track.is-active .track-side,
 .track.is-active .track-side b { color: rgba(7, 16, 0, 0.72); }
+
+.track:has(.track-rating) {
+  height: 74px;
+  grid-template-rows: 36px 24px;
+  row-gap: 3px;
+  padding-block: 5px 6px;
+}
+
+/* The same dark recess keeps the lights legible on the playing row's solid accent colour. */
+.track-rating {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  margin-left: -4px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--bg-1);
+  box-shadow: inset 0 1px 3px var(--groove), 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.rating-stars, .rating-editor { display: flex; min-width: 0; }
+.rating-editor { flex: 1; }
+.track-rating button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--ink-2);
+}
+.track-rating button:focus-visible { outline-offset: -2px; }
+.track-rating svg { width: 14px; height: 14px; }
+.track-rating .rating-star { color: var(--ink-3); }
+.rating-star svg { width: 16px; height: 16px; }
+.rating-star.is-on svg { fill: currentColor; }
+.track-rating .is-on { color: var(--acid); }
+.track-rating .is-on svg { filter: drop-shadow(0 0 3px rgba(var(--acid-rgb), 0.65)); }
+.track-rating button:hover { color: var(--acid-hot); }
+.rating-note {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  caret-color: var(--acid);
+  font: 400 13px var(--font-ui);
+  user-select: text;
+  outline: none;
+}
+.track-rating:has(.rating-note:focus) { box-shadow: inset 0 0 0 1px var(--acid); }
 
 /* The queue's buttons sit on a strip of the deck's metal. With 12 px at the sides and 10 px between them the three
    caps fit the column, and their bezels end in one line with the rows of the list above (10 px in). */
@@ -466,6 +540,7 @@ svg { display: block; }
   color: var(--ink-2);
   text-transform: uppercase;
 }
+.np-meta:empty { display: none; }
 
 /* The scene dots, the tempo chip and the effect capsules are hardware: see controls.css. */
 .hud-chip { position: absolute; top: 16px; right: 18px; }
@@ -623,4 +698,6 @@ svg { display: block; }
   .arrows { gap: 12px; }
   /* Three buttons have to fit the narrower queue column. */
   .queue-foot .pill { --pad: 8px; --ls: 0.09em; gap: 6px; }
+  .track:has(.track-rating) { grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: 7px; }
+  .track-rating .rating-star { width: 22px; }
 }

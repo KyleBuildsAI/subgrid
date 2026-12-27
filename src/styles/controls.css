@@ -352,6 +352,9 @@ svg.art { overflow: visible; }
 /* The ring switches with the class, at once: a fade would be a layer of its own for its duration. */
 .led .l-on { opacity: 0; }
 .led.is-on .l-on { opacity: 1; }
+.led[aria-busy='true'] .l-on { animation: led-wait 0.4s ease-in-out infinite alternate; }
+@keyframes led-wait { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .led[aria-busy='true'] .l-on { animation: none; opacity: 0.5; } }
 /* Under the pointer the legend brightens, as a knob's value does, and the cap catches more light (a little more
    than on the larger caps, so that it reads at the eye's size). */
 .led:hover { color: var(--ink); }
@@ -453,7 +456,7 @@ svg.art { overflow: visible; }
 
 /* ---------- Step LEDs ---------- */
 
-.steps { display: grid; grid-template-columns: repeat(8, 22px); column-gap: 7px; }
+.steps { display: flex; justify-content: space-between; }
 
 .step {
   position: relative;
@@ -753,12 +756,13 @@ button.pill[aria-haspopup]:disabled > svg { color: var(--legend-off); }
 .time .now { font-size: 24px; color: var(--acid); text-shadow: var(--glow-sm); }
 .time .left { font-family: var(--font-ctl); font-size: 11.5px; font-weight: 400; color: var(--ink-label); letter-spacing: 0.1em; margin-top: 3px; }
 
-.beat { display: grid; row-gap: 16px; }
+/* A width of its own, or the panel would move with every number. */
+.beat { display: grid; row-gap: 16px; width: 248px; }
 .bpm { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .bpm-value { font-family: var(--font-display); font-size: 32px; font-weight: 600; color: var(--acid); text-shadow: var(--glow-sm); font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
 .bpm-value small { font-family: var(--font-ctl); font-size: 11px; font-weight: 500; color: var(--ink-label); margin-left: 6px; letter-spacing: 0.1em; text-shadow: none; }
-.bpm-tools { display: flex; gap: 7px; }
-.bpm-tools .pill-btn { --pad: 9px; min-width: 32px; }
+.bpm-tools { display: grid; grid-template-columns: repeat(2, 54px); gap: 9px 7px; }
+.bpm-tools .pill-btn { --pad: 4px; --ls: 0.07em; min-width: 0; font-variant-numeric: tabular-nums; }
 
 /* ---------- FX and output columns ---------- */
 
@@ -971,7 +975,40 @@ button.pill[aria-haspopup]:active { background: var(--well-floor-in); box-shadow
 .menu.is-open > button.pill:hover { color: var(--legend-hover); --halo: var(--ring-halo-hot); --halo-blur: var(--halo-blur-hot); }
 .menu.is-open > button.pill:active { box-shadow: var(--ring), var(--well-shade-in); }
 .menu.is-open > button.pill > svg { color: var(--acid); }
-.menu.is-open > button.pill > svg path { d: path('M6 15l6-6 6 6'); }
+.menu.is-open > button.pill[aria-haspopup] > svg path { d: path('M6 15l6-6 6 6'); }
+
+/* The gear sits on a round cap, so its teeth stay put when the panel opens. */
+button.pill.gear { --pad: 0px; width: 30px; }
+button.pill.gear > svg { width: 16px; height: 16px; }
+button.pill.gear.is-on > svg { filter: drop-shadow(0 0 3px rgba(var(--acid-rgb), 0.7)); }
+.menu.is-open > button.pill.gear { box-shadow: var(--ring), var(--cast); }
+
+.setting-switch {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  width: 34px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--well-floor);
+  box-shadow: var(--well-shade), 0 0 0 1px var(--groove), 0 2px 0 var(--lip);
+}
+.setting-switch::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--ink-2), var(--ink-unit));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.25), 0 1px 3px var(--groove);
+}
+.setting:hover .setting-switch::before { filter: brightness(1.2); }
+.setting[aria-checked='true'] .setting-switch { background: var(--acid-deep); }
+.setting[aria-checked='true'] .setting-switch::before {
+  margin-left: auto;
+  background: linear-gradient(180deg, var(--acid-hot), var(--acid));
+  box-shadow: var(--glow-sm);
+}
 
 /* Readout that is not a button (the file format, the tempo chip on the stage): a small display window. */
 span.pill,

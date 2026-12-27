@@ -7,6 +7,7 @@ import type { PresetLibrary } from '../milk/preset-library';
 import type { FrameStats } from '../ui/frame-pacing';
 import type { PresetPanel } from '../ui/preset-panel';
 import { NATIVE_SCENES } from '../viz/scene-info';
+import type { DjMode } from './dj-mode';
 import type { Director } from './director';
 import type { OutputStats } from './link';
 import type { OperatorRefs } from './operator-dom';
@@ -38,6 +39,7 @@ const SHADER = 'builtin:magma-corona';
 
 interface SmokeApp {
   stage: StageView;
+  dj?: DjMode;
   show: Show;
   director: Director;
   list: VisualList;
@@ -130,6 +132,12 @@ function fps(stats: FrameStats, canvas: string, motion?: string | null) {
   return { fps: Math.round(stats.fps * 10) / 10, p95Ms: Math.round(stats.p95Ms * 100) / 100, frames: stats.frames, seconds: Math.round(stats.seconds * 100) / 100, canvas, motion: motion ?? undefined };
 }
 
+/** Track seconds differ between two source tempos. Compare their fractional beats at the master tempo. */
+export function beatErrorMs(positionA: number, gridA: GridOverride, positionB: number, gridB: GridOverride, heardBpm: number): number {
+  const beats = (positionA - gridA.offset) * gridA.bpm / 60 - (positionB - gridB.offset) * gridB.bpm / 60;
+  return Math.abs(beats - Math.round(beats)) * 60000 / heardBpm;
+}
+
 /** The desktop check exercises the running show and the real MessagePort with both windows hidden. */
 export async function runSmoke(app: SmokeApp): Promise<void> {
   const { stage, show, director, list, library, engine, features, refs, presetPanel } = app;
@@ -183,6 +191,50 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
         captureRetries++;
         await wait(RETRY_MS);
       }
+    }
+  };
+  const checkDj = async (dj: DjMode) => {
+    enter('two DJ decks playing in sync');
+    refs.djButton.click();
+    await until(() => dj.active && !refs.djButton.disabled, STARTUP_MS);
+    try {
+      const player = dj.engine;
+      check(player && refs.app.classList.contains('is-dj'), 'The DJ deck did not open.');
+      const first = player.decks.a;
+      const second = player.decks.b;
+      const buttons = refs.queueList.querySelectorAll<HTMLButtonElement>('.track-load[data-deck="b"]');
+      check(buttons[1], 'Missing deck B load button on the second test track.');
+      buttons[1].click();
+      await until(() => first.state.playing && second.state.loaded, STARTUP_MS);
+      const gridA = dj.grid('a');
+      const gridB = dj.grid('b');
+      check(gridA && gridB, 'Both DJ tracks need grids.');
+      first.setMaster();
+      second.setQuantize(true);
+      second.setSync(true);
+      second.play();
+      await until(() => second.state.synced && second.state.playing, 2000);
+      const startA = first.state.position;
+      const startB = second.state.position;
+      let phaseMs = 0;
+      let peak = 0;
+      // Both positions come from the same audio block and the same extrapolation.
+      for (let sample = 0; sample < 10; sample++) {
+        await wait(POLL_MS);
+        check(first.state.playing && second.state.playing && second.state.synced && first.state.bpm, 'DJ playback or sync stopped.');
+        phaseMs = Math.max(phaseMs, beatErrorMs(first.state.position, gridA, second.state.position, gridB, first.state.bpm));
+        peak = Math.max(peak, player.mixer.masterLevel());
+      }
+      const advancedA = first.state.position - startA;
+      const advancedB = second.state.position - startB;
+      check(advancedA > 0 && advancedB > 0, 'Both DJ playheads must advance.');
+      check(phaseMs < 5, 'DJ phase error reached ' + phaseMs.toFixed(2) + ' ms.');
+      check(peak > 0, 'Silent DJ master.');
+      await capture('17-dj-deck');
+      return { advancedA, advancedB, phaseMs, peak };
+    } finally {
+      key('d');
+      await until(() => !dj.active && !refs.app.classList.contains('is-dj') && engine.playing, STARTUP_MS);
     }
   };
   const mainFrames = async (ms: number) => {
@@ -415,13 +467,14 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     if (!both('scene:pulse')) await change('magma palette', 'scene:pulse', () => key(String(pulse + 1)));
     else await wait(MODE_MS);
     await capture('7-operator-magma-pulse');
+    const dj = app.dj && await checkDj(app.dj);
     const ctx = engine.ctx;
     const toMs = (seconds: number) => Math.round(seconds * 10000) / 10;
     enter('the report and console log');
     await bridge.smokeFinish({
       backend: stage.backend, bpm: grid.bpm, kicks: analysis.kicks.length, snares: analysis.snares.length,
       drops: Array.from(analysis.drops), analysisMs: Math.round(app.analysisMs()), duration: engine.duration,
-      keys: { main: mainKeys, output: outputKeys, jump },
+      dj, keys: { main: mainKeys, output: outputKeys, jump },
       fps: { windowed, stage: stageFps, milkWindowed, milkStage, milkOutput: fps(output, output.canvas, output.motion) },
       milk: {
         shots: milkShots,

@@ -1,0 +1,87 @@
+/* Keep room for a rated queue row and the title even on a wide, short screen. */
+.app.is-dj:not(.is-stage) {
+  --dj-zoom: min(var(--deck-zoom, 1), var(--deck-height-zoom, 1));
+  grid-template-rows: 46px minmax(0, 1fr) 130px calc(458px * var(--dj-zoom));
+}
+.app.is-dj .wave,
+.app.is-dj .sections { display: none; }
+
+.app.is-dj:not(.is-stage) .deck {
+  zoom: var(--dj-zoom);
+  height: 458px;
+  grid-template-rows: 30px 400px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.app.is-dj .dj-console { position: relative; justify-self: center; }
+.app.is-dj .dj-waves {
+  grid-area: wave;
+  place-self: center;
+  zoom: var(--deck-zoom, 1);
+  height: calc(130px / var(--deck-zoom, 1));
+}
+.app.is-dj .dj-wave { height: 50%; }
+.app.is-dj .dj-wave-detail { flex: 1; }
+
+/* Keep NEXT off the lower waveform. The preset panel still opens above the selector. */
+.app.is-dj:not(.is-stage) .rail { width: 1568px; justify-self: center; }
+.app.is-dj:not(.is-stage) .notch {
+  left: calc(50% - 387px);
+  top: 6px;
+  height: 30px;
+  width: 174px;
+  padding: 0;
+  clip-path: none;
+  background: none;
+}
+.app.is-dj .notch::before { display: none; }
+.app.is-dj .next-well { width: 164px; }
+.app.is-dj:not(.is-stage) .preset-panel { max-height: calc((100vh - 54px) / var(--dj-zoom) - 458px); }
+
+/* The console's program level sits on the unused part of the rail beside LOCK. */
+.dj-console > .dj-master {
+  position: absolute;
+  top: -43px;
+  right: 372px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dj-master .knob-dial { zoom: 0.8; }
+.dj-master .knob-label { font-size: 11px; }
+
+.app.is-dj .track { cursor: grab; }
+.app.is-dj .track:active { cursor: grabbing; }
+.track-loads, .app.is-dj .track-num { grid-column: 1; grid-row: 1; }
+.track-loads {
+  display: flex;
+  justify-self: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.app.is-dj .track:is(:hover, :focus-within, .is-selected, :has(.track-load.is-on)) .track-num { visibility: hidden; }
+.app.is-dj .track:is(:hover, :focus-within, .is-selected, :has(.track-load.is-on)) .track-loads { opacity: 1; pointer-events: auto; }
+.track-load {
+  width: 21px;
+  height: 25px;
+  border-radius: 5px;
+  color: var(--ink-val);
+  font: 600 12px var(--font-display);
+  background: var(--key-face);
+  box-shadow: var(--key-edge);
+}
+.track-load:hover, .track-load:focus-visible { color: var(--acid-hot); background: var(--bg-2); }
+.track-load.is-on { background: var(--groove); color: var(--acid); text-shadow: var(--glow-sm); }
+.track-load:active { box-shadow: var(--key-edge-in); }
+.track.is-active .track-load:focus-visible { outline-color: var(--groove); }
+
+@media (max-height: 900px) {
+  .app.is-dj .queue-head { padding-block: 7px 6px; }
+  .app.is-dj .queue-foot { padding-block: 9px; }
+  .app.is-dj .queue-empty { margin: 4px; padding: 10px; }
+  .app.is-dj .side-pill { top: 44px; height: 108px; gap: 6px; letter-spacing: 0.1em; }
+  .app.is-dj .np { left: 68px; bottom: 20px; }
+  .app.is-dj .np-num { font-size: 30px; }
+  .app.is-dj .np-bar { font-size: 18px; }
+}

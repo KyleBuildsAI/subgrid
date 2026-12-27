@@ -140,11 +140,22 @@ export class Updater {
  * @param {object} options
  * @param {import('electron').IpcMain} options.ipcMain
  * @param {Updater} options.updater
+ * @param {() => Promise<void>} [options.beforeInstall] finishes outstanding saves while the window is still open
  * @param {(sender: import('electron').WebContents) => boolean} options.isMain only the main window may start an update
  */
-export function registerUpdateIpc({ ipcMain, updater, isMain }) {
+export function registerUpdateIpc({ ipcMain, updater, isMain, beforeInstall }) {
   ipcMain.handle('update:status', () => updater.status);
   ipcMain.handle('update:check', (event) => (isMain(event.sender) ? updater.check() : undefined));
   ipcMain.handle('update:download', (event) => (isMain(event.sender) ? updater.download() : undefined));
-  ipcMain.handle('update:install', (event) => (isMain(event.sender) ? updater.install() : undefined));
+  let installing = false;
+  ipcMain.handle('update:install', async (event) => {
+    if (installing || !isMain(event.sender) || updater.status.phase !== 'ready') return;
+    installing = true;
+    try {
+      if (beforeInstall) await beforeInstall();
+      updater.install();
+    } finally {
+      installing = false;
+    }
+  });
 }
