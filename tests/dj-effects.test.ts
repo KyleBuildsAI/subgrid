@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BeatEffects, beatSeconds } from '../src/dj/beat-fx';
+import { BeatEffects, beatSeconds, rollBeats } from '../src/dj/beat-fx';
 import { ColorEffects, colorMix, filterSettings, ramp } from '../src/dj/color-fx';
 import { COLOR_FX, FX_BEATS } from '../src/dj/dj-types';
 import { Crush, Roll } from '../src/dj/fx-worklet';
@@ -46,6 +46,21 @@ describe('beat effects', () => {
   it('follows the beat fraction, down to an eighth, with a usable tempo off-grid', () => {
     for (const beats of FX_BEATS) expect(beatSeconds(150, beats)).toBeCloseTo(0.4 * beats);
     expect(beatSeconds(null, 1)).toBe(0.5);
+  });
+
+  it('maps five equal turns and finishes the current piece before shortening it', () => {
+    expect([0, 0.01, 0.2, 0.21, 0.4, 0.5, 0.8, 1].map(rollBeats)).toEqual([0, 1, 1, 0.5, 0.5, 0.25, 0.125, 0.0625]);
+    const roll = new Roll(1000);
+    const history = Float32Array.from({ length: 200 }, (_, index) => index);
+    roll.process([history], [new Float32Array(200), new Float32Array(200)]);
+    roll.setPeriod(0.1);
+    roll.process([], [new Float32Array(30), new Float32Array(30)]);
+    roll.setPeriod(0.05);
+    const result = new Float32Array(170);
+    roll.process([], [result, result.slice()]);
+    expect(result[20]).toBe(150);
+    expect(result[70]).toBe(150);
+    expect(result.slice(70, 120)).toEqual(result.slice(120));
   });
 
   it('freezes the stereo audio from before ON, even across a buffer wrap, then takes fresh audio', () => {
@@ -116,7 +131,7 @@ class Node {
     this.routes.push(next);
     return next;
   }
-  disconnect() { this.routes.length = 0; }
+  disconnect(target?: Node) { this.routes = target ? this.routes.filter(route => route !== target) : []; }
 }
 
 it('lets colour and beat echo ring out after closing their sends', () => {
@@ -149,25 +164,33 @@ it('lets colour and beat echo ring out after closing their sends', () => {
     color.dispose();
 
     const beat = new BeatEffects(context);
-    beat.setType('echo');
-    beat.setTarget('b');
-    beat.setBpm('a', 120);
-    beat.setBpm('b', 150);
+    beat.setBpm(150);
     beat.setBeats(0.75);
-    beat.setDepth(0.65);
-    beat.setOn(true);
+    beat.setAmount('echo', 0.65);
     const delay = delays[1];
     expect(delay.delayTime.value).toBeCloseTo(0.3);
-    const input = beat.input.b as unknown as Node;
-    const echoSend = input.routes.find(node => node.routes.includes(delay))!;
-    const echoWet = delay.routes.find(node => node.routes.includes(beat.output.b as unknown as Node))!;
-    expect(echoSend.gain.value).toBe(1);
-    expect(echoWet.gain.value).toBe(0.65);
-    beat.setBpm('b', 90);
+    const output = beat.output as unknown as Node;
+    const repeats = delay.routes[0];
+    const echoWet = repeats.routes.find(node => node.routes.includes(output))!;
+    const echoFeedback = repeats.routes.find(node => node.routes.includes(delay))!;
+    const processed = (beat.input as unknown as Node).routes[0].routes[0].routes[0].routes[0];
+    const echoSend = processed.routes.find(node => node.routes.includes(delay))!;
+    const direct = processed.routes.find(node => node.routes.includes(output))!;
+    expect(direct.gain.value).toBeCloseTo(0.87);
+    expect(echoSend.gain.value).toBe(0.65);
+    const feedbackGain = echoFeedback.gain.value;
+    beat.setAmount('echo', 1);
+    expect(echoFeedback.gain.value).toBeGreaterThan(feedbackGain);
+    const returnLevel = echoWet.gain.value;
+    expect(returnLevel).toBeGreaterThan(0);
+    expect(echoFeedback.gain.value).toBeLessThanOrEqual(0.6);
+    expect(direct.gain.value).toBeCloseTo(0.8);
+    beat.setBpm(90);
     expect(delay.delayTime.value).toBeCloseTo(0.5);
-    beat.setOn(false);
+    beat.setAmount('echo', 0);
     expect(echoSend.gain.value).toBe(0);
-    expect(echoWet.gain.value).toBe(0.65);
+    expect(echoWet.gain.value).toBe(returnLevel);
+    expect(direct.gain.value).toBe(1);
     beat.dispose();
   } finally {
     vi.unstubAllGlobals();
@@ -194,4 +217,61 @@ it('lets SPACE decay at centre until the effect changes', () => {
   color.setType('echo');
   expect(wet.gain.value).toBe(0);
   color.dispose();
+});
+
+it('runs the four effects together and retires parallel returns only after their tails', () => {
+  const delays: Node[] = [];
+  const convolver = new Node();
+  const context = {
+    currentTime: 0, sampleRate: 48000,
+    createGain: () => new Node(),
+    createBiquadFilter: () => new Node(),
+    createDelay() {
+      const delay = new Node();
+      delays.push(delay);
+      return delay;
+    },
+    createBuffer: () => ({ getChannelData: () => new Float32Array(120000) }),
+    createConvolver: () => convolver,
+    createOscillator: () => Object.assign(new Node(), { start: vi.fn(), stop: vi.fn() }),
+  };
+  vi.stubGlobal('AudioWorkletNode', Node);
+  try {
+    const beat = new BeatEffects(context as unknown as AudioContext);
+    expect(delays).toHaveLength(0);
+    for (const effect of ['echo', 'reverb', 'flanger', 'roll'] as const) beat.setAmount(effect, 1);
+    const [direct, capture] = (beat.input as unknown as Node).routes;
+    const [flangeDry, flangeSend] = direct.routes[0].routes;
+    const processed = flangeDry.routes[0];
+    expect(direct.gain.value).toBe(0);
+    expect(capture.routes[0].port.postMessage).toHaveBeenCalledWith(1 / 32);
+    expect(capture.routes[0].routes[0].gain.value).toBe(1);
+    expect(flangeDry.gain.value).toBe(0.5);
+    expect(flangeSend.routes[0]).toBe(delays[1]);
+    expect(delays[1].routes[0].gain.value).toBe(0.5);
+    expect(delays[1].routes[0].routes[0]).toBe(processed);
+    const [dry, echo, room] = processed.routes;
+    const output = dry.routes[0];
+    expect(dry.gain.value).toBeCloseTo(0.5);
+    expect(echo.routes[0]).toBe(delays[0]);
+    expect(room.routes[0]).toBe(convolver);
+    const roomTone = convolver.routes[0];
+    const roomWet = roomTone.routes[0];
+    expect(roomWet.routes[0]).toBe(output);
+    for (const effect of ['roll', 'flanger', 'echo', 'reverb'] as const) beat.setAmount(effect, 0);
+    expect([direct, flangeDry, dry, echo, room].map(path => path.gain.value)).toEqual([1, 1, 1, 0, 0]);
+    expect(roomWet.gain.value).toBeGreaterThan(0);
+    context.currentTime = 3;
+    beat.setBpm(120);
+    expect(convolver.routes).toHaveLength(0);
+    expect(delays[0].routes.length).toBeGreaterThan(0);
+    context.currentTime = 11;
+    beat.setBpm(120);
+    expect(delays[0].routes).toHaveLength(0);
+    expect(processed.routes).toHaveLength(1);
+    expect(processed.routes[0]).toBe(dry);
+    beat.dispose();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

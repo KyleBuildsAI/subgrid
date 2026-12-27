@@ -1,8 +1,13 @@
 import { h } from '../../ui/dom';
 import { icon } from '../../ui/icons';
-import { SECONDS_PER_TURN, type DeckState, type DjDeck } from '../dj-types';
-import { finishHold, holdScratch, watchHold } from './holds';
+import { SECONDS_PER_TURN, type DeckState, type DjDeck, type Touch } from '../dj-types';
+import { finishHold, holdScratch, moveScratch, watchHold } from './holds';
 import { showText } from './readout';
+
+export function touchZone(radius: number): Touch | null {
+  if (!(radius >= 0.42 && radius <= 1)) return null;
+  return radius >= 0.78 ? 'lip' : 'ring';
+}
 
 const FULL_TURN = 2 * Math.PI;
 
@@ -27,7 +32,7 @@ const DIVOTS = 18;
 function rim(): HTMLElement {
   const ring = h('div', { class: 'dj-divots' });
   for (let index = 0; index < DIVOTS; index++) {
-    ring.append(h('i', { style: `transform:rotate(${index * 360 / DIVOTS}deg) translateY(-126px)` }));
+    ring.append(h('i', { style: `transform:rotate(${index * 360 / DIVOTS}deg) translateY(-119px)` }));
   }
   return ring;
 }
@@ -49,6 +54,7 @@ export class JogWheel {
   private readonly bpm = h('span', { class: 'dj-hub-value' });
   private readonly status = h('span', { class: 'dj-hub-status' });
   private readonly load: HTMLButtonElement;
+  private readonly loadLabel = h('span', null, 'LOAD');
   private lastPosition = -1;
   private lastCue = -1;
   private loaded?: boolean;
@@ -57,7 +63,7 @@ export class JogWheel {
 
   constructor(deck: DjDeck, onLoad: () => void) {
     const letter = deck.id.toUpperCase();
-    const title = 'Drag the platter to scratch or the rim to bend. Left and Right scratch, Up and Down bend.';
+    const title = 'Turn the lip to bend speed or the ring to scratch. The centre only loads an empty deck. Left and Right scratch, Up and Down bend.';
     const rotor = h('div', { class: 'dj-rotor' }, rim(), h('div', { class: 'dj-needle' }), h('div', { class: 'dj-trail' }));
     const right = h('i');
     const left = h('i');
@@ -67,10 +73,10 @@ export class JogWheel {
       this.cue, marker, h('b', null, letter), this.bpm, this.status,
     );
     const loadTitle = `Load a track on deck ${letter}`;
-    this.load = h('button', { type: 'button', class: 'dj-hub-load', title: loadTitle, 'aria-label': loadTitle }, icon('plus'), 'LOAD');
+    this.load = h('button', { type: 'button', class: 'dj-hub-load', title: loadTitle, 'aria-label': loadTitle }, icon('plus'), this.loadLabel);
     this.load.addEventListener('click', onLoad);
     this.el = h('div', { class: 'dj-wheel', role: 'group', 'aria-label': `Deck ${letter}. ${title}`, title },
-      h('div', { class: 'dj-platter' }), h('div', { class: 'dj-light-pipe' }), rotor,
+      h('div', { class: 'dj-platter' }), h('div', { class: 'dj-light-pipe' }), rotor, h('div', { class: 'dj-loading-light' }),
       h('div', { class: 'dj-reflection' }), h('div', { class: 'dj-hub' }, display, this.load),
     );
     this.record = rotation(rotor, 360);
@@ -82,7 +88,12 @@ export class JogWheel {
     this.update(deck.state);
   }
 
-  update(state: Readonly<DeckState>): void {
+  setLoading(busy: boolean): void {
+    showText(this.loadLabel, busy ? 'LOADING' : 'LOAD');
+  }
+
+  update(state: Readonly<DeckState>, lit = true): void {
+    this.el.classList.toggle('is-dark', !lit);
     if (this.loaded !== state.loaded) {
       this.loaded = state.loaded;
       this.el.classList.toggle('is-empty', !this.loaded);
@@ -119,7 +130,7 @@ export class JogWheel {
     let pointer: number | null = null;
     let key = '';
     let endScratch: (() => void) | null = null;
-    let neutral = false;
+    let zone: Touch | null = null;
     let timer = 0;
     let centreX = 0;
     let centreY = 0;
@@ -136,27 +147,14 @@ export class JogWheel {
       timer = 0;
       if (captured !== null && wheel.hasPointerCapture(captured)) wheel.releasePointerCapture(captured);
       if (endScratch) endScratch();
-      else if (!neutral) deck.nudge(0);
+      else deck.nudge(0);
+      zone = null;
       endScratch = null;
     };
-    const begin = (scratch: boolean) => {
+    const begin = (touch: Touch | null) => {
       watchHold(wheel, release);
-      neutral = false;
-      if (scratch) endScratch = holdScratch(deck);
-    };
-    // A still hand on the rim must not leave the pitch bent.
-    const bend = (amount: number) => {
-      if (!amount && neutral) return;
-      neutral = !amount;
-      deck.nudge(Math.max(-1, Math.min(1, amount)));
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (pointer === null) release();
-        else if (!neutral) {
-          neutral = true;
-          deck.nudge(0);
-        }
-      }, 110);
+      zone = touch;
+      if (touch) endScratch = holdScratch(deck, touch);
     };
     // Close to the spindle, sub-pixel jitter can look like a half turn.
     const angleAt = (event: PointerEvent) => {
@@ -166,29 +164,39 @@ export class JogWheel {
     };
     wheel.addEventListener('pointerdown', (event) => {
       if (!deck.state.loaded || event.button !== 0 || pointer !== null || key) return;
-      if (timer) release();
       const box = wheel.getBoundingClientRect();
       radius = box.width / 2;
       centreX = box.left + radius;
       centreY = box.top + box.height / 2;
+      const touch = touchZone(Math.hypot(event.clientX - centreX, event.clientY - centreY) / radius);
+      // A focusable wheel would otherwise take focus even on a press in the display.
+      event.preventDefault();
+      if (!touch) return;
+      if (timer) release();
       angle = angleAt(event);
       stamp = event.timeStamp;
       pointer = event.pointerId;
       wheel.setPointerCapture(pointer);
       wheel.focus({ preventScroll: true });
-      begin(Math.hypot(event.clientX - centreX, event.clientY - centreY) < radius * (112 / 144));
+      begin(touch);
     });
-    wheel.addEventListener('pointermove', (event) => {
-      if (event.pointerId !== pointer) return;
+    const sample = (event: PointerEvent) => {
       const next = angleAt(event);
-      if (next !== null && angle !== null) {
-        const seconds = angleToSeconds(turnDelta(angle, next));
-        if (endScratch) deck.scratchBy(seconds);
-        else bend(seconds * 1000 / Math.max(4, event.timeStamp - stamp));
+      if (zone && next !== null && angle !== null) {
+        moveScratch(deck, zone, angleToSeconds(turnDelta(angle, next)), (event.timeStamp - stamp) / 1000);
       }
       angle = next;
       stamp = event.timeStamp;
-    });
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      const samples = event.getCoalescedEvents?.();
+      if (samples?.length) {
+        for (const point of samples) sample(point);
+      } else sample(event);
+    };
+    if ('onpointerrawupdate' in window) wheel.addEventListener('pointerrawupdate', move as EventListener);
+    else wheel.addEventListener('pointermove', move);
     const endPointer = (event: PointerEvent) => {
       if (pointer === event.pointerId) release();
     };
@@ -199,8 +207,10 @@ export class JogWheel {
       if (!deck.state.loaded || pointer !== null || key) return;
       event.preventDefault();
       if (!event.deltaY && !event.deltaX) return;
-      if (!timer) begin(false);
-      bend(-Math.sign(event.deltaY || event.deltaX) * 0.2);
+      if (!timer) begin(null);
+      deck.nudge(-Math.sign(event.deltaY || event.deltaX) * 0.2);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(release, 110);
     }, { passive: false });
     wheel.addEventListener('keydown', (event) => {
       if (!deck.state.loaded || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -210,7 +220,7 @@ export class JogWheel {
       if (timer) release();
       if (!key) {
         key = event.key;
-        begin(key === 'ArrowLeft' || key === 'ArrowRight');
+        begin(key === 'ArrowLeft' || key === 'ArrowRight' ? 'ring' : null);
       }
       if (endScratch) deck.scratchBy((key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 0.005 : 0.04));
       else deck.nudge((key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.05 : 0.25));

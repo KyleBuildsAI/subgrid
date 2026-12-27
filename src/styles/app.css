@@ -276,6 +276,7 @@ svg { display: block; }
 /* Its scrollbar is drawn by the rules in controls.css (a groove with a rod of the caps' material). */
 .queue-list {
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   overflow-anchor: none;
   padding: 0 10px 10px;
 }
@@ -649,7 +650,7 @@ svg { display: block; }
 
 .app.is-stage > :not(.stage) { display: none; }
 /* P opens just the list over the picture. Keep the rail and deck out of stage mode. */
-.app .visual-name { display: none; }
+.app:not(.is-stage) .visual-name { display: none; }
 .app.is-stage > .deck:has(.preset-panel.is-open),
 .app.is-stage .rail,
 .app.is-stage .preset { display: contents; }
@@ -657,14 +658,20 @@ svg { display: block; }
 .app.is-stage .rail > :not(.preset),
 .app.is-stage .preset > :not(.preset-panel) { display: none; }
 .app.is-stage .preset-panel { position: fixed; bottom: 12vh; }
+.app.is-stage .hud-top,
 .output .hud-top { display: flex; }
-/* Stage mode is the picture and nothing else. */
-.app.is-stage .hud,
-.app.is-stage .toast,
-.output .corner,
-.output .hud-chip { display: none; }
+.app.is-stage .corner,
+.app.is-stage .dj-console,
+.app.is-stage .dj-waves,
+.app.is-stage .lab-box,
+.app.is-stage:not(.stage-info) .hud,
+.app.is-stage:not(.stage-info) .toast,
+.app.is-stage:not(.stage-info) .stage::after,
+.output:not(.output-info) .hud,
+.output:not(.output-info) .toast,
+.output .corner { display: none; }
 .app.is-stage.is-idle,
-.output.is-idle { cursor: none; }
+.output:not(.is-awake) { cursor: none; }
 
 /* ---------- Output window ---------- */
 
@@ -683,13 +690,10 @@ svg { display: block; }
   padding: 0 10px 0 16px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.75), transparent);
   -webkit-app-region: drag;
-  opacity: 0;
-  transition: opacity 200ms;
   z-index: 5;
 }
 
-.output.is-awake .output-bar { opacity: 1; }
-.output.is-fullscreen .output-bar { display: none; }
+.output:not(.is-awake) .output-bar { display: none; }
 .output-bar span { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.2em; color: var(--ink-2); }
 .output-bar .actions { display: flex; align-items: center; gap: 12px; -webkit-app-region: no-drag; }
 

@@ -1,11 +1,73 @@
-import { describe, expect, it } from 'vitest';
-import { SECONDS_PER_TURN } from '../src/dj/dj-types';
-import { angleToSeconds, turnDelta, turnPhase } from '../src/dj/ui/jog-wheel';
+import { describe, expect, it, vi } from 'vitest';
+import { holdScratch } from '../src/dj/ui/holds';
+import { SECONDS_PER_TURN, type DjDeck } from '../src/dj/dj-types';
+import { angleToSeconds, JogWheel, touchZone, turnDelta, turnPhase } from '../src/dj/ui/jog-wheel';
 import { beatText, clockText, loopText, meterScale, tempoText } from '../src/dj/ui/readout';
 import { effectLength } from '../src/dj/ui/mixer-panel';
 
 describe('jog wheel', () => {
   const radians = (degrees: number) => (degrees / 180) * Math.PI;
+
+  it('chooses a zone only on the playing surface', () => {
+    expect([0, 0.4199, 0.42, 0.7799, 0.78, 1, 1.001, NaN].map(touchZone))
+      .toEqual([null, null, 'ring', 'ring', 'lip', 'lip', null, null]);
+  });
+
+  it('lets a second hand on the ring take over the lip', () => {
+    const deck = { scratchStart: vi.fn(), scratchEnd: vi.fn() } as unknown as DjDeck;
+    const lip = holdScratch(deck, 'lip');
+    const ring = holdScratch(deck, 'ring');
+    expect(deck.scratchStart).toHaveBeenNthCalledWith(1, 'lip');
+    expect(deck.scratchStart).toHaveBeenNthCalledWith(2, 'ring');
+    lip();
+    expect(deck.scratchEnd).not.toHaveBeenCalled();
+    ring();
+    expect(deck.scratchEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('keeps the press zone and each pointer timestamp with raw events %s', raw => {
+    const wheel = Object.assign(new EventTarget(), {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
+      setPointerCapture: vi.fn(), hasPointerCapture: () => false, focus: vi.fn(),
+    });
+    const deck = { state: { loaded: true }, scratchStart: vi.fn(), scratchBy: vi.fn(), scratchEnd: vi.fn() };
+    const send = (type: string, clientX: number, clientY: number, timeStamp: number, samples: object[] = []) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), {
+        pointerId: 1, button: 0, clientX, clientY, getCoalescedEvents: () => samples,
+      });
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      wheel.dispatchEvent(event);
+      return event;
+    };
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { clearTimeout }, raw ? { onpointerrawupdate: null } : {}));
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} });
+    try {
+      const control = Object.create(JogWheel.prototype);
+      control.el = wheel;
+      control.bind(deck);
+      expect(send('pointerdown', 115, 100, 1).defaultPrevented).toBe(true);
+      expect(wheel.focus).not.toHaveBeenCalled();
+      expect(wheel.setPointerCapture).not.toHaveBeenCalled();
+      expect(deck.scratchStart).not.toHaveBeenCalled();
+      send('pointerdown', 190, 100, 10);
+      const move = raw ? 'pointerrawupdate' : 'pointermove';
+      send(move, 70, 100, 20, [
+        { clientX: 100, clientY: 150, timeStamp: 13 },
+        { clientX: 70, clientY: 100, timeStamp: 20 },
+      ]);
+      send(move, 100, 100, 24);
+      send(move, 180, 100, 30);
+      send(move, 100, 180, 35);
+      send('pointerup', 100, 180, 36);
+      expect(deck.scratchStart.mock.calls).toEqual([['lip']]);
+      expect(deck.scratchBy.mock.calls).toEqual([[0.45, 0.003], [0.45, 0.007], [0.45, 0.005]]);
+      expect(deck.scratchEnd).toHaveBeenCalledTimes(1);
+    } finally {
+      window.dispatchEvent(new Event('blur'));
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('maps clockwise angles to forward track time regardless of tempo', () => {
     expect(angleToSeconds(Math.PI * 2)).toBeCloseTo(SECONDS_PER_TURN);

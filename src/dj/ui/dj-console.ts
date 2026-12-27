@@ -3,8 +3,10 @@ import type { GridOverride } from '../../audio/features';
 import { installDefs, ledButton, PlayButton } from '../../ui/controls';
 import { h } from '../../ui/dom';
 import { icon } from '../../ui/icons';
-import { HOT_CUES, JUMP_BEATS, LOOP_BEATS, TEMPO_RANGES, type DeckId, type DeckState, type DjDeck, type DjEngine } from '../dj-types';
-import { sanitizeDjSettings, type DeckSettings, type DjSettings, type DjSettingsPatch } from './dj-settings';
+import { Knob } from '../../ui/knob';
+import { BEAT_FX, DECK_IDS, FX_BEATS, ROLL_BEATS, HOT_CUES, JUMP_BEATS, LOOP_BEATS, TEMPO_RANGES, type DeckId, type DeckState, type DjAssistant, type DjDeck, type DjEngine, type DjMixer } from '../dj-types';
+import { DEFAULT_DJ_SETTINGS, sanitizeDjSettings, type DeckSettings, type DjSettings, type DjSettingsPatch } from './dj-settings';
+import { EndWarning } from './end-warning';
 import { Fader } from './fader';
 import { releaseHolds } from './holds';
 import { JogWheel } from './jog-wheel';
@@ -16,7 +18,8 @@ export interface DjConsoleHandlers {
   onLoadRequest(id: DeckId): void;
   onDropTrack(id: DeckId, data: DataTransfer): void;
   onPhonesDevice(id: string | null): void;
-  onHotCuesChanged(id: DeckId): void;
+  /** The owner has set or cleared these pads. */
+  onHotCuesChanged(id: DeckId, pads: number[]): void;
   onSettingsChanged?(): void;
   notify(message: string, isError: boolean): void;
 }
@@ -144,9 +147,11 @@ class Transport {
   }
 }
 
+type TempoSettings = Omit<DeckSettings, 'fxBeats'>;
+
 class TempoPanel {
   readonly el: HTMLElement;
-  private preferences: DeckSettings;
+  private preferences: TempoSettings;
   private readonly range: HTMLButtonElement;
   private readonly fader: Fader;
   private readonly modes: [HTMLButtonElement, keyof DeckState][] = [];
@@ -155,7 +160,7 @@ class TempoPanel {
     // A save can happen before the audio thread has reported the new switch positions.
     const { keyLock, quantize, tempoRange } = deck.state;
     this.preferences = { keyLock, quantize, tempoRange };
-    const change = (partial: Partial<DeckSettings>) => {
+    const change = (partial: Partial<TempoSettings>) => {
       this.applySettings({ ...this.preferences, ...partial });
       handlers.onSettingsChanged?.();
     };
@@ -192,11 +197,11 @@ class TempoPanel {
     );
   }
 
-  settings(): DeckSettings {
+  settings(): TempoSettings {
     return { ...this.preferences };
   }
 
-  applySettings(next: DeckSettings): void {
+  applySettings(next: TempoSettings): void {
     const previous = this.preferences;
     if (next.keyLock !== previous.keyLock) this.deck.setKeyLock(next.keyLock);
     if (next.quantize !== previous.quantize) this.deck.setQuantize(next.quantize);
@@ -218,6 +223,34 @@ class TempoPanel {
   }
 }
 
+function deckEffects(id: DeckId, mixer: DjMixer) {
+  const name = 'Deck ' + id.toUpperCase();
+  const dials = BEAT_FX.map((effect) => {
+    const dial = new Knob({
+      label: effect, size: 'sm', value: 0, defaultValue: 0,
+      onInput: (amount) => mixer.setDeckFx(id, effect, amount),
+      format(amount) {
+        if (!amount) return 'OFF';
+        if (effect === 'roll') return beatText(ROLL_BEATS[Math.ceil(amount * ROLL_BEATS.length) - 1]);
+        return Math.max(1, Math.round(amount * 100)) + '%';
+      },
+    });
+    dial.el.title = name + ' ' + effect + (effect === 'roll' ? ' in beats' : '') + ' · Shift for fine control · Double-click to turn off';
+    dial.el.setAttribute('aria-label', name + ' ' + effect);
+    return dial.el;
+  });
+  const filter = new Knob({
+    label: 'FILTER', size: 'sm', min: -1, value: 0, defaultValue: 0, bipolar: true,
+    centreIsOff: true, isCentre: (amount) => Math.abs(amount) < 0.001,
+    format: (amount) => Math.round(amount * 100) ? (amount > 0 ? '+' : '') + Math.round(amount * 100) : 'OFF',
+    onInput: (amount) => mixer.setColor(id, amount),
+  });
+  filter.el.title = name + ' filter · Choose the effect in Settings · Double-click to reset';
+  filter.el.setAttribute('aria-label', name + ' filter');
+  filter.el.classList.add('dj-filter');
+  return { filter: filter.el, row: h('div', { class: 'dj-effects' }, ...dials) };
+}
+
 class DeckPanel {
   readonly el: HTMLElement;
   private readonly title = h('strong');
@@ -231,12 +264,16 @@ class DeckPanel {
   private readonly reportedCues = Array<number | null>(HOT_CUES).fill(null);
   private readonly wheel: JogWheel;
   private readonly transport: Transport;
-  readonly pitch: TempoPanel;
+  private readonly pitch: TempoPanel;
+  private readonly beats: HTMLSelectElement;
+  private readonly warning = new EndWarning();
+  private info: DjTrackInfo | null = null;
+  loading: string | null = null;
   private loaded?: boolean;
   private lastElapsed = -1;
   private lastRemaining = -1;
 
-  constructor(private readonly deck: DjDeck, private readonly handlers: DjConsoleHandlers, private readonly mixer: MixerPanel) {
+  constructor(private readonly deck: DjDeck, private readonly handlers: DjConsoleHandlers, private readonly mixer: MixerPanel, private readonly sound: DjMixer) {
     const id = deck.id;
     const letter = id.toUpperCase();
     const load = () => handlers.onLoadRequest(id);
@@ -246,15 +283,24 @@ class DeckPanel {
     this.wheel = new JogWheel(deck, load);
     this.transport = new Transport(deck);
     this.pitch = new TempoPanel(deck, handlers);
-    this.el = h('section', { class: 'section dj-deck', 'data-deck': id, 'aria-label': `Deck ${letter}` },
+    const effects = deckEffects(id, sound);
+    const defaults = DEFAULT_DJ_SETTINGS.decks[id];
+    this.beats = choice('Deck ' + letter + ' effect length in beats', FX_BEATS.map(beatText), FX_BEATS.findIndex((beats) => beats === defaults.fxBeats), (index) => {
+      sound.setDeckFxBeats(id, FX_BEATS[index]);
+      handlers.onSettingsChanged?.();
+    });
+    this.applySettings(defaults);
+    sound.setDeckFxBeats(id, defaults.fxBeats);
+    this.el = h('section', { class: 'section dj-deck', 'aria-busy': 'false', 'data-deck': id, 'aria-label': `Deck ${letter}` },
       h('div', { class: 'dj-readout' },
         h('b', { class: 'dj-letter' }, letter), track,
         h('div', { class: 'dj-clock', title: 'Elapsed and remaining track time' }, this.elapsed, this.remaining),
         h('div', { class: 'bpm-value' }, this.bpm, h('small', null, 'BPM')),
         h('div', { class: 'dj-rate' }, h('small', null, 'TEMPO'), this.tempo),
       ),
-      h('div', { class: 'dj-pads' }, ...this.pads),
-      h('div', { class: 'dj-hardware' }, this.transport.el, this.wheel.el, this.pitch.el),
+      h('div', { class: 'dj-row' }, h('div', { class: 'dj-pads' }, ...this.pads), effects.row),
+      h('div', { class: 'dj-hardware' }, this.transport.el, this.wheel.el, this.pitch.el, effects.filter,
+        h('div', { class: 'dj-beats' }, well(this.beats), h('span', { class: 'dj-caption' }, 'BEATS'))),
     );
     const over = (event: DragEvent) => {
       event.preventDefault();
@@ -274,7 +320,7 @@ class DeckPanel {
       else handlers.notify('Could not read the dropped track', true);
     });
     this.setTrack(null);
-    this.update(0);
+    this.update(0, 0);
   }
 
   private release(): void {
@@ -285,11 +331,35 @@ class DeckPanel {
 
   setTrack(info: DjTrackInfo | null): void {
     this.release();
-    showText(this.title, info?.title ?? 'NO TRACK');
-    showText(this.artist, info?.artist ?? 'Drop a track or click to load');
+    this.info = info;
+    this.showTitle();
   }
 
-  update(level: number): void {
+  setLoading(title: string | null): void {
+    this.loading = title;
+    this.el.setAttribute('aria-busy', String(title !== null));
+    this.wheel.setLoading(title !== null);
+    this.showTitle();
+  }
+
+  private showTitle(): void {
+    showText(this.title, this.loading ?? this.info?.title ?? 'NO TRACK');
+    showText(this.artist, this.loading !== null ? 'LOADING' : this.info?.artist ?? 'Drop a track or click to load');
+  }
+
+  settings(): DeckSettings {
+    return { ...this.pitch.settings(), fxBeats: FX_BEATS[this.beats.selectedIndex] };
+  }
+
+  applySettings({ fxBeats, ...tempo }: DeckSettings): void {
+    this.pitch.applySettings(tempo);
+    if (fxBeats !== FX_BEATS[this.beats.selectedIndex]) {
+      this.beats.selectedIndex = FX_BEATS.findIndex((value) => value === fxBeats);
+      this.sound.setDeckFxBeats(this.deck.id, fxBeats);
+    }
+  }
+
+  update(level: number, nowMs: number): void {
     const state = this.deck.state;
     if (this.loaded !== state.loaded) {
       if (!state.loaded) this.release();
@@ -312,17 +382,17 @@ class DeckPanel {
     showText(this.bpm, state.bpm?.toFixed(1) ?? '--.-');
     showText(this.tempo, tempoText(state.tempo));
     // A load or restore also changes the list. Save only edits made on this track's pads.
-    let changed = false;
+    const changed: number[] = [];
     for (let index = 0; index < this.pads.length; index++) {
       const cue = state.hotCues[index];
       light(this.pads[index], state.loaded && cue != null);
       if (cue !== this.reportedCues[index]) {
         this.reportedCues[index] = cue;
-        if (this.pendingCues.delete(index)) changed = true;
+        if (this.pendingCues.delete(index)) changed.push(index);
       }
     }
-    if (changed && state.loaded) this.handlers.onHotCuesChanged(this.deck.id);
-    this.wheel.update(state);
+    if (changed.length && state.loaded) this.handlers.onHotCuesChanged(this.deck.id, changed);
+    this.wheel.update(state, this.warning.lit(state, nowMs));
     this.pitch.update();
     this.transport.update(state, level);
   }
@@ -332,11 +402,28 @@ export class DjConsole {
   readonly el: HTMLElement;
   private readonly panels: Record<DeckId, DeckPanel>;
   private readonly mixer: MixerPanel;
+  readonly settingsPanel: HTMLElement;
+  private readonly assistant: DjAssistant;
 
-  constructor(engine: DjEngine, handlers: DjConsoleHandlers) {
+  constructor(private readonly engine: DjEngine, handlers: DjConsoleHandlers, createAssistant: (moveCrossfader: (value: number) => void) => DjAssistant) {
     installDefs();
-    this.mixer = new MixerPanel(engine.mixer, handlers);
-    this.panels = { a: new DeckPanel(engine.decks.a, handlers, this.mixer), b: new DeckPanel(engine.decks.b, handlers, this.mixer) };
+    const cross = new Fader({
+      label: 'Crossfader', min: -1, max: 1, horizontal: true, defaultValue: 0,
+      format: (value) => value === 0 ? 'Centre' : (value < 0 ? 'A ' : 'B ') + Math.round(Math.abs(value) * 100) + '%',
+      onInput: (value) => {
+        engine.mixer.setCrossfader(value);
+        this.assistant.crossfaderMoved(value);
+      },
+    });
+    this.assistant = createAssistant((value) => {
+      cross.setValue(value);
+      engine.mixer.setCrossfader(value);
+    });
+    this.mixer = new MixerPanel(engine.mixer, handlers, this.assistant, cross);
+    this.settingsPanel = this.mixer.settingsPanel;
+    const panel = (id: DeckId) => new DeckPanel(engine.decks[id], handlers, this.mixer, engine.mixer);
+    this.panels = { a: panel('a'), b: panel('b') };
+    this.mixer.update(engine, 0);
     this.el = h('div', { class: 'dj-console' }, this.panels.a.el, this.mixer.el, this.panels.b.el);
     this.el.addEventListener('keydown', (event) => {
       if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
@@ -344,7 +431,7 @@ export class DjConsole {
   }
 
   settings(): DjSettings {
-    return { ...this.mixer.settings(), decks: { a: this.panels.a.pitch.settings(), b: this.panels.b.pitch.settings() } };
+    return { ...this.mixer.settings(), decks: { a: this.panels.a.settings(), b: this.panels.b.settings() } };
   }
 
   applySettings(partial: DjSettingsPatch): void {
@@ -356,8 +443,8 @@ export class DjConsole {
         b: { ...current.decks.b, ...partial.decks?.b },
       },
     });
-    this.panels.a.pitch.applySettings(decks.a);
-    this.panels.b.pitch.applySettings(decks.b);
+    this.panels.a.applySettings(decks.a);
+    this.panels.b.applySettings(decks.b);
     this.mixer.applySettings(mixer);
   }
 
@@ -365,13 +452,20 @@ export class DjConsole {
     this.panels[id].setTrack(info);
   }
 
+  setLoading(id: DeckId, title: string | null): void {
+    this.panels[id].setLoading(title);
+    this.mixer.setLoading(DECK_IDS.find((deck) => this.panels[deck].loading !== null) ?? null);
+  }
+
   setPhones(devices: { id: string; label: string }[], selected: string | null): void {
     this.mixer.setPhones(devices, selected);
   }
 
   /** The host advances the engine once before either view reads the decks. */
-  update(_nowMs: number): void {
-    this.panels.a.update(this.mixer.update('a'));
-    this.panels.b.update(this.mixer.update('b'));
+  update(nowMs: number): void {
+    this.assistant.update();
+    this.mixer.update(this.engine, nowMs);
+    this.panels.a.update(this.mixer.level('a'), nowMs);
+    this.panels.b.update(this.mixer.level('b'), nowMs);
   }
 }

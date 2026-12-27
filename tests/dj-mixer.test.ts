@@ -90,6 +90,8 @@ class Oscillator extends Patch {
 
 function setup(sampleRate = 48000) {
   const oscillators: Oscillator[] = [];
+  const gains: Patch[] = [];
+  const delays: (Patch & { delayTime: Patch['gain'] })[] = [];
   const shape = Object.assign(new Patch(), { curve: new Float32Array(0) });
   const destination = new Patch();
   const stop = vi.fn();
@@ -106,8 +108,17 @@ function setup(sampleRate = 48000) {
       return oscillator;
     },
     createWaveShaper: () => shape,
-    createDelay: () => Object.assign(new Patch(), { delayTime: { value: 0 } }),
-    createGain: () => new Patch(), createBiquadFilter: () => new Patch(), createChannelSplitter: () => new Patch(),
+    createDelay() {
+      const delay = Object.assign(new Patch(), { delayTime: new Patch().gain });
+      delays.push(delay);
+      return delay;
+    },
+    createGain() {
+      const gain = new Patch();
+      gains.push(gain);
+      return gain;
+    },
+    createBiquadFilter: () => new Patch(), createChannelSplitter: () => new Patch(),
     createAnalyser: () => new class extends Patch {
       getFloatTimeDomainData(samples: Float32Array) {
         buffers.add(samples);
@@ -119,7 +130,7 @@ function setup(sampleRate = 48000) {
   const mixer = createDjMixer(context as unknown as AudioContext, destination as unknown as GainNode);
   const program = (frequency: number) => response(mixer.inputs.a, destination, frequency, sampleRate);
   const cue = () => response(mixer.inputs.a, phones, 1000, sampleRate);
-  return { mixer, program, cue, stop, createMediaStreamDestination, buffers, postMessage, oscillators, shape, context };
+  return { mixer, program, cue, stop, createMediaStreamDestination, buffers, postMessage, oscillators, shape, context, gains, delays, destination };
 }
 
 describe('Mixer signal paths', () => {
@@ -139,31 +150,28 @@ describe('Mixer signal paths', () => {
     }
   });
 
-  it.each(['trans', 'flanger', 'phaser', 'filter'] as const)('starts %s on the selected grid at the right frequency', type => {
-    const { mixer, context, oscillators, shape } = setup();
+  it('starts each flanger on its own grid at the right frequency', () => {
+    const { mixer, context, oscillators } = setup();
     context.currentTime = 5;
     mixer.update(120, 150, 'b', 2.25, 1.5);
-    mixer.setBeatFx(type);
-    mixer.setBeatFxBeats(2);
+    mixer.setDeckFxBeats('b', 2);
     context.currentTime += 0.01;
-    mixer.setBeatFxOn(true);
+    mixer.setDeckFx('b', 'flanger', 1);
     function start(index: number, time: number, frequency: number) {
       const result = oscillators[index].start.mock.results[0].value;
       expect(result.frequency).toBeCloseTo(frequency, 8);
       expect(result.time).toBeCloseTo(time, 8);
     }
     start(0, 5.2, 1.25);
-    if (type === 'trans') {
-      expect(shape.curve[(shape.curve.length - 1) / 2]).toBeGreaterThan(0.99);
-      expect(shape.curve[0]).toBeLessThan(0.01);
-    }
-    mixer.setBeatFxBeats(0.75);
+    mixer.setDeckFxBeats('b', 0.75);
     start(1, 5.3, 1 / 0.3);
     expect(oscillators[0].stop).toHaveBeenCalledOnce();
-    mixer.setBeatFxTarget('a');
+    mixer.setDeckFxBeats('a', 0.75);
+    mixer.setDeckFx('a', 'flanger', 0.6);
+    expect(oscillators[1].stop).not.toHaveBeenCalled();
     start(2, 5.375, 1 / 0.375);
-    mixer.setBeatFxOn(false);
-    mixer.setBeatFxOn(true);
+    mixer.setDeckFx('a', 'flanger', 0);
+    mixer.setDeckFx('a', 'flanger', 1);
     start(3, 5.375, 1 / 0.375);
     mixer.dispose();
     for (const oscillator of oscillators) expect(oscillator.stop).toHaveBeenCalledOnce();
@@ -172,8 +180,7 @@ describe('Mixer signal paths', () => {
   it('runs immediately without a grid and corrects drift beyond ten milliseconds', () => {
     const { mixer, context, oscillators } = setup();
     context.currentTime = 3;
-    mixer.setBeatFx('filter');
-    mixer.setBeatFxOn(true);
+    mixer.setDeckFx('a', 'flanger', 1);
     expect(oscillators[0].start.mock.results[0].value).toEqual({ time: 3, frequency: 2 });
     mixer.update(120, null, 'a', 0.8, null);
     expect(oscillators[1].start).toHaveBeenCalledWith(3.1);
@@ -191,8 +198,7 @@ describe('Mixer signal paths', () => {
   it('starts immediately if the grid disappears before a scheduled beat', () => {
     const { mixer, context, oscillators } = setup();
     mixer.update(120, null, 'a', 0.25, null);
-    mixer.setBeatFx('trans');
-    mixer.setBeatFxOn(true);
+    mixer.setDeckFx('a', 'flanger', 1);
     expect(oscillators[0].start).toHaveBeenCalledWith(0.375);
     context.currentTime = 0.1;
     mixer.update(null, null, 'a', null, null);
@@ -203,9 +209,8 @@ describe('Mixer signal paths', () => {
   it('keeps long modulation cycles on the grid beyond the delay buffer limit', () => {
     const { mixer, oscillators } = setup();
     mixer.update(24, null, 'a', 7, null);
-    mixer.setBeatFx('flanger');
-    mixer.setBeatFxBeats(8);
-    mixer.setBeatFxOn(true);
+    mixer.setDeckFxBeats('a', 8);
+    mixer.setDeckFx('a', 'flanger', 1);
     expect(oscillators[0].start.mock.results[0].value).toEqual({ time: 2.5, frequency: 0.05 });
     mixer.dispose();
   });
@@ -244,18 +249,77 @@ describe('Mixer signal paths', () => {
     expect(buffers.size).toBe(3);
   });
 
-  it('times a master roll from the new master after a hand-over, then follows only the selected deck', () => {
+  it('keeps both rolls independent of the master and the echo time', () => {
     const { mixer, postMessage } = setup();
     mixer.update(120, 150, 'a');
-    mixer.setBeatFx('roll');
-    mixer.setBeatFxBeats(0.5);
-    mixer.setBeatFxOn(true);
+    mixer.setDeckFx('a', 'roll', 0.4);
     expect(postMessage).toHaveBeenLastCalledWith(0.25);
+    mixer.setDeckFx('b', 'roll', 0.01);
+    expect(postMessage).toHaveBeenLastCalledWith(0.4);
     mixer.update(120, 150, 'b');
-    expect(postMessage).toHaveBeenLastCalledWith(0.2);
-    mixer.setBeatFxTarget('a');
+    mixer.setDeckFxBeats('b', 4);
+    expect(postMessage).toHaveBeenCalledTimes(2);
     mixer.update(120, 175, 'b');
-    expect(postMessage).toHaveBeenLastCalledWith(0.25);
+    expect(postMessage).toHaveBeenLastCalledWith(60 / 175);
+    mixer.setDeckFx('b', 'roll', 0);
+    expect(postMessage).toHaveBeenLastCalledWith(0);
+  });
+
+  it('multiplies LOW and blend without disturbing the other bands', () => {
+    const { mixer, program } = setup();
+    mixer.setBlend('a', 0, 0);
+    expect(program(60)).toBeLessThan(0.01);
+    expect(program(1000)).toBeCloseTo(1, 4);
+    mixer.setEq('a', 'low', 0.25);
+    mixer.setBlend('a', 0.4, 0);
+    expect(program(60)).toBeCloseTo(0.1, 4);
+    mixer.setBlend('a', 1, 0);
+    expect(program(60)).toBeCloseTo(0.25, 4);
+    mixer.setEq('a', 'low', 0.5);
+    for (let frequency = 20; frequency <= 20000; frequency *= 1.1) {
+      expect(Math.abs(20 * Math.log10(program(frequency)))).toBeLessThan(0.1);
+    }
+  });
+
+  it('adds a 30 ms gain before trim without changing the picture weight', () => {
+    const { mixer, program } = setup();
+    const ramp = vi.spyOn(mixer.inputs.a.gain, 'linearRampToValueAtTime');
+    mixer.setAutoGain('a', 1.5);
+    expect(ramp).toHaveBeenCalledWith(1.5, 0.03);
+    mixer.setTrim('a', 0.25);
+    expect(mixer.weight('a')).toBe(0.25);
+    expect(program(1000)).toBeCloseTo(0.375, 6);
+  });
+
+  it('feeds the echo out past both faders and returns only filtered repeats to the master', () => {
+    const { mixer, gains, delays, destination } = setup();
+    mixer.update(150, 120, 'b');
+    mixer.setFader('a', 0.7);
+    mixer.setCrossfader(0.5);
+    mixer.setBlend('a', 1, 1);
+    expect(delays).toHaveLength(1);
+    const [delay] = delays;
+    expect(delay.delayTime.value).toBeCloseTo(0.3);
+    const master = gains.find(node => node.connections.has(destination))!;
+    const cross = gains.find(node => node.connections.has(master) && node.connections.size === 2)!;
+    const fader = gains.find(node => node.connections.has(cross))!;
+    expect(fader.gain.value).toBeCloseTo(0.49);
+    expect(cross.gain.value).toBeCloseTo(Math.SQRT1_2);
+    const send = [...cross.connections].find(node => node !== master)!;
+    expect([...send.connections]).toHaveLength(1);
+    expect(send.connections.has(delay)).toBe(true);
+    const [tone] = delay.connections;
+    expect(tone.type).toBe('lowpass');
+    const feedback = [...tone.connections].find(node => node.connections.has(delay))!;
+    const wet = [...tone.connections].find(node => node.connections.has(master))!;
+    expect(feedback.gain.value).toBeCloseTo(0.5);
+    mixer.setCrossfader(1);
+    mixer.setBlend('a', 1, 0);
+    mixer.update(null, 120, 'b');
+    expect(send.gain.value).toBe(0);
+    expect(wet.gain.value).toBeGreaterThan(0);
+    expect(delay.delayTime.value).toBeCloseTo(0.3);
+    mixer.dispose();
   });
 
   it('uses a pre-fader cue only after a sink is selected, then stops the stream and detaches the taps', async () => {

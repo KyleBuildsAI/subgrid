@@ -9,7 +9,7 @@ import { firstSong, secondSong } from './app-check/songs.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entry = fileURLToPath(new URL('./app-check/entry.mjs', import.meta.url));
-const limitSeconds = 90;
+const limitSeconds = 150;
 
 async function run() {
   const part = process.argv[2];

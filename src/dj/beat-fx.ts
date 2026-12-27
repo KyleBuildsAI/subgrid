@@ -1,220 +1,246 @@
 import { EffectPath, ramp } from './color-fx';
-import type { BeatFx, FxTarget } from './dj-types';
+import { ROLL_BEATS, type BeatFx } from './dj-types';
 
-/** Eight beats at 30 BPM fill the longest delay and roll buffers. */
 export function beatSeconds(bpm: number | null, beats: number, limit = 16): number {
   return Math.min(limit, 60 * beats / (bpm && bpm > 0 ? bpm : 120));
 }
 
-/** A phaser and a flanger need their own direct sound to make the moving notches, even at full wet. */
-function combMix(context: AudioContext, path: EffectPath, shifted: AudioNode): void {
-  const mix = path.keep(context.createGain());
-  mix.gain.value = 0.5;
-  path.send.connect(mix);
-  shifted.connect(mix).connect(path.wet);
+export function rollBeats(amount: number): number {
+  return amount > 0 ? ROLL_BEATS[Math.ceil(Math.min(1, amount) * ROLL_BEATS.length) - 1] : 0;
 }
 
-function makeBeat(context: AudioContext, path: EffectPath, type: BeatFx,
-  modulate: (input: AudioNode) => EffectPath['update']): EffectPath['update'] {
-  switch (type) {
-    case 'roll':
-      path.send.gain.value = 1;
-      return path.worklet('subgrid-roll');
-    case 'echo': {
-      const delay = path.keep(context.createDelay(16));
-      const feedback = path.keep(context.createGain());
-      feedback.gain.value = 0.55;
-      path.send.connect(delay).connect(feedback).connect(delay);
-      delay.connect(path.wet);
-      return (seconds, now) => ramp(delay.delayTime, seconds, now);
-    }
-    case 'reverb': {
-      // Place early reflections on a subdivision of the selected beat.
-      const preDelay = path.keep(context.createDelay(4));
-      path.send.connect(preDelay);
-      path.room(preDelay);
-      return (seconds, now) => ramp(preDelay.delayTime, seconds / 4, now);
-    }
-    case 'trans':
-      return modulate(path.gate(true));
-    case 'flanger':
-    case 'phaser':
-    case 'filter': {
-      const motion = path.keep(context.createGain());
-      if (type === 'flanger') {
-        const delay = path.keep(context.createDelay(0.01));
-        delay.delayTime.value = 0.0027;
-        motion.gain.value = 0.0024;
-        motion.connect(delay.delayTime);
-        path.send.connect(delay);
-        combMix(context, path, delay);
-      } else if (type === 'phaser') {
-        let stage: AudioNode = path.send;
-        motion.gain.value = 1800;
-        for (const frequency of [350, 650, 1100, 2200]) {
-          const allpass = path.keep(context.createBiquadFilter());
-          allpass.type = 'allpass';
-          allpass.frequency.value = frequency;
-          allpass.Q.value = 0.65;
-          motion.connect(allpass.detune);
-          stage = stage.connect(allpass);
-        }
-        combMix(context, path, stage);
-      } else {
-        const filter = path.keep(context.createBiquadFilter());
-        filter.type = 'lowpass';
-        filter.frequency.value = 1600;
-        filter.Q.value = 4;
-        motion.gain.value = 3400;
-        motion.connect(filter.detune);
-        path.send.connect(filter).connect(path.wet);
-      }
-      return modulate(motion);
-    }
+/** Closing a send must not retune or cut off the repeats already in flight. */
+export class EchoSend {
+  private path?: EffectPath;
+  private seconds: number;
+  private feedback?: GainNode;
+  private amount = 0;
+  private expires = Infinity;
+
+  constructor(private readonly context: AudioContext, private readonly input: GainNode,
+    private readonly output: GainNode, private readonly blend = false) {
+    this.seconds = blend ? 0.375 : 0.5;
   }
-}
 
-function gains(context: AudioContext): Record<FxTarget, GainNode> {
-  return { a: context.createGain(), b: context.createGain(), master: context.createGain() };
+  setTime(bpm: number | null, beats: number): void {
+    const seconds = beatSeconds(bpm, beats);
+    const now = this.context.currentTime;
+    if (now >= this.expires) this.dispose();
+    if (this.amount && this.seconds !== seconds) this.path?.update(seconds, now);
+    this.seconds = seconds;
+  }
+
+  setAmount(amount: number): void {
+    if (amount === this.amount) return;
+    const now = this.context.currentTime;
+    this.amount = amount;
+    if (!this.path) {
+      this.path = new EffectPath(this.context, this.input, this.output, path => {
+        const delay = path.keep(this.context.createDelay(16));
+        const feedback = path.keep(this.context.createGain());
+        delay.delayTime.value = this.seconds;
+        feedback.gain.value = 0.5;
+        path.send.connect(delay);
+        let repeats: AudioNode = delay;
+        if (this.blend) {
+          const tone = path.keep(this.context.createBiquadFilter());
+          tone.type = 'lowpass';
+          tone.frequency.value = 5400;
+          tone.Q.value = -3;
+          repeats = delay.connect(tone);
+        } else {
+          // Repeats of the bass would pile up on the next kick.
+          const tone = path.keep(this.context.createBiquadFilter());
+          tone.type = 'highpass';
+          tone.frequency.value = 180;
+          tone.Q.value = -3;
+          repeats = delay.connect(tone);
+          this.feedback = feedback;
+        }
+        repeats.connect(feedback).connect(delay);
+        repeats.connect(path.wet);
+        path.wet.gain.value = this.blend ? 0.85 : 0.7;
+        return (seconds, time) => ramp(delay.delayTime, seconds, time);
+      });
+    }
+    if (amount) {
+      this.path.update(this.seconds, now);
+      if (this.feedback) ramp(this.feedback.gain, 0.35 + 0.25 * amount, now);
+    }
+    ramp(this.path.send.gain, amount, now);
+    // After eighteen passes even the strongest feedback has fallen by 80 dB.
+    this.expires = amount ? Infinity : now + 0.01 + 18 * this.seconds;
+  }
+
+  dispose(): void {
+    this.path?.dispose();
+    this.path = undefined;
+    this.feedback = undefined;
+    this.expires = Infinity;
+  }
 }
 
 export class BeatEffects {
-  readonly input: Record<FxTarget, GainNode>;
-  readonly output: Record<FxTarget, GainNode>;
-  private readonly dry: Record<FxTarget, GainNode>;
-  private readonly bpm: Record<FxTarget, number | null> = { a: null, b: null, master: null };
-  private readonly origin: Record<FxTarget, number | null> = { a: null, b: null, master: null };
-  private oscillator?: OscillatorNode;
-  private started = 0;
-  private period = 0;
-  private readonly paths = new Map<string, EffectPath>();
-  private active?: EffectPath;
-  private type: BeatFx = 'echo';
-  private target: FxTarget = 'master';
+  readonly input: GainNode;
+  readonly output: GainNode;
+  private readonly rollDry: GainNode;
+  private readonly rolled: GainNode;
+  private readonly roll: EffectPath;
+  private readonly flangeDry: GainNode;
+  private readonly processed: GainNode;
+  private readonly dry: GainNode;
+  private readonly echo: EchoSend;
+  private echoed = 0;
+  private roomed = 0;
+  private reverb?: EffectPath;
+  private flanger?: EffectPath;
+  private roomEnd = Infinity;
+  private flangeEnd = Infinity;
+  private bpm: number | null = null;
+  private origin: number | null = null;
   private beats = 1;
-  private depth = 0.5;
+  private length = 0;
+  private oscillator?: OscillatorNode;
+  private depth?: GainNode;
+  private period = 0;
+  private started = 0;
 
   constructor(private readonly context: AudioContext) {
-    this.input = gains(context);
-    this.output = gains(context);
-    this.dry = gains(context);
-    for (const target of ['a', 'b', 'master'] as const) {
-      this.input[target].connect(this.dry[target]).connect(this.output[target]);
-      // History belongs to the original bus. Sharing a processor would feed the master back to a deck.
-      this.path(target, 'roll');
+    this.input = context.createGain();
+    this.output = context.createGain();
+    this.rollDry = context.createGain();
+    this.input.connect(this.rollDry);
+    this.rolled = context.createGain();
+    this.rollDry.connect(this.rolled);
+    this.flangeDry = context.createGain();
+    this.rolled.connect(this.flangeDry);
+    this.processed = context.createGain();
+    this.flangeDry.connect(this.processed);
+    this.dry = context.createGain();
+    this.processed.connect(this.dry).connect(this.output);
+    // Only the history recorder needs live input before the first knob movement.
+    this.roll = new EffectPath(context, this.input, this.rolled, path => path.worklet('subgrid-roll'));
+    this.roll.send.gain.value = 1;
+    this.echo = new EchoSend(context, this.processed, this.output);
+  }
+
+  setAmount(type: BeatFx, value: number): void {
+    const amount = Math.max(0, Math.min(1, value));
+    const now = this.context.currentTime;
+    switch (type) {
+      case 'echo':
+        this.echo.setAmount(amount);
+        this.echoed = amount;
+        this.duck(now);
+        break;
+      case 'reverb':
+        if (!amount && !this.reverb) return;
+        this.reverb ??= new EffectPath(this.context, this.processed, this.output, path => {
+          path.room(path.send);
+          path.wet.gain.value = 0.9;
+          return (level, time) => ramp(path.send.gain, level, time);
+        });
+        this.reverb.update(amount, now);
+        this.roomEnd = amount ? Infinity : now + 2.72;
+        this.roomed = amount;
+        this.duck(now);
+        break;
+      case 'roll': {
+        const length = rollBeats(amount);
+        if (this.length === length) return;
+        this.length = length;
+        this.roll.update(beatSeconds(this.bpm, length), now);
+        ramp(this.rollDry.gain, length ? 0 : 1, now);
+        ramp(this.roll.wet.gain, length ? 1 : 0, now);
+        break;
+      }
+      case 'flanger':
+        if (!amount && !this.flanger) return;
+        this.flanger ??= new EffectPath(this.context, this.rolled, this.processed, path => {
+          const delay = path.keep(this.context.createDelay(0.01));
+          delay.delayTime.value = 0.0027;
+          path.send.gain.value = 1;
+          path.send.connect(delay).connect(path.wet);
+          return (seconds, time) => this.modulate(delay, seconds, time);
+        });
+        if (amount) this.flanger.update(beatSeconds(this.bpm, this.beats, Infinity), now);
+        else this.stopModulation();
+        this.flangeEnd = amount ? Infinity : now + 0.01;
+        // Equal direct and delayed levels give the deepest moving notch.
+        ramp(this.flangeDry.gain, 1 - amount / 2, now);
+        ramp(this.flanger.wet.gain, amount / 2, now);
     }
   }
 
-  private path(target: FxTarget, type: BeatFx): EffectPath {
-    const key = target + '-' + type;
-    let path = this.paths.get(key);
-    if (!path) {
-      path = new EffectPath(this.context, this.input[target], this.output[target], unit =>
-        makeBeat(this.context, unit, type, input => (seconds, now) => this.modulate(input, seconds, now)));
-      this.paths.set(key, path);
-    }
-    return path;
-  }
-
-  setType(type: BeatFx): void {
-    if (this.type === type) return;
-    const on = !!this.active;
-    this.setOn(false);
-    this.type = type;
-    this.setOn(on);
-  }
-
-  setTarget(target: FxTarget): void {
-    if (this.target === target) return;
-    const on = !!this.active;
-    this.setOn(false);
-    this.target = target;
-    this.setOn(on);
+  /** Make room for the tails, so that a turned up knob does not only get louder. */
+  private duck(now: number): void {
+    ramp(this.dry.gain, 1 - 0.2 * this.echoed - 0.3 * this.roomed, now);
   }
 
   setBeats(beats: number): void {
-    const length = Math.max(1 / 8, Math.min(8, beats));
-    if (length === this.beats) return;
-    this.beats = length;
+    this.beats = Math.max(1 / 8, Math.min(8, beats));
     this.timing();
   }
 
-  setBpm(target: FxTarget, bpm: number | null, beat: number | null = null): void {
-    const changed = this.bpm[target] !== bpm;
-    this.bpm[target] = bpm;
-    // Keep an absolute anchor so ON between two screen frames still lands on the grid.
-    this.origin[target] = bpm && beat !== null ? this.context.currentTime - beat * 60 / bpm : null;
-    if (target === this.target && (changed || this.oscillator)) this.timing();
+  setBpm(bpm: number | null, beat: number | null = null): void {
+    const now = this.context.currentTime;
+    if (this.bpm !== bpm && this.length) this.roll.update(beatSeconds(bpm, this.length), now);
+    this.bpm = bpm;
+    this.origin = bpm && beat !== null ? now - beat * 60 / bpm : null;
+    if (this.reverb && now >= this.roomEnd) {
+      this.reverb.dispose();
+      this.reverb = undefined;
+    }
+    if (this.flanger && now >= this.flangeEnd) {
+      this.flanger.dispose();
+      this.flanger = undefined;
+    }
+    this.timing();
+  }
+
+  private timing(): void {
+    this.echo.setTime(this.bpm, this.beats);
+    if (this.oscillator) this.flanger?.update(beatSeconds(this.bpm, this.beats, Infinity), this.context.currentTime);
   }
 
   private stopModulation(): void {
-    this.oscillator?.stop();
-    this.oscillator?.disconnect();
-    this.oscillator = undefined;
+    if (!this.oscillator || !this.depth) return;
+    const now = this.context.currentTime;
+    ramp(this.depth.gain, 0, now);
+    this.oscillator.stop(now + 0.006);
+    this.oscillator = this.depth = undefined;
   }
 
-  private modulate(input: AudioNode, seconds: number, now: number): void {
-    const origin = this.origin[this.target];
-    const cycles = origin === null ? 0 : (now - origin) / seconds;
-    const wait = (Math.ceil(cycles - 1e-10) - cycles) * seconds;
-    const boundary = now + Math.max(0, wait);
+  private modulate(delay: DelayNode, seconds: number, now: number): void {
+    const cycles = this.origin === null ? 0 : (now - this.origin) / seconds;
+    const boundary = now + Math.max(0, Math.ceil(cycles - 1e-10) - cycles) * seconds;
     if (this.oscillator && this.period === seconds) {
-      if (origin === null) {
-        if (this.started <= now) return;
-      } else {
-        // Measure against the closest cycle, including just across a beat boundary.
-        const elapsed = boundary - this.started;
-        const drift = elapsed - Math.round(elapsed / seconds) * seconds;
-        if (Math.abs(drift) <= 0.01) return;
-      }
+      const elapsed = boundary - this.started;
+      const drift = elapsed - Math.round(elapsed / seconds) * seconds;
+      if (this.origin === null ? this.started <= now : Math.abs(drift) <= 0.01) return;
     }
     this.stopModulation();
     this.period = seconds;
     this.started = boundary;
-    this.oscillator = this.context.createOscillator();
-    this.oscillator.frequency.value = 1 / seconds;
-    this.oscillator.connect(input);
-    this.oscillator.start(boundary);
-  }
-
-  private timing(): void {
-    const buffered = this.type === 'echo' || this.type === 'roll' || this.type === 'reverb';
-    this.active?.update(beatSeconds(this.bpm[this.target], this.beats, buffered ? 16 : Infinity), this.context.currentTime);
-  }
-
-  setDepth(depth: number): void {
-    this.depth = Math.max(0, Math.min(1, depth));
-    if (!this.active) return;
-    const now = this.context.currentTime;
-    ramp(this.dry[this.target].gain, 1 - this.depth, now);
-    ramp(this.active.wet.gain, this.depth, now);
-  }
-
-  setOn(on: boolean): void {
-    if (on === !!this.active) return;
-    if (on) {
-      this.active = this.path(this.target, this.type);
-      this.timing();
-      if (this.type !== 'roll') ramp(this.active.send.gain, 1, this.context.currentTime);
-      this.setDepth(this.depth);
-    } else if (this.active) {
-      this.stopModulation();
-      const now = this.context.currentTime;
-      ramp(this.dry[this.target].gain, 1, now);
-      if (this.type === 'roll') this.active.update(0, now);
-      else ramp(this.active.send.gain, 0, now);
-      if (this.type !== 'echo' && this.type !== 'reverb') ramp(this.active.wet.gain, 0, now);
-      this.active = undefined;
-    }
+    const oscillator = this.oscillator = this.context.createOscillator();
+    const depth = this.depth = this.context.createGain();
+    oscillator.frequency.value = 1 / seconds;
+    depth.gain.value = 0.0024;
+    oscillator.connect(depth).connect(delay.delayTime);
+    oscillator.onended = () => { oscillator.disconnect(); depth.disconnect(); };
+    oscillator.start(boundary);
   }
 
   dispose(): void {
     this.stopModulation();
-    for (const path of this.paths.values()) path.dispose();
-    for (const target of ['a', 'b', 'master'] as const) {
-      this.input[target].disconnect();
-      this.dry[target].disconnect();
-      this.output[target].disconnect();
-    }
+    this.roll.dispose();
+    this.flanger?.dispose();
+    this.reverb?.dispose();
+    this.echo.dispose();
+    this.input.disconnect();
+    this.rolled.disconnect();
+    this.processed.disconnect();
+    this.dry.disconnect();
+    this.output.disconnect();
   }
 }

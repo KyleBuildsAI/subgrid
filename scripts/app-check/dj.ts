@@ -37,7 +37,19 @@ async function tempo(driver: Driver, deck: string) {
   return until(deck + ' BPM', async () => Number(await driver.text(deck + ' .dj-readout .bpm-value span')), (bpm) => bpm > 0, 6000);
 }
 
-async function checkLoop(driver: Driver, bpm: number, speed: number) {
+/** How fast the deck runs against its own tempo. SMART can change it before PLAY. */
+async function speed(driver: Driver, deck: string) {
+  return 1 + Number.parseFloat(await driver.text(deck + ' .dj-rate span:last-child')) / 100;
+}
+
+async function drag(driver: Driver, from: { x: number; y: number }, to: { x: number; y: number }) {
+  driver.mouse('mouseMove', from);
+  driver.mouse('mouseDown', from);
+  driver.mouse('mouseMove', to, true);
+  driver.mouse('mouseUp', to);
+}
+
+async function checkLoop(driver: Driver, bpm: number, rate: number) {
   const loop = deckB + ' button[title^="Start a beat loop"]';
   assert.equal(await driver.text(loop), '4');
   await driver.click(loop);
@@ -50,7 +62,7 @@ async function checkLoop(driver: Driver, bpm: number, speed: number) {
     const next = await driver.time(timeB);
     const now = performance.now();
     if (next < previous - 0.5) {
-      const beats = wrappedBeats(previous, next, now - last, bpm, speed);
+      const beats = wrappedBeats(previous, next, now - last, bpm, rate);
       assert(Math.abs(beats - 4) < 0.45, `Expected four beats, measured ${beats.toFixed(2)}`);
       await driver.click(loop);
       await driver.visible(loop + '[aria-pressed="false"]');
@@ -87,6 +99,83 @@ async function scratch(driver: Driver) {
   await driver.visible(wheel + '.is-scratching', false);
   const released = await until('platter moving again', () => driver.time(timeB), (seconds) => seconds > position + 0.3);
   return `${start} to ${position} s, released at ${released} s`;
+}
+
+/** The display in the middle and the lip must not grab the record. */
+async function gentleWheel(driver: Driver) {
+  const wheel = deckB + ' .dj-wheel';
+  const box = await driver.box(wheel);
+  const readings: string[] = [];
+  for (const [name, share] of [['centre', 0.12], ['lip', 0.44]] as const) {
+    const point = (angle: number) => ({ x: box.x + box.width * share * Math.cos(angle), y: box.y - box.width * share * Math.sin(angle) });
+    const before = await driver.time(timeB);
+    driver.mouse('mouseMove', point(0));
+    driver.mouse('mouseDown', point(0));
+    try {
+      for (let index = 1; index <= 20; index++) {
+        driver.mouse('mouseMove', point(index * Math.PI / 24), true);
+        await pause(20);
+        assert.equal(await driver.read((query) => document.querySelector(query)!.classList.contains('is-scratching'), wheel), false, name + ' scratched');
+      }
+    } finally {
+      driver.mouse('mouseUp', point(20 * Math.PI / 24));
+    }
+    const after = await until('song running on after the ' + name, () => driver.time(timeB), (seconds) => seconds > before);
+    readings.push(`${name} ${before} to ${after} s`);
+  }
+  return readings.join(', ');
+}
+
+async function effectKnob(driver: Driver) {
+  const readings: string[] = [];
+  for (const effect of ['echo', 'reverb', 'flanger', 'roll']) {
+    const knob = deckB + ` [aria-label="Deck B ${effect}"]`;
+    const box = await driver.box(knob);
+    await drag(driver, box, { x: box.x, y: box.y - 60 });
+    const turned = await until(effect + ' turned up', () => driver.attribute(knob, 'aria-valuetext'), (text) => !!text && text !== 'OFF');
+    readings.push(effect + ' ' + turned);
+    await driver.click(knob);
+    driver.win.webContents.sendInputEvent({ type: 'mouseDown', x: box.x, y: box.y, button: 'left', clickCount: 2 });
+    driver.win.webContents.sendInputEvent({ type: 'mouseUp', x: box.x, y: box.y, button: 'left', clickCount: 2 });
+    await until(effect + ' off', () => driver.attribute(knob, 'aria-valuetext'), (text) => text === 'OFF');
+  }
+  return readings.join(', ');
+}
+
+async function oneButtonMix(driver: Driver) {
+  const status = '.dj-mix-status';
+  const mix = '.dj-mix-button';
+  await driver.click(deckB + ' .play');
+  await driver.visible(deckB + ' .play:not(.is-playing)');
+  for (let press = 0; press < 2; press++) await driver.click('.dj-mix-length button', '^Halve');
+  assert.equal(await driver.text('.dj-mix-length .pill-well'), '4 BARS');
+  await driver.click(mix);
+  const waiting = await until('count to the next line', () => driver.text(status), (text) => text.startsWith('STARTS IN'));
+  const mixing = await until('mix running', () => driver.text(status), (text) => /BARS? LEFT/.test(text), 9000);
+  await driver.visible(deckB + ' .play.is-playing');
+  const start = Number(await driver.attribute(fader, 'aria-valuenow'));
+  assert(start < -0.9, 'The new song must come in from silence');
+  const bpm = [await tempo(driver, deckA), await tempo(driver, deckB)];
+  assert(Math.abs(bpm[0] - bpm[1]) <= 0.2, `Mismatched BPM ${bpm.join(' and ')}`);
+  const shot = await driver.capture('dj-mixing');
+  await until('mix finished', () => driver.text(status), (text) => text === 'READY', 12000);
+  await driver.visible(deckA + ' .play:not(.is-playing)');
+  await driver.visible(deckB + ' .play.is-playing');
+  assert(Number(await driver.attribute(fader, 'aria-valuenow')) >= 0.98, 'Crossfader must end at B');
+  const rate = await speed(driver, deckB);
+  assert(Math.abs(rate - 1) < 0.0005, `B must end at its own tempo, not at ${rate}`);
+  await until('picture title follows B', () => driver.text(picture), (title) => title === secondTitle);
+  return `${waiting}, ${mixing}, both at ${bpm[0]} BPM, B left at its own ${await tempo(driver, deckB)} BPM, ${shot}`;
+}
+
+async function settingsSection(driver: Driver) {
+  await driver.click('button', '^Settings$');
+  await driver.visible('.settings-panel .dj-settings');
+  await pause(400);
+  const shot = await driver.capture('dj-settings');
+  await driver.click('button', '^Settings$');
+  await driver.visible('.settings-panel .dj-settings', false);
+  return shot;
 }
 
 async function measure(driver: Driver, width: number, height: number) {
@@ -126,29 +215,34 @@ export async function dj(driver: Driver) {
     // The two buttons take the place of the track number while the mouse is over the row.
     const load = secondRow + ' .track-load[data-deck="b"]';
     await driver.visible(load);
+    await driver.read((query) => {
+      const deck = document.querySelector<HTMLElement>(query)!;
+      new MutationObserver(() => {
+        if (deck.ariaBusy === 'true') deck.dataset.sign = deck.querySelector('.dj-title')!.textContent!;
+      }).observe(deck, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy'] });
+    }, deckB);
     await driver.click(load);
     await driver.visible(deckB + '.is-loaded');
+    await driver.visible(deckB + '[aria-busy="false"]');
+    const sign = await driver.attribute(deckB, 'data-sign');
+    assert.equal(sign, secondTitle + 'LOADING');
     assert.equal(await driver.text(deckB + ' .dj-title strong'), secondTitle);
     await driver.visible(deckB + ' .play:not(.is-playing)');
-    return `${secondTitle} at ${await driver.time(timeB)} s`;
+    return `sign "${sign}", then ${secondTitle} at ${await driver.time(timeB)} s`;
   });
-  let natural = 0;
   await driver.step('Play B', async () => {
     await driver.click(deckB + ' .play');
     await driver.visible(deckB + ' .play.is-playing');
-    natural = await tempo(driver, deckB);
     const position = await until('advancing B clock', () => driver.time(timeB), (seconds) => seconds >= 1.5);
-    return `${position} s, ${natural} BPM`;
+    return `${position} s`;
   });
   let synced = 0;
-  await driver.step('Sync B to A', async () => {
+  await driver.step('SMART syncs B to A', async () => {
     const master = await tempo(driver, deckA);
-    const sync = deckB + ' button[title="Sync to the master deck"]';
-    await driver.click(sync);
-    await driver.visible(sync + '[aria-pressed="true"]');
+    await driver.visible(deckB + ' button[title="Sync to the master deck"][aria-pressed="true"]');
     synced = await tempo(driver, deckB);
     assert([0.5, 1, 2].some((ratio) => Math.abs(master * ratio - synced) <= 0.2), `Mismatched BPM ${master} and ${synced}`);
-    return `A ${master} BPM, B ${natural} to ${synced} BPM`;
+    return `A ${master} BPM, B ${synced} BPM at ${await speed(driver, deckB)} of its own tempo`;
   });
   const pad = deckB + ' [aria-label="Hot cue A"]';
   let cue = 0;
@@ -165,20 +259,33 @@ export async function dj(driver: Driver) {
     const after = await until('return to cue', () => driver.time(timeB), (seconds) => Math.abs(seconds - cue) <= 0.4);
     return `${before} to ${after} s`;
   });
-  await driver.step('Loop 4', () => checkLoop(driver, synced, synced / natural));
+  await driver.step('Loop 4', async () => checkLoop(driver, synced, await speed(driver, deckB)));
   await driver.step('Scratch B', () => scratch(driver));
-  await driver.step('Crossfader to B', async () => {
-    assert.equal(await driver.text(picture), firstTitle);
-    const box = await driver.box(fader);
-    const end = { x: box.x + box.width / 2 - 1, y: box.y };
-    driver.mouse('mouseMove', box);
-    driver.mouse('mouseDown', box);
-    driver.mouse('mouseMove', end, true);
-    driver.mouse('mouseUp', end);
-    const value = await until('crossfader at B', () => driver.attribute(fader, 'aria-valuenow'), (position) => Number(position) >= 0.98);
-    await until('picture title follows B', () => driver.text(picture), (title) => title === secondTitle);
-    return `${value}, ${firstTitle} to ${secondTitle}`;
+  await driver.step('Lip and centre', () => gentleWheel(driver));
+  await driver.step('Effect knobs', () => effectKnob(driver));
+  await driver.step('MIX', () => oneButtonMix(driver));
+  await driver.step('Play A again', async () => {
+    await driver.click(deckA + ' .play');
+    await driver.visible(deckA + ' .play.is-playing');
+    const own = await tempo(driver, deckB);
+    const bpm = await until('A in time with B', () => tempo(driver, deckA), (value) => Math.abs(value - own) <= 0.2);
+    return `A at ${await driver.time(timeA)} s, ${bpm} BPM`;
   });
+  await driver.step('Crossfader to A and back', async () => {
+    const moves: string[] = [];
+    for (const [side, title] of [[-1, firstTitle], [1, secondTitle]] as const) {
+      const box = await driver.box(fader);
+      const end = box.width / 2 - 1;
+      await drag(driver, { x: box.x - side * end, y: box.y }, { x: box.x + side * end, y: box.y });
+      const value = await until('crossfader moved', () => driver.attribute(fader, 'aria-valuenow'), (position) => Number(position) * side >= 0.98);
+      await until('picture title follows', () => driver.text(picture), (shown) => shown === title);
+      const deck = side < 0 ? deckA : deckB;
+      await until('the song at its own tempo', () => speed(driver, deck), (rate) => Math.abs(rate - 1) < 0.0005);
+      moves.push(`${value} ${title} at its own ${await tempo(driver, deck)} BPM`);
+    }
+    return moves.join(', ');
+  });
+  await driver.step('DJ settings', () => settingsSection(driver));
   await driver.step('Audio clock', () => driver.audioClock());
   for (const [width, height] of [[1280, 760], [1920, 1080]]) {
     await driver.step(`Picture ${width}x${height}`, () => measure(driver, width, height));

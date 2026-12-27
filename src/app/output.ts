@@ -2,7 +2,7 @@ import type { MilkPcm, VisualSettings } from '../milk/milk-types';
 import { installDefs, windowButtons } from '../ui/controls';
 import { h } from '../ui/dom';
 import { RateGate } from '../ui/frame-pacing';
-import { Hud } from '../ui/hud';
+import { Hud, wireOutputBar } from '../ui/hud';
 import { icon } from '../ui/icons';
 import { createFrame, type VizFrame } from '../viz/frame';
 import { paletteById } from '../viz/palette';
@@ -34,7 +34,7 @@ function wait(ms: number): Promise<void> {
  * from the operator window, and it runs the same StageView on them.
  */
 export async function startOutput(root: HTMLElement, platform: Platform): Promise<void> {
-  const hud = new Hud({ chip: false });
+  const hud = new Hud({ chip: true });
   const stageEl = h('section', { class: 'stage' }, hud.el);
   const fullscreenButton = h('button', { class: 'pill small', type: 'button' }, icon('stage'), 'Fullscreen');
   // The window has no frame: its bar carries the window buttons. Where the page is not in a window
@@ -57,6 +57,7 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
   );
   const shell = h('div', { class: 'output' }, stageEl, bar);
   root.replaceChildren(shell);
+  wireOutputBar(shell);
 
   let stage: StageView | null = null;
   let port: MessagePort | null = null;
@@ -107,7 +108,7 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
     reply({
       type: 'stats',
       request,
-      stats: { ...stats, canvas: `${size.width}x${size.height}`, motion: milk ? (view.milkMode()?.motion ?? null) : null, lit, ...rates },
+      stats: { ...stats, hudVisible: hud.el.checkVisibility(), visibleTitle: hud.visibleTitle, canvas: `${size.width}x${size.height}`, motion: milk ? (view.milkMode()?.motion ?? null) : null, lit, ...rates },
     });
   };
 
@@ -128,6 +129,7 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
         break;
       case 'look':
         look = message;
+        shell.classList.toggle('output-info', message.infoInOutput);
         applyLook();
         break;
       case 'visuals':
@@ -201,17 +203,4 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
     else return;
     event.preventDefault();
   });
-
-  let idle = 0;
-  const wake = () => {
-    shell.classList.add('is-awake');
-    shell.classList.remove('is-idle');
-    window.clearTimeout(idle);
-    idle = window.setTimeout(() => {
-      shell.classList.remove('is-awake');
-      shell.classList.add('is-idle');
-    }, 2000);
-  };
-  window.addEventListener('mousemove', wake);
-  wake();
 }

@@ -5,6 +5,7 @@ import type { GridOverride } from '../audio/features';
 import { analysedGrid } from '../audio/tempo';
 import type { DjPlayer } from '../dj/dj-engine';
 import { DECK_IDS, type DeckId } from '../dj/dj-types';
+import { songGain } from '../dj/loudness';
 import type { DjConsole } from '../dj/ui/dj-console';
 import { sanitizeDjSettings } from '../dj/ui/dj-settings';
 import type { DjWaves } from '../dj/ui/dj-waves';
@@ -124,8 +125,8 @@ export class DjMode {
 
   private async enter(): Promise<void> {
     const { audio, state, refs, notify } = this.host;
-    const [{ createDjEngine }, { DjConsole }, { DjWaves }] = await Promise.all([
-      import('../dj/dj-engine'), import('../dj/ui/dj-console'), import('../dj/ui/dj-waves'),
+    const [{ createDjEngine }, { DjConsole }, { DjWaves }, { SmartMix }] = await Promise.all([
+      import('../dj/dj-engine'), import('../dj/ui/dj-console'), import('../dj/ui/dj-waves'), import('../dj/smart-mix'),
       import('../styles/dj.css'), import('../styles/dj-mode.css'),
       audio.ctx.state === 'running' ? undefined : audio.ctx.resume(),
     ]);
@@ -146,14 +147,14 @@ export class DjMode {
           if (row) void this.load(id, Number(row), 'drop');
           else void this.files(id, this.host.platform.sourcesFromDrop(data));
         },
-        onHotCuesChanged: (id) => void this.saveCues(id),
+        onHotCuesChanged: (id, pads) => void this.saveCues(id, pads),
         onPhonesDevice: (device) => void this.phones(device),
         onSettingsChanged: () => {
           state.dj = panel.settings();
           this.host.save();
         },
         notify,
-      });
+      }, (moveCrossfader) => new SmartMix(engine, moveCrossfader));
       panel.applySettings(sanitizeDjSettings(state.dj));
       const waves = new DjWaves(engine);
       const master = new Knob({
@@ -195,6 +196,7 @@ export class DjMode {
       this.session = session;
       refs.wave.after(waves.el);
       refs.deck.append(panel.el);
+      refs.settings.setExtra(panel.settingsPanel);
       refs.app.classList.toggle('is-dj', true);
       this.update();
       this.host.refresh();
@@ -232,7 +234,10 @@ export class DjMode {
   private async leave(session: Session): Promise<void> {
     const { audio, platform } = this.host;
     const { engine } = session;
-    for (const id of DECK_IDS) this.slots[id].request++;
+    for (const id of DECK_IDS) {
+      this.slots[id].request++;
+      this.setPending(id, null);
+    }
     await engine.snapshot();
     engine.update();
     const id = this.leader();
@@ -270,6 +275,7 @@ export class DjMode {
     this.phonesRequest++;
     this.session?.panel.el.remove();
     this.session?.waves.el.remove();
+    this.host.refs.settings.setExtra(null);
     this.session = null;
     this.host.refs.app.classList.toggle('is-dj', false);
     this.following = null;
@@ -289,32 +295,37 @@ export class DjMode {
     checkDuration(track.duration ?? track.meta?.duration ?? null);
     const bytes = await this.host.platform.readBytes(track.source);
     if (!current()) return;
-    // decodeAudioData takes ownership. The analysis decoder needs the original bytes at its own rate.
-    const buffer = await this.host.audio.ctx.decodeAudioData(analysis ? bytes : bytes.slice(0));
+    // decodeAudioData takes ownership. The analysis decoder needs the original bytes at its own rate. Both run on
+    // threads of their own, so the song is ready sooner when neither waits for the other.
+    const [buffer, analysed] = await Promise.all([
+      this.host.audio.ctx.decodeAudioData(analysis ? bytes : bytes.slice(0)),
+      analysis ?? this.analyse(track, bytes, current),
+    ]);
     if (!current()) return;
     checkDuration(buffer.duration);
-    if (!analysis) {
-      try {
-        const mono = await decodeToMono(bytes);
-        if (!current()) return;
-        analysis = await analyseInWorker(mono, track.meta?.bpm ?? null);
-        if (!current()) return;
-      } catch (error) {
-        if (!current()) return;
-        this.host.notify('Track analysis failed. ' + reason(error), true);
-      }
-    }
     const saved = track.source.kind === 'path' ? this.host.state.grids[track.source.path] : null;
-    return { buffer, song: { track, analysis, grid: saved ?? analysedGrid(analysis) } };
+    const gain = songGain(buffer.getChannelData(0), buffer.getChannelData(Math.min(1, buffer.numberOfChannels - 1)), buffer.sampleRate);
+    return { buffer, gain, song: { track, analysis: analysed, grid: saved ?? analysedGrid(analysed) } };
   }
 
-  private install(session: Session, id: DeckId, prepared: { buffer: AudioBuffer; song: DjSong }, start = 0, playing = false): void {
-    const { buffer, song } = prepared;
+  private async analyse(track: Track, bytes: ArrayBuffer, current: () => boolean): Promise<TrackAnalysis | null> {
+    try {
+      const mono = await decodeToMono(bytes);
+      return current() ? await analyseInWorker(mono, track.meta?.bpm ?? null) : null;
+    } catch (error) {
+      if (current()) this.host.notify('Track analysis failed. ' + reason(error), true);
+      return null;
+    }
+  }
+
+  private install(session: Session, id: DeckId, prepared: { buffer: AudioBuffer; gain: number; song: DjSong }, start = 0, playing = false): void {
+    const { buffer, gain, song } = prepared;
     const { track, grid } = song;
     const deck = session.engine.decks[id];
     track.duration = buffer.duration;
     track.bpm = grid?.bpm ?? track.meta?.bpm ?? null;
     track.error = null;
+    session.engine.mixer.setAutoGain(id, gain);
     deck.load(buffer, grid, start);
     const cues = track.source.kind === 'path' && this.host.state.hotCues[track.source.path];
     if (playing) deck.play();
@@ -337,10 +348,17 @@ export class DjMode {
     }
   }
 
+  /** Decoding and analysing a song takes seconds. Its deck says so for as long. */
+  private setPending(id: DeckId, track: Track | null): void {
+    this.slots[id].pending = track?.id ?? null;
+    this.session?.panel.setLoading(id, track && trackNames(track.name, track.meta, this.host.state.artistNames).title);
+  }
+
   private async files(id: DeckId, sources: Promise<TrackSource[]>): Promise<void> {
     const slot = this.slots[id];
     const request = ++slot.request;
-    slot.pending = slot.confirm = null;
+    slot.confirm = null;
+    this.setPending(id, null);
     try {
       const files = await sources;
       if (!files.length) {
@@ -365,7 +383,7 @@ export class DjMode {
     if (!session || !track || this.switching) return;
     const slot = this.slots[id];
     const request = ++slot.request;
-    slot.pending = null;
+    this.setPending(id, null);
     const current = () => request === slot.request && this.host.find(trackId) === track;
     const key = action + trackId;
     const confirmed = slot.confirm?.action === key && performance.now() <= slot.confirm.until;
@@ -380,7 +398,7 @@ export class DjMode {
       return true;
     };
     if (protectedDeck()) return;
-    slot.pending = trackId;
+    this.setPending(id, track);
     try {
       const prepared = await this.prepare(track, current);
       if (!prepared || !current()) return;
@@ -396,7 +414,7 @@ export class DjMode {
     } catch (error) {
       if (current()) this.host.notify(track.name + ': ' + reason(error), true);
     } finally {
-      if (current()) slot.pending = null;
+      if (current()) this.setPending(id, null);
     }
   }
 
@@ -405,7 +423,7 @@ export class DjMode {
       const slot = this.slots[id];
       if (trackId === undefined || slot.pending === trackId) {
         slot.request++;
-        slot.pending = null;
+        this.setPending(id, null);
       }
       if (!slot.song || (trackId !== undefined && slot.song.track.id !== trackId)) continue;
       this.session?.engine.decks[id].unload();
@@ -417,13 +435,13 @@ export class DjMode {
     this.update();
   }
 
-  private async saveCues(id: DeckId): Promise<void> {
+  private async saveCues(id: DeckId, pads: number[]): Promise<void> {
     const source = this.slots[id].song?.track.source;
     const engine = this.engine;
     if (!engine || source?.kind !== 'path') return;
     try {
       const report = await engine.snapshot();
-      rememberHotCues(this.host.state.hotCues, source.path, report[id].hotCues);
+      rememberHotCues(this.host.state.hotCues, source.path, report[id].hotCues, pads);
       this.host.save();
     } catch (error) {
       this.host.notify('Could not save hot cues. ' + reason(error), true);

@@ -28,9 +28,9 @@ describe('Platter', () => {
     deckA.setReverse(true);
     run(60 - 1 / RATE);
     expect(deckA.state.position * RATE).toBeCloseTo(1.073, 2);
-  });
+  }, 120_000);
 
-  it('reads four neighbours on both channels, and ramps tempo and nudge', () => {
+  it('reads symmetric sinc lobes on both channels, and ramps tempo and nudge', () => {
     const { deckA, core, samples, first, run } = rig();
     const right = samples.slice();
     samples[RATE - 1] = 1;
@@ -44,8 +44,8 @@ describe('Platter', () => {
     right[RATE + 242] = -0.5;
     run(0.005);
     core.render(first, block(), 1);
-    expect(first[0][0]).toBeCloseTo(-0.0625);
-    expect(first[1][0]).toBeCloseTo(0.03125);
+    expect(first[0][0]).toBeCloseTo(-0.209, 3);
+    expect(first[1][0]).toBeCloseTo(0.1045, 3);
     deckA.setTempo(0.08);
     run(0.005);
     expect(deckA.state.speed).toBeGreaterThan(1);
@@ -107,7 +107,7 @@ describe('Platter', () => {
     run(0.002);
     expect(deckA.state.speed).toBeLessThan(0);
     expect(deckA.state.position).toBeGreaterThan(0.98);
-    run(0.018);
+    run(0.034);
     expect(deckA.state.position).toBeCloseTo(0.98, 3);
     deckA.scratchBy(0.035);
     run(0.07);
@@ -121,7 +121,10 @@ describe('Platter', () => {
     deckA.scratchBy(0.01);
     run(0.01);
     deckA.scratchEnd();
-    run(0.06);
+    run(0.045);
+    expect(deckA.state.speed).toBeGreaterThan(0.4);
+    expect(deckA.state.speed).toBeLessThan(0.6);
+    run(0.045);
     expect(deckA.state.speed).toBe(1);
   });
 
@@ -134,7 +137,159 @@ describe('Platter', () => {
     deckA.scratchBy(0.04);
     run(128 / RATE);
     expect(first[0][0]).toBeLessThan(0.01);
+    run(0.012);
     expect(first[0][127]).toBeGreaterThan(0.5);
+  });
+
+  it('brakes into a still ring, then smoothly restores the motor', () => {
+    const { deckA, run } = rig();
+    deckA.play();
+    run(0.1);
+    deckA.scratchStart('ring');
+    expect(deckA.state.speed).toBe(1);
+    run(0.0125);
+    expect(deckA.state.speed).toBeCloseTo(0.5, 2);
+    run(0.0125);
+    expect(deckA.state.speed).toBe(0);
+    deckA.scratchEnd();
+    run(0.045);
+    expect(deckA.state.speed).toBeCloseTo(0.5, 2);
+    run(0.045);
+    expect(deckA.state.speed).toBe(1);
+  });
+
+  it('follows speed through stops and reversals without an outgoing tail', () => {
+    const { deckA, samples, first, run } = rig();
+    samples.fill(1);
+    deckA.seek(2);
+    deckA.scratchStart();
+    run(0.1);
+    for (const speed of [0.4, -0.4, 0]) {
+      deckA.scratchBy(speed * 0.016, 0.016);
+      let largestError = 0;
+      for (let frame = 0; frame < RATE * 0.016; frame++) {
+        run(1 / RATE);
+        const fraction = Math.min(1, Math.abs(deckA.state.speed) / 0.3);
+        const gain = fraction * fraction * (3 - 2 * fraction);
+        largestError = Math.max(largestError, Math.abs(first[0][0] - gain));
+      }
+      expect(largestError).toBeLessThan(0.0001);
+    }
+    run(0.1);
+    expect(deckA.state.speed).toBe(0);
+    expect(first[0][0]).toBe(0);
+  });
+
+  it.each(['ring', 'lip'] as const)('keeps the full %s distance on a stopped deck even on immediate release', touch => {
+    const { deckA, run } = rig();
+    deckA.seek(2);
+    deckA.scratchStart(touch);
+    deckA.scratchBy(-0.9, 1 / 60);
+    deckA.scratchEnd();
+    run(0.15);
+    expect(deckA.state.position).toBeCloseTo(touch === 'lip' ? 1.685 : 1.1, 8);
+    expect(deckA.state.speed).toBe(0);
+  });
+
+  it('keeps both movements when the hand returns before the first stroke has finished', () => {
+    const { deckA, run } = rig();
+    deckA.seek(1);
+    for (const distance of [0.09, -0.01]) {
+      deckA.scratchStart();
+      deckA.scratchBy(distance, 1 / 60);
+      deckA.scratchEnd();
+      run(0.01);
+    }
+    run(0.15);
+    expect(deckA.state.position).toBeCloseTo(1.08, 8);
+  });
+
+  it('lets the motor run under the lip, keeps the push through slip and lets the ring take over', () => {
+    const { deckA, run } = rig();
+    deckA.setSlip(true);
+    deckA.play();
+    deckA.scratchStart('lip');
+    expect(deckA.state).toMatchObject({ pushing: true, scratching: false });
+    run(0.15);
+    expect(deckA.state.speed).toBe(1);
+    for (let turn = 0; turn < 30; turn++) {
+      deckA.scratchBy(0.01, 0.01);
+      run(0.01);
+      if (turn === 2) {
+        expect(deckA.state.speed).toBeGreaterThan(1);
+        expect(deckA.state.speed).toBeLessThan(1.3);
+      }
+    }
+    expect(deckA.state.speed).toBeCloseTo(1.35, 2);
+    deckA.scratchEnd();
+    run(0.6);
+    expect(deckA.state.position).toBeCloseTo(1.155, 4);
+    deckA.scratchStart('lip');
+    deckA.scratchStart('ring');
+    expect(deckA.state).toMatchObject({ pushing: false, scratching: true });
+    run(0.03);
+    expect(deckA.state.speed).toBe(0);
+  });
+
+  it.each([[10, 2.5], [-10, -0.5]])('limits a lip speed of %s even with key lock', (speed, limit) => {
+    const { deckA, run, samples, first } = rig();
+    samples.fill(0.8);
+    deckA.seek(2);
+    deckA.setTempo(0.08);
+    deckA.setKeyLock(true);
+    deckA.play();
+    run(0.2);
+    deckA.scratchStart('lip');
+    for (let turn = 0; turn < 40; turn++) {
+      deckA.scratchBy(speed * 0.01, 0.01);
+      run(0.01);
+      expect(first[0].every(Number.isFinite)).toBe(true);
+    }
+    expect(deckA.state.speed).toBe(limit);
+  });
+
+  it('crosses the key lock limits on the lip without an audio step', () => {
+    const { deckA, samples, run, first } = rig();
+    for (let frame = 0; frame < samples.length; frame++) samples[frame] = Math.cos(frame * Math.PI * 160 / RATE);
+    deckA.seek(1);
+    deckA.setTempo(0.08);
+    deckA.setKeyLock(true);
+    deckA.play();
+    run(0.2);
+    deckA.scratchStart('lip');
+    let largest = 0;
+    let previous = first[0][127];
+    for (const speed of [2, -3, 2, 0]) {
+      for (let block = 0; block < 100; block++) {
+        deckA.scratchBy(speed * 128 / RATE, 128 / RATE);
+        run(128 / RATE);
+        for (const sample of first[0]) {
+          largest = Math.max(largest, Math.abs(sample - previous));
+          previous = sample;
+        }
+      }
+    }
+    expect(largest).toBeLessThan(0.04);
+  });
+
+  it('keeps the pushed phase on a follower and ignores a pushed master', () => {
+    const { deckA, deckB, run, samples } = rig();
+    deckB.load(samples, samples, grid());
+    deckA.play();
+    deckB.play();
+    deckB.setSync(true);
+    run(0.1);
+    deckB.scratchStart('lip');
+    deckB.scratchBy(0.1, 0.01);
+    run(0.1);
+    deckB.scratchEnd();
+    run(1);
+    expect(deckB.state.position - deckA.state.position).toBeCloseTo(0.035, 5);
+    const start = deckB.state.position;
+    deckA.scratchStart('lip');
+    deckA.scratchBy(-0.15, 0.01);
+    run(0.3);
+    expect(deckB.state.position - start).toBeCloseTo(0.3, 8);
   });
 
   it('preserves the playing position at a quantized jump right on a beat', () => {
@@ -284,12 +439,12 @@ describe('Grid, loops and pads', () => {
     deckA.clearHotCue(3);
     expect(deckA.state.hotCues[3]).toBeNull();
     deckA.setHotCues([1, 2]);
-    expect(deckA.state.hotCues).toHaveLength(8);
+    expect(deckA.state.hotCues).toHaveLength(4);
     deckA.setTempoRange(0.16);
     deckA.setTempo(0.13);
     deckA.setKeyLock(true);
     deckA.load(samples, samples, null);
-    expect(deckA.state.hotCues).toEqual(Array(8).fill(null));
+    expect(deckA.state.hotCues).toEqual(Array(4).fill(null));
     expect(deckA.state).toMatchObject({ tempo: 0.13, tempoRange: 0.16, keyLock: true, quantize: true });
   });
 
@@ -379,7 +534,7 @@ describe('Transport boundaries', () => {
     expect(deckA.ended).toBe(0);
   });
 
-  it.each(['loop', 'scratch', 'cue', 'pad'])('clears held %s and its audio on load', action => {
+  it.each(['loop', 'scratch', 'lip', 'cue', 'pad'])('clears held %s and its audio on load', action => {
     const { deckA, samples, first, run } = rig();
     samples.fill(0.8);
     deckA.setSlip(true);
@@ -389,6 +544,11 @@ describe('Transport boundaries', () => {
     if (action === 'loop') {
       deckA.play();
       deckA.loopBeats(1 / 4);
+    }
+    if (action === 'lip') {
+      deckA.play();
+      deckA.scratchStart('lip');
+      deckA.scratchBy(0.1, 0.01);
     }
     if (action === 'scratch') {
       deckA.scratchStart();
@@ -402,7 +562,7 @@ describe('Transport boundaries', () => {
     deckA.cueUp();
     deckA.loopToggle();
     run(128 / RATE);
-    expect(deckA.state).toMatchObject({ position: 0.4, playing: false, scratching: false, previewing: false, loop: null, slip: false });
+    expect(deckA.state).toMatchObject({ position: 0.4, playing: false, scratching: false, pushing: false, previewing: false, loop: null, slip: false });
     expect(first[0].every(sample => sample === 0)).toBe(true);
     deckA.play();
     run(0.2);

@@ -193,6 +193,15 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
       }
     }
   };
+  const toggleInfo = (label: string) => {
+    const button = refs.settings.panel.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`);
+    check(button, 'Missing switch ' + label);
+    button.click();
+  };
+  const checkStageControls = () => {
+    const controls = document.querySelectorAll<HTMLElement>('.app > :not(.stage), .dj-console, .dj-waves');
+    for (const control of controls) check(!control.checkVisibility(), 'Stage shows ' + control.className);
+  };
   const checkDj = async (dj: DjMode) => {
     enter('two DJ decks playing in sync');
     refs.djButton.click();
@@ -231,6 +240,13 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
       check(phaseMs < 5, 'DJ phase error reached ' + phaseMs.toFixed(2) + ' ms.');
       check(peak > 0, 'Silent DJ master.');
       await capture('17-dj-deck');
+      app.setStage(true);
+      try {
+        checkStageControls();
+        check(refs.hud.visibleTitle, 'Missing stage title with DJ decks open.');
+      } finally {
+        app.setStage(false);
+      }
       return { advancedA, advancedB, phaseMs, peak };
     } finally {
       key('d');
@@ -313,9 +329,16 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     }
     app.setStage(true);
     await change('stage mode', first, () => key('1'));
+    checkStageControls();
+    const stageTitle = refs.hud.visibleTitle;
+    check(stageTitle, 'Stage title missing by default.');
+    toggleInfo('INFO ON STAGE');
     const extras = [...document.querySelectorAll<HTMLElement>('.app *')].filter((el) => !el.closest('svg') && !el.classList.contains('stage') && !el.querySelector('canvas') && el.tagName !== 'CANVAS' && el.checkVisibility() && el.getBoundingClientRect().width > 0);
     check(!extras.length, 'Stage mode shows more than the picture: ' + extras.slice(0, 3).map((el) => el.className).join(', '));
+    const stageClear = !refs.hud.el.checkVisibility() && !extras.length;
+    check(stageClear, 'Stage overlay still visible.');
     await capture('5-stage-mode');
+    toggleInfo('INFO ON STAGE');
     enter('the stage frame rate on ' + first);
     const stageFps = await mainFrames(FPS_MS);
 
@@ -346,7 +369,14 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     await until(() => both(first), STARTUP_MS);
     // The first frames of a window that has just opened can still be black.
     await wait(SETTLE_MS);
+    const initialOutput = await outputFrames(OUTPUT_SAMPLE_MS);
+    const outputClear = !initialOutput.hudVisible && initialOutput.visibleTitle === null;
+    check(outputClear, 'Output overlay visible by default.');
     await capture('6-output-window', 'output');
+    toggleInfo('INFO IN OUTPUT');
+    const outputTitle = (await outputFrames(OUTPUT_SAMPLE_MS)).visibleTitle;
+    check(outputTitle && outputTitle === refs.hud.visibleTitle, 'Output title does not match the song.');
+    toggleInfo('INFO IN OUTPUT');
 
     // A button keeps focus here. A hidden page still receives DOM key events.
     refs.presetNext.focus();
@@ -474,6 +504,7 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     await bridge.smokeFinish({
       backend: stage.backend, bpm: grid.bpm, kicks: analysis.kicks.length, snares: analysis.snares.length,
       drops: Array.from(analysis.drops), analysisMs: Math.round(app.analysisMs()), duration: engine.duration,
+      overlays: { stageTitle, stageClear, outputClear, outputTitle },
       dj, keys: { main: mainKeys, output: outputKeys, jump },
       fps: { windowed, stage: stageFps, milkWindowed, milkStage, milkOutput: fps(output, output.canvas, output.motion) },
       milk: {

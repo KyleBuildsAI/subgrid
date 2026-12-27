@@ -15,6 +15,13 @@ vi.mock('../src/audio/analyze-track', () => ({
   analyseInWorker: async () => ({ bpm: 140, beatOffset: 0, downbeat: 0 }),
 }));
 
+/** What the console was told about loading, newest last. */
+const setLoading = vi.fn();
+
+function buffer(duration = 100) {
+  return { duration, numberOfChannels: 1, sampleRate: 48000, getChannelData: () => new Float32Array(1) };
+}
+
 function part() {
   return { classList: { toggle: vi.fn(), add: vi.fn() }, setAttribute: vi.fn(), remove: vi.fn(), append: vi.fn(), after: vi.fn(), addEventListener: vi.fn() };
 }
@@ -24,6 +31,8 @@ vi.mock('../src/dj/ui/dj-console', () => ({ DjConsole: class {
   el = part();
   setTrack = vi.fn();
   setPhones = vi.fn();
+  setLoading = setLoading;
+  settingsPanel = {};
   private current: DjSettings | null = null;
   applySettings(settings: DjSettings) { this.current = settings; }
   settings() { return this.current; }
@@ -48,11 +57,11 @@ function setup(current = false, playing = false) {
   };
   const decks = { a: makeDeck('a'), b: makeDeck('b') };
   const weights = { a: 1, b: 1 };
-  const mixer = { weight: (id: DeckId) => weights[id], setPhonesDevice: vi.fn() };
+  const mixer = { weight: (id: DeckId) => weights[id], setPhonesDevice: vi.fn(), setAutoGain: vi.fn() };
   const engine = { decks, mixer, dispose: vi.fn(), update: vi.fn(), leading: null as DeckId | null, snapshot: async () => ({ a: decks.a.state, b: decks.b.state }) };
   createEngine.mockResolvedValue(engine);
   const readBytes = vi.fn(async () => new ArrayBuffer(4));
-  const decode = vi.fn(async () => ({ duration: 100 }));
+  const decode = vi.fn(async () => buffer());
   const element = { volume: 1, currentTime: 0, paused: !playing };
   const audio = {
     ctx: { decodeAudioData: decode, state: 'running', currentTime: 1, resume: vi.fn() },
@@ -65,7 +74,7 @@ function setup(current = false, playing = false) {
     state, audio, notify, follow, refresh: vi.fn(), sendTrack: vi.fn(), save: vi.fn(), begin: vi.fn(), restore: vi.fn(), volume: vi.fn(),
     current: () => current ? tracks[0] : undefined, analysis: () => null, selected: () => tracks[1],
     find: (id: number) => tracks.find((item) => item.id === id),
-    platform: { readBytes }, refs: { djButton: part(), deck: part(), wave: part(), app: part() },
+    platform: { readBytes }, refs: { djButton: part(), deck: part(), wave: part(), app: part(), settings: { setExtra: vi.fn() } },
   };
   vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [] } });
   return { host, mode: new DjMode(host as unknown as DjHost), decks, engine, state, audio, notify, follow, weights, tracks, readBytes, decode };
@@ -76,11 +85,11 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 describe('DJ mode', () => {
   it('creates the engine on demand and hands off the position sampled after decoding', async () => {
     const { mode, audio, decks, decode, state } = setup(true);
-    decode.mockImplementationOnce(async () => { audio.position = 9.8; return { duration: 100 }; });
+    decode.mockImplementationOnce(async () => { audio.position = 9.8; return buffer(); });
     expect(mode.active).toBe(false);
     await mode.toggle();
     expect(mode.active).toBe(true);
-    expect(decks.a.load).toHaveBeenCalledWith({ duration: 100 }, state.grids.file1, 9.8);
+    expect(decks.a.load).toHaveBeenCalledWith(expect.objectContaining({ duration: 100 }), state.grids.file1, 9.8);
     expect(decks.a.setHotCues).toHaveBeenCalledWith(state.hotCues.file1);
     expect(decks.a.play).not.toHaveBeenCalled();
     await mode.toggle();
@@ -163,13 +172,13 @@ describe('DJ mode', () => {
     const { mode, decks, tracks, readBytes, decode, notify } = setup();
     await mode.toggle();
     await mode.load('a', 1);
-    decode.mockImplementationOnce(async () => { decks.a.play(); return { duration: 50 }; });
+    decode.mockImplementationOnce(async () => { decks.a.play(); return buffer(50); });
     await mode.load('a', 2);
     expect(mode.loaded.a).toBe(1);
     tracks[2].duration = 1200.01;
     await mode.load('b', 3);
     expect(readBytes).toHaveBeenCalledTimes(2);
-    decode.mockResolvedValueOnce({ duration: 1201 });
+    decode.mockResolvedValueOnce(buffer(1201));
     await mode.load('b', 2);
     expect(decks.b.load).not.toHaveBeenCalled();
     expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('20 minutes'), true);
@@ -251,6 +260,36 @@ describe('DJ mode', () => {
     expect(mode.loaded.a).toBe(2);
   });
 
+  it('names the song on its deck while it is being read, and takes the sign away after success, failure and removal', async () => {
+    const { mode, decode, engine } = setup();
+    await mode.toggle();
+    setLoading.mockClear();
+    await mode.load('b', 2);
+    expect(setLoading.mock.calls.map(([id, title]) => [id, title])).toEqual([['b', null], ['b', 'song2'], ['b', null]]);
+    expect(engine.mixer.setAutoGain).toHaveBeenLastCalledWith('b', 1);
+    decode.mockRejectedValueOnce(new Error('Invalid audio'));
+    await mode.load('a', 1);
+    expect(setLoading).toHaveBeenLastCalledWith('a', null);
+    const loading = mode.load('a', 3);
+    expect(setLoading).toHaveBeenLastCalledWith('a', 'song3');
+    mode.remove(3);
+    expect(setLoading).toHaveBeenLastCalledWith('a', null);
+    await loading;
+    expect(mode.loaded.a).toBeNull();
+  });
+
+  it('takes the loading sign away when leaving is refused', async () => {
+    const { mode, readBytes } = setup(true);
+    await mode.toggle();
+    readBytes.mockImplementationOnce(() => new Promise(() => {}));
+    void mode.load('b', 2);
+    expect(setLoading).toHaveBeenLastCalledWith('b', 'song2');
+    readBytes.mockRejectedValueOnce(new Error('File not found'));
+    await mode.toggle();
+    expect(mode.active).toBe(true);
+    expect(setLoading).toHaveBeenLastCalledWith('b', null);
+  });
+
   it('loads A first when there is no leader or current song', async () => {
     const { mode } = setup();
     await mode.toggle();
@@ -290,7 +329,7 @@ describe('DJ mode', () => {
     mode.togglePlay();
     expect(decks.a.play).toHaveBeenCalledOnce();
     decks.a.state.hotCues = [3, null, 9];
-    handlers.onHotCuesChanged('a');
+    handlers.onHotCuesChanged('a', [0, 1, 2]);
     await Promise.resolve();
     expect(state.hotCues.file1.slice(0, 3)).toEqual([3, null, 9]);
   });

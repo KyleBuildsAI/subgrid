@@ -24,7 +24,7 @@ export type LinkMessage =
   /** Audio features of one presented frame; `pcm` rides along while either stage shows or warms a preset. */
   | { type: 'frame'; frame: VizFrame; pcm?: MilkPcm }
   | { type: 'track'; track: NowPlaying | null }
-  | { type: 'look'; palette: string; reverb: boolean; delay: boolean }
+  | { type: 'look'; infoInOutput: boolean; palette: string; reverb: boolean; delay: boolean }
   /** The VISUALS menu, and the sample rate of the PCM that will follow. */
   | { type: 'visuals'; settings: VisualSettings; sampleRate: number }
   /** The LED that is lit in the row of the operator window. */
@@ -38,6 +38,8 @@ export type LinkMessage =
 export interface OutputStats extends FrameStats {
   /** Backing size of the canvas that is showing, "<width>x<height>". */
   canvas: string;
+  hudVisible: boolean;
+  visibleTitle: string | null;
   /** MilkDrop motion mode, or null while a native scene shows. */
   motion: string | null;
   /** Share of the MilkDrop picture that is not black, 0..1; null while a native scene shows. */

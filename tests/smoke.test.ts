@@ -151,7 +151,19 @@ describe('desktop check without a GPU', () => {
     const capture = vi.fn(async (name: string) => name);
     vi.stubGlobal('window', { subgrid: { smokeFinish: finish, smokeStep: vi.fn(), smokeOutputKey: outputKey, smokeCapture: capture } });
     const panel = { isOpen: false, el: { querySelectorAll: () => [{ textContent: '3D SCENES' }], querySelector: () => ({ textContent: String(list.entries.length) }) } };
+    let stageInfo = true;
+    let outputInfo = false;
     const refs = {
+      hud: {
+        el: { checkVisibility: () => stageInfo },
+        get visibleTitle() { return stageInfo ? 'Song' : null; },
+      },
+      settings: { panel: { querySelector: (selector: string) => ({
+        click() {
+          if (selector.includes('INFO ON STAGE')) stageInfo = !stageInfo;
+          if (selector.includes('INFO IN OUTPUT')) outputInfo = !outputInfo;
+        },
+      }) } },
       nextName, readoutFps: { textContent: '60' },
       stage: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
       presetWell: { click() { panel.isOpen = !panel.isOpen; } },
@@ -168,7 +180,7 @@ describe('desktop check without a GPU', () => {
     const result = runSmoke({
       stage, engine, show, director, refs, list, library, presetPanel: panel, features: { frame, getGrid: () => grid },
       outputShowing: () => stage.showing?.id, outputSettled: () => !stage.transitioning,
-      measureOutput: async () => ({ ...stats, motion, pcmPerSecond: 60 }),
+      measureOutput: async () => ({ ...stats, motion, pcmPerSecond: 60, hudVisible: outputInfo, visibleTitle: outputInfo ? 'Song' : null }),
       setLinkCost(counter: { messages: number } | null) { if (counter) counter.messages++; },
       analysis: () => analysis, analysisMs: () => 0,
       applyPalette: vi.fn(), setStage: vi.fn(), toggleOutput: vi.fn(),
@@ -179,8 +191,10 @@ describe('desktop check without a GPU', () => {
     const report = finish.mock.calls[0][0];
     expect(report.error).toBeUndefined();
     expect(checkLibrary(report)).toEqual([]);
+    expect(report.overlays).toEqual({ stageTitle: 'Song', stageClear: true, outputClear: true, outputTitle: 'Song' });
     expect(outputKey.mock.calls.map(([key]) => key)).toEqual(['ArrowRight', 'ArrowLeft']);
     expect(report.shots).toHaveLength(NATIVE_SCENES.length + 12);
+    expect(checkLibrary({ ...report, overlays: { stageClear: false, outputClear: false } })).toHaveLength(2);
     report.keys.output.back = 'wrong';
     report.milk.library.auto.drop.landing.errorMs = 60;
     expect(checkLibrary(report)).toEqual(['output Left did not go back in both windows', 'drop landing missed its mark']);

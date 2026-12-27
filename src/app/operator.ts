@@ -415,13 +415,16 @@ export class OperatorApp {
     r.doubleButton.addEventListener('click', () => this.scaleTempo(2));
     r.tapButton.addEventListener('click', () => this.tap());
     r.bpmReset.addEventListener('click', () => this.resetTempo());
+    r.app.classList.toggle('stage-info', this.state.infoOnStage);
     r.settings.bind(this.state, (name, on) => {
       this.state[name] = on;
-      this.renderQueue();
+      if (name === 'infoOnStage') r.app.classList.toggle('stage-info', on);
+      else if (name === 'infoInOutput') this.sendLook();
+      else this.renderQueue();
       if (name === 'artistNames') {
         this.dj.refreshNames();
         this.sendTrack();
-      } else if (on) void this.loadRatings(this.tracks, true);
+      } else if (name === 'rateSongs' && on) void this.loadRatings(this.tracks, true);
       this.persist();
     });
     for (const swatch of r.swatches) swatch.addEventListener('click', () => this.applyPalette(swatch.dataset.palette ?? 'acid'));
@@ -934,6 +937,7 @@ export class OperatorApp {
     this.state.visual = change.id;
     if (this.library.entry(change.id)) this.state.lastPreset = change.id;
     this.display.current(change.id, change.name, change.place, this.list.entries.length, change.direction);
+    if (this.stageOn && !change.automatic) this.refs.hud.showName(change.name);
     this.presetPanel.setCurrent(change.id);
     this.sendDot();
     this.syncTap();
@@ -1165,7 +1169,7 @@ export class OperatorApp {
   }
 
   private sendLook(): void {
-    this.send({ type: 'look', palette: this.state.palette, reverb: this.reverbOn, delay: this.delayOn });
+    this.send({ type: 'look', infoInOutput: this.state.infoInOutput, palette: this.state.palette, reverb: this.reverbOn, delay: this.delayOn });
   }
 
   // ---------- Per frame ----------

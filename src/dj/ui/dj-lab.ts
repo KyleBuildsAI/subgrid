@@ -12,14 +12,15 @@ import '../../styles/dj.css';
 import { pillButton, setPressed } from '../../ui/controls';
 import { h } from '../../ui/dom';
 import { RateGate } from '../../ui/frame-pacing';
+import { SettingsMenu, wireMenus } from '../../ui/settings-menu';
 import { PALETTES, paletteById } from '../../viz/palette';
 import { DECK_IDS, type DeckId } from '../dj-types';
 import { DjConsole } from './dj-console';
 import { DjWaves } from './dj-waves';
-import { LabEngine, labTrack } from './lab-engine';
+import { LabAssistant, LabEngine, labTrack } from './lab-engine';
 
-/** Silent, outside the app build. Query: state=empty|playing|scratch, theme=acid|ice|magma|uv, bare=1. */
-const EXAMPLES = ['empty', 'playing', 'scratch'] as const;
+/** Silent, outside the app build. Query parameters: state, theme and bare=1. */
+const EXAMPLES = ['empty', 'playing', 'scratch', 'waiting', 'mixing', 'loading', 'end-lit', 'end-dark', 'phones', 'settings'] as const;
 type Example = (typeof EXAMPLES)[number];
 
 const tracks = { a: labTrack('a'), b: labTrack('b') };
@@ -28,6 +29,9 @@ const params = new URLSearchParams(location.search);
 const engine = new LabEngine();
 const waves = new DjWaves(engine);
 const status = h('output', { role: 'status' }, 'Silent lab');
+// DjConsole builds the assistant synchronously with its crossfader.
+let assistant!: LabAssistant;
+let moveCrossfader: (value: number) => void;
 const deck = new DjConsole(engine, {
   onLoadRequest: load,
   onDropTrack(id) {
@@ -48,14 +52,28 @@ const deck = new DjConsole(engine, {
   notify(message, isError) {
     status.textContent = (isError ? 'Error: ' : '') + message;
   },
+}, (move) => {
+  moveCrossfader = move;
+  assistant = new LabAssistant(engine, move);
+  return assistant;
 });
 engine.onError = (message) => { status.textContent = 'Error: ' + message; };
 deck.setPhones(devices, null);
-const frame = h('main', { class: 'lab-frame' }, waves.el, deck.el);
+const settings = new SettingsMenu(false);
+settings.bind({ rateSongs: false, artistNames: true, infoOnStage: true, infoInOutput: false }, (name, on) => {
+  status.textContent = name + (on ? ' on' : ' off');
+});
+settings.setExtra(deck.settingsPanel);
+const menu = h('div', { class: 'menu lab-menu' }, settings.button, settings.panel);
+const showMenu = wireMenus([[menu, settings.button]]);
+const frame = h('main', { class: 'lab-frame' }, waves.el, deck.el, menu);
 const stage = h('div', { class: 'lab-stage' }, frame);
 const examples = EXAMPLES.map((name) => {
   const button = pillButton(name, 'Show ' + name + ' decks');
-  button.addEventListener('click', () => example(name));
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    example(name);
+  });
   return button;
 });
 const palettes = PALETTES.map((palette) => {
@@ -69,6 +87,7 @@ document.getElementById('root')!.append(stage, controls);
 
 function load(id: DeckId): void {
   const info = tracks[id];
+  deck.setLoading(id, null);
   engine.decks[id].load(info.analysis, info.grid);
   deck.setTrack(id, info);
   waves.setTrack(id, info);
@@ -92,17 +111,28 @@ function releaseScratch(): void {
 
 function example(name: Example): void {
   releaseScratch();
+  assistant.release();
+  moveCrossfader(0);
+  showMenu(name === 'settings' ? menu : null);
+  const phones = name === 'phones' || name === 'settings' ? devices[0].id : null;
+  deck.setPhones(devices, phones);
+  engine.mixer.setPhonesDevice(phones).catch((error) => { status.textContent = String(error); });
   examples.forEach((button, index) => setPressed(button, EXAMPLES[index] === name));
   for (const id of DECK_IDS) {
-    const player = engine.decks[id];
+    // Place both records immediately. Subsequent gestures still have the normal report delay.
+    const player = engine.players[id];
+    deck.setLoading(id, null);
     if (name === 'empty') {
       player.unload();
       deck.setTrack(id, null);
       waves.setTrack(id, null);
       continue;
     }
-    load(id);
-    const grid = tracks[id].grid;
+    const info = tracks[id];
+    player.load(info.analysis, info.grid);
+    deck.setTrack(id, info);
+    waves.setTrack(id, info);
+    const grid = info.grid;
     const time = (beats: number) => grid.offset + beats * 60 / grid.bpm;
     player.setTempo(128 / grid.bpm - 1);
     deck.applySettings({ decks: { [id]: { keyLock: true, quantize: true } } });
@@ -111,16 +141,28 @@ function example(name: Example): void {
       player.setMaster();
       player.seek(time(143));
       player.cueDown();
-      player.setHotCues([time(16), time(64), null, time(140), time(148), null, null, time(352)]);
+      player.setHotCues([time(16), time(64), null, time(140)]);
       player.seek(time(145.18));
     } else {
       player.setSync(true);
       player.seek(time(88));
       player.loopBeats(4);
-      player.setHotCues([time(32), null, time(86), null, null, time(94), time(224), null]);
+      player.setHotCues([time(32), null, time(86), time(94)]);
       player.seek(time(89.18));
     }
-    player.play();
+    if (id === 'a' || (name !== 'waiting' && name !== 'mixing')) player.play();
+  }
+  if (name === 'waiting' || name === 'mixing') {
+    const failure = assistant.press();
+    if (failure) throw new Error(failure);
+    if (name === 'mixing') assistant.stageMiddle();
+  }
+  if (name === 'loading') deck.setLoading('b', 'Late Arrival');
+  if (name === 'end-lit' || name === 'end-dark') {
+    // Reset both lights outside the warning interval before showing either half of a blink.
+    draw(engine.timeMs);
+    engine.players.a.seek(tracks.a.analysis.duration - 15);
+    draw(engine.timeMs - (name === 'end-dark' ? 650 : 0));
   }
   if (name === 'scratch') {
     engine.decks.a.setSlip(true);
@@ -128,10 +170,6 @@ function example(name: Example): void {
     engine.decks.a.scratchBy(-0.36);
     releaseAt = performance.now() + 1500;
   }
-  // Use the real control so the lamp and the mixer always agree.
-  const effect = deck.el.querySelector<HTMLButtonElement>('.dj-fx-on');
-  if (!effect) throw new Error('Missing beat effect switch');
-  if (engine.mixer.on !== (name !== 'empty')) effect.click();
   status.textContent = 'Silent lab';
 }
 
@@ -165,5 +203,5 @@ fit();
 engine.update();
 setTheme(params.get('theme') ?? 'acid');
 example(EXAMPLES.find((name) => name === params.get('state')) ?? 'playing');
-Object.assign(window, { __djLab: { engine, waves, deck, example, setTheme, stage, frame, draw } });
+Object.assign(window, { __djLab: { engine, waves, deck, assistant, example, setTheme, stage, frame, draw } });
 requestAnimationFrame(animate);

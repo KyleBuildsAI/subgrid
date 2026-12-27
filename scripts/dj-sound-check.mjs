@@ -2,12 +2,12 @@ import { flag, runLab } from './lab/run-lab.mjs';
 
 if (flag('unit')) {
   const { startVitest } = await import('vitest/node');
-  const file = 'tests/dj-mixer.test.ts';
-  const suite = await startVitest('test', [file], { config: false, include: [file], watch: false, cache: false, pool: 'threads' });
+  const files = ['tests/dj-mixer.test.ts', 'tests/dj-effects.test.ts', 'tests/dj-smart-mix.test.ts', 'tests/dj-loudness.test.ts'];
+  const suite = await startVitest('test', files, { config: false, include: files, watch: false, cache: false, pool: 'threads' });
   await suite.close();
 } else {
   const live = flag('live');
-  const checks = ['load', 'playback', 'sync', 'keyLock', 'loop', 'eq', 'effects', 'crossfader', 'scratch'];
+  const checks = ['load', 'playback', 'sync', 'keyLock', 'loop', 'eq', 'blend', 'echoTail', 'autoGain', 'effects', 'crossfader', 'scratch'];
   if (live) checks.push('cpu', 'dispose');
 
   await runLab(import.meta.url, {

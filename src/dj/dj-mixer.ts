@@ -1,7 +1,7 @@
 import type { EqBand } from '../audio/engine';
-import { BeatEffects } from './beat-fx';
+import { BeatEffects, EchoSend } from './beat-fx';
 import { ColorEffects, ramp } from './color-fx';
-import type { DeckId, DjMixer, FaderCurve, FxTarget } from './dj-types';
+import type { DeckId, DjMixer, FaderCurve } from './dj-types';
 
 export interface DjMixerGraph extends DjMixer {
   readonly inputs: Record<DeckId, GainNode>;
@@ -34,7 +34,7 @@ export function crossfaderGain(id: DeckId, position: number, curve: FaderCurve):
  * Butterworth twice. Both sides have the same phase and sum to unity. The bass
  * needs the phase shift of the second split too, or it cancels some of the mids.
  */
-function equalizer(context: AudioContext, input: GainNode, output: GainNode): Record<EqBand, GainNode> {
+function equalizer(context: AudioContext, input: GainNode, output: GainNode, low: GainNode): Record<EqBand, GainNode> {
   const bass = 250;
   const treble = 3000;
   const poles = [1 / (2 * Math.cos(Math.PI / 8)), 1 / (2 * Math.cos(3 * Math.PI / 8))];
@@ -54,15 +54,16 @@ function equalizer(context: AudioContext, input: GainNode, output: GainNode): Re
     return source;
   }
 
-  function band(source: AudioNode): GainNode {
+  function band(source: AudioNode, destination = output): GainNode {
     const level = context.createGain();
-    source.connect(level).connect(output);
+    source.connect(level).connect(destination);
     return level;
   }
 
+  low.connect(output);
   const upper = filter(input, bass, 'highpass');
   return {
-    low: band(filter(filter(input, bass, 'lowpass'), treble, 'allpass')),
+    low: band(filter(filter(input, bass, 'lowpass'), treble, 'allpass'), low),
     mid: band(filter(upper, treble, 'lowpass')),
     high: band(filter(upper, treble, 'highpass')),
   };
@@ -87,7 +88,9 @@ function meter(context: AudioContext, source: GainNode): () => number {
   };
 }
 
-function headphones(context: AudioContext, taps: Record<FxTarget, GainNode>) {
+type Tap = DeckId | 'master';
+
+function headphones(context: AudioContext, taps: Record<Tap, GainNode>) {
   const cued = { a: false, b: false };
   let mix = 0.5;
   let volume = 0.5;
@@ -95,7 +98,7 @@ function headphones(context: AudioContext, taps: Record<FxTarget, GainNode>) {
   let active: {
     audio: HTMLAudioElement;
     sink: MediaStreamAudioDestinationNode;
-    paths: Record<FxTarget, GainNode>;
+    paths: Record<Tap, GainNode>;
     level: GainNode;
   } | null = null;
 
@@ -161,26 +164,32 @@ function headphones(context: AudioContext, taps: Record<FxTarget, GainNode>) {
 }
 
 export function createDjMixer(context: AudioContext, destination: GainNode): DjMixerGraph {
-  const beat = new BeatEffects(context);
+  const master = context.createGain();
   let crossfader = 0;
   let curve: FaderCurve = 'smooth';
 
   function channel(id: DeckId) {
     const input = context.createGain();
+    const trim = context.createGain();
+    input.connect(trim);
+    const low = context.createGain();
     const color = new ColorEffects(context);
-    const eq = equalizer(context, input, color.input);
+    const eq = equalizer(context, trim, color.input, low);
+    const beat = new BeatEffects(context);
     const fader = context.createGain();
     const cross = context.createGain();
     cross.gain.value = crossfaderGain(id, crossfader, curve);
-    color.output.connect(beat.input[id]);
-    beat.output[id].connect(fader).connect(cross).connect(beat.input.master);
-    return { input, color, eq, fader, cross, trimGain: 1, faderGain: 1, level: meter(context, beat.output[id]) };
+    color.output.connect(beat.input);
+    beat.output.connect(fader).connect(cross).connect(master);
+    // Take the last repeats past both faders, even after the platter stops.
+    const echo = new EchoSend(context, cross, master, true);
+    return { input, trim, low, color, eq, beat, echo, fader, cross, trimGain: 1, faderGain: 1, level: meter(context, beat.output) };
   }
 
   const channels = { a: channel('a'), b: channel('b') };
-  const phones = headphones(context, beat.output);
-  beat.output.master.connect(destination);
-  const masterLevel = meter(context, beat.output.master);
+  const phones = headphones(context, { a: channels.a.beat.output, b: channels.b.beat.output, master });
+  master.connect(destination);
+  const masterLevel = meter(context, master);
 
   function adjustCrossfader() {
     const now = context.currentTime;
@@ -193,7 +202,7 @@ export function createDjMixer(context: AudioContext, destination: GainNode): DjM
     setTrim(id, value) {
       const deck = channels[id];
       deck.trimGain = trimGain(value);
-      ramp(deck.input.gain, deck.trimGain, context.currentTime);
+      ramp(deck.trim.gain, deck.trimGain, context.currentTime);
     },
     setEq(id, band, value) { ramp(channels[id].eq[band].gain, knobGain(value, 6), context.currentTime); },
     setColor(id, value) { channels[id].color.setValue(value); },
@@ -208,11 +217,13 @@ export function createDjMixer(context: AudioContext, destination: GainNode): DjM
     },
     setCrossfader(value) { crossfader = value; adjustCrossfader(); },
     setCrossfaderCurve(value) { curve = value; adjustCrossfader(); },
-    setBeatFx(type) { beat.setType(type); },
-    setBeatFxBeats(beats) { beat.setBeats(beats); },
-    setBeatFxDepth(depth) { beat.setDepth(depth); },
-    setBeatFxOn(on) { beat.setOn(on); },
-    setBeatFxTarget(target) { beat.setTarget(target); },
+    setDeckFx(id, type, amount) { channels[id].beat.setAmount(type, amount); },
+    setDeckFxBeats(id, beats) { channels[id].beat.setBeats(beats); },
+    setAutoGain(id, gain) { ramp(channels[id].input.gain, gain, context.currentTime, 0.03); },
+    setBlend(id, low, echo) {
+      ramp(channels[id].low.gain, unit(low), context.currentTime);
+      channels[id].echo.setAmount(unit(echo));
+    },
     setCue: phones.setCue,
     setPhonesMix: phones.setPhonesMix,
     setPhonesLevel: phones.setPhonesLevel,
@@ -223,19 +234,22 @@ export function createDjMixer(context: AudioContext, destination: GainNode): DjM
       const deck = channels[id];
       return deck.trimGain * deck.faderGain * crossfaderGain(id, crossfader, curve);
     },
-    update(bpmA, bpmB, master, beatA, beatB) {
-      beat.setBpm('a', bpmA, beatA);
-      beat.setBpm('b', bpmB, beatB);
-      beat.setBpm('master', master === 'a' ? bpmA : bpmB, master === 'a' ? beatA : beatB);
+    update(bpmA, bpmB, _master, beatA, beatB) {
+      channels.a.beat.setBpm(bpmA, beatA);
+      channels.b.beat.setBpm(bpmB, beatB);
+      channels.a.echo.setTime(bpmA, 0.75);
+      channels.b.echo.setTime(bpmB, 0.75);
     },
     dispose() {
       phones.close();
       for (const deck of Object.values(channels)) {
         deck.input.disconnect();
         deck.color.dispose();
+        deck.beat.dispose();
+        deck.echo.dispose();
         deck.cross.disconnect();
       }
-      beat.dispose();
+      master.disconnect();
     },
   };
 }

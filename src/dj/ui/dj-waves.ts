@@ -1,6 +1,7 @@
 import { h } from '../../ui/dom';
 import { HOT_CUES, type DeckId, type DeckState, type DjDeck, type DjEngine } from '../dj-types';
 import type { DjTrackInfo } from './dj-console';
+import { EndWarning } from './end-warning';
 import { finishHold, holdScratch, watchHold } from './holds';
 import { clockText } from './readout';
 import { paintWave, waveInk, WaveTiles, type WaveInk } from './wave-art';
@@ -27,6 +28,8 @@ function slider(name: string, title: string): HTMLElement {
 
 class Strip {
   readonly el: HTMLElement;
+  private readonly warning = new EndWarning();
+  private ink?: WaveInk;
   private readonly tiles = new WaveTiles();
   private readonly grid = h('div', { class: 'dj-wave-grid' });
   private readonly loop = h('div', { class: 'dj-wave-loop' });
@@ -61,17 +64,18 @@ class Strip {
     this.bind();
   }
 
-  setTrack(info: DjTrackInfo | null, heardSeconds: number, ink: WaveInk): void {
+  setTrack(info: DjTrackInfo | null, heardSeconds: number): void {
     this.release?.();
     this.info = info;
-    this.markDirty(heardSeconds, ink);
+    this.markDirty(heardSeconds);
   }
 
-  markDirty(heardSeconds: number, ink: WaveInk): void {
+  markDirty(heardSeconds: number): void {
+    this.ink = undefined;
     this.duration = -1;
     this.tiles.clear();
     // Pay for the first page and the overview on load or palette change.
-    this.update(heardSeconds, ink);
+    if (this.el.isConnected) this.update(heardSeconds);
   }
 
   private drawSong(duration: number, ink: WaveInk): void {
@@ -143,8 +147,11 @@ class Strip {
     }
   }
 
-  update(heardSeconds: number, ink: WaveInk): void {
+  update(heardSeconds: number, nowMs?: number): void {
     const state = this.deck.state;
+    if (nowMs !== undefined) this.overview.classList.toggle('is-dark', !this.warning.lit(state, nowMs));
+    // A track can be prepared before the strip is attached and inherits its theme.
+    const ink = this.ink ??= waveInk(this.el);
     const duration = this.info && state.loaded ? state.duration : 0;
     if (duration !== this.duration) this.drawSong(duration, ink);
     if (!duration) return;
@@ -177,6 +184,7 @@ class Strip {
       let endScratch: (() => void) | null = null;
       let width = 0;
       let previous = 0;
+      let stamp = 0;
       const release = () => {
         if (this.release !== release) return;
         this.release = null;
@@ -190,12 +198,13 @@ class Strip {
       const begin = () => {
         this.release = release;
         watchHold(control, release);
-        if (scratch) endScratch = holdScratch(this.deck);
+        if (scratch) endScratch = holdScratch(this.deck, 'ring');
       };
       const move = (event: PointerEvent) => {
         if (event.pointerId !== pointer) return;
         if (scratch) {
-          this.deck.scratchBy(scratchSeconds(event.clientX - previous, width, this.span));
+          this.deck.scratchBy(scratchSeconds(event.clientX - previous, width, this.span), (event.timeStamp - stamp) / 1000);
+          stamp = event.timeStamp;
           previous = event.clientX;
         } else {
           this.deck.seek(overviewTime((event.clientX - previous) / width, this.duration));
@@ -209,6 +218,7 @@ class Strip {
         pointer = event.pointerId;
         control.setPointerCapture(pointer);
         previous = scratch ? event.clientX : bounds.left;
+        stamp = event.timeStamp;
         begin();
         if (!scratch) move(event);
       });
@@ -249,7 +259,6 @@ export class DjWaves {
   readonly el: HTMLElement;
   private readonly strips: Record<DeckId, Strip>;
   private zoomIndex = ZOOM_SECONDS.indexOf(8);
-  private ink = waveInk();
 
   constructor(engine: DjEngine) {
     let wheelDistance = 0;
@@ -267,18 +276,17 @@ export class DjWaves {
   }
 
   setTrack(id: DeckId, info: DjTrackInfo | null): void {
-    this.strips[id].setTrack(info, ZOOM_SECONDS[this.zoomIndex], this.ink);
+    this.strips[id].setTrack(info, ZOOM_SECONDS[this.zoomIndex]);
   }
 
   markDirty(): void {
-    this.ink = waveInk();
-    this.strips.a.markDirty(ZOOM_SECONDS[this.zoomIndex], this.ink);
-    this.strips.b.markDirty(ZOOM_SECONDS[this.zoomIndex], this.ink);
+    this.strips.a.markDirty(ZOOM_SECONDS[this.zoomIndex]);
+    this.strips.b.markDirty(ZOOM_SECONDS[this.zoomIndex]);
   }
 
-  update(_nowMs: number): void {
+  update(nowMs: number): void {
     const seconds = ZOOM_SECONDS[this.zoomIndex];
-    this.strips.a.update(seconds, this.ink);
-    this.strips.b.update(seconds, this.ink);
+    this.strips.a.update(seconds, nowMs);
+    this.strips.b.update(seconds, nowMs);
   }
 }

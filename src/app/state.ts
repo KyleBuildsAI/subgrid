@@ -1,7 +1,6 @@
 import { DELAY_DIVISIONS, type DelayDivision } from '../audio/engine';
 import type { GridOverride } from '../audio/features';
 import { MAX_BPM } from '../audio/tempo';
-import { HOT_CUES } from '../dj/dj-types';
 import { BUILTIN_PRESETS } from '../milk/builtin';
 import {
   DEFAULT_VISUAL_SETTINGS,
@@ -25,6 +24,8 @@ export interface PersistedState {
   folders: (string | null)[];
   rateSongs: boolean;
   artistNames: boolean;
+  infoOnStage: boolean;
+  infoInOutput: boolean;
   current: number;
   volume: number;
   palette: string;
@@ -66,6 +67,8 @@ export const DEFAULT_STATE: PersistedState = {
   folders: [],
   rateSongs: false,
   artistNames: true,
+  infoOnStage: true,
+  infoInOutput: false,
   current: -1,
   volume: 0.85,
   palette: 'acid',
@@ -83,21 +86,27 @@ export const DEFAULT_STATE: PersistedState = {
 
 export const MAX_DJ_SECONDS = 20 * 60;
 const MAX_CUE_FILES = 2000;
+/** Up to beta.11 a deck had eight pads. The points on E to H stay in the file although no pad shows them. */
+const SAVED_CUES = 8;
 
 function cuePads(value: unknown): (number | null)[] | null {
   if (!Array.isArray(value)) return null;
-  const pads = Array.from({ length: HOT_CUES }, (_, index) => {
+  const pads = Array.from({ length: SAVED_CUES }, (_, index) => {
     const time: unknown = value[index];
     return typeof time === 'number' && time >= 0 && time <= MAX_DJ_SECONDS ? time : null;
   });
   return pads.some((pad) => pad !== null) ? pads : null;
 }
 
-/** File paths retain insertion order on disk. Move an edited song to the newest end. */
-export function rememberHotCues(files: PersistedState['hotCues'], path: string, cues: readonly (number | null)[]): void {
+/**
+ * File paths retain insertion order on disk. Move an edited song to the newest end. Only the edited pads are taken over:
+ * the same song can lie on both decks, and the other one may know points that this one does not.
+ */
+export function rememberHotCues(files: PersistedState['hotCues'], path: string, cues: readonly (number | null)[], edited: readonly number[]): void {
   if (!path.trim() || path === '__proto__') return;
+  const saved = files[path] ?? [];
+  const pads = cuePads(Array.from({ length: SAVED_CUES }, (_, index) => edited.includes(index) ? cues[index] : saved[index]));
   delete files[path];
-  const pads = cuePads(cues);
   if (!pads) return;
   files[path] = pads;
   const paths = Object.keys(files);
@@ -209,6 +218,8 @@ export function sanitizeState(raw: unknown): PersistedState {
     folders,
     rateSongs: typeof r.rateSongs === 'boolean' ? r.rateSongs : d.rateSongs,
     artistNames: typeof r.artistNames === 'boolean' ? r.artistNames : d.artistNames,
+    infoOnStage: typeof r.infoOnStage === 'boolean' ? r.infoOnStage : d.infoOnStage,
+    infoInOutput: typeof r.infoInOutput === 'boolean' ? r.infoInOutput : d.infoInOutput,
     current,
     volume: num(r.volume, d.volume, 0, 1),
     palette: PALETTES.some((p) => p.id === r.palette) ? (r.palette as string) : d.palette,

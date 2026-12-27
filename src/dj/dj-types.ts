@@ -8,7 +8,8 @@ import type { EqBand } from '../audio/engine';
 export type DeckId = 'a' | 'b';
 export const DECK_IDS: readonly DeckId[] = ['a', 'b'];
 
-export const HOT_CUES = 8;
+/** Pads A to D. */
+export const HOT_CUES = 4;
 /** Half the travel of the tempo fader. */
 export const TEMPO_RANGES = [0.06, 0.1, 0.16, 1] as const;
 export type TempoRange = (typeof TEMPO_RANGES)[number];
@@ -16,6 +17,9 @@ export const LOOP_BEATS = [1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16, 
 export const JUMP_BEATS = [1, 2, 4, 8, 16, 32] as const;
 /** One turn of the platter, as on a record at 33 1/3 rpm. */
 export const SECONDS_PER_TURN = 1.8;
+
+/** Where the hand is: the lip adds to the running music, the ring holds the record and moves it exactly. */
+export type Touch = 'lip' | 'ring';
 
 export interface DeckLoop {
   start: number;
@@ -36,8 +40,10 @@ export interface DeckState {
   playing: boolean;
   /** Held CUE or a held hot cue: plays until let go. */
   previewing: boolean;
-  /** A hand is on the platter. */
+  /** A hand holds the ring of the platter. */
   scratching: boolean;
+  /** A hand is on the lip. The music runs on. */
+  pushing: boolean;
   /** Speed of the platter now: 1 normal, 0 still, negative backwards. */
   speed: number;
   tempo: number;
@@ -77,11 +83,17 @@ export interface DjDeck {
   beatJump(beats: number): void;
   /** Bends the speed for a moment, -1 to 1; 0 lets go. */
   nudge(amount: number): void;
-  scratchStart(): void;
-  /** Moves the platter by this many seconds of the track since the last call. */
-  scratchBy(seconds: number): void;
+  /** A second hand on the ring takes over from one on the lip. */
+  scratchStart(touch?: Touch): void;
+  /**
+   * Moves the platter by this many seconds of the track since the last call. `elapsed` is the time in seconds between
+   * the two samples of the hand by the clock of the pointer; without it the time of arrival counts.
+   */
+  scratchBy(seconds: number, elapsed?: number): void;
   scratchEnd(): void;
   setTempo(tempo: number): void;
+  /** Goes to this tempo little by little. The next command for tempo or sync ends it. */
+  easeTempo(tempo: number, seconds: number): void;
   setTempoRange(range: TempoRange): void;
   setKeyLock(on: boolean): void;
   setQuantize(on: boolean): void;
@@ -107,10 +119,12 @@ export interface DjDeck {
 
 export const COLOR_FX = ['filter', 'space', 'echo', 'crush', 'noise', 'sweep'] as const;
 export type ColorFx = (typeof COLOR_FX)[number];
-export const BEAT_FX = ['echo', 'reverb', 'flanger', 'phaser', 'filter', 'trans', 'roll'] as const;
+/** One knob each on every deck, in this order. */
+export const BEAT_FX = ['echo', 'reverb', 'flanger', 'roll'] as const;
 export type BeatFx = (typeof BEAT_FX)[number];
+/** The roll knob has five equal steps above 0. Further up the repeated piece gets shorter. */
+export const ROLL_BEATS = [1, 1 / 2, 1 / 4, 1 / 8, 1 / 16] as const;
 export const FX_BEATS = [1 / 8, 1 / 4, 1 / 2, 3 / 4, 1, 2, 4, 8] as const;
-export type FxTarget = DeckId | 'master';
 export type FaderCurve = 'smooth' | 'sharp';
 
 /** All knobs run 0 to 1 with 0.5 in the middle, unless a range is given. */
@@ -124,11 +138,17 @@ export interface DjMixer {
   /** -1 is deck A alone, 1 is deck B alone. Smooth holds full level to the middle, then fades by cosine to the far end. */
   setCrossfader(value: number): void;
   setCrossfaderCurve(curve: FaderCurve): void;
-  setBeatFx(type: BeatFx): void;
-  setBeatFxTarget(target: FxTarget): void;
-  setBeatFxBeats(beats: number): void;
-  setBeatFxDepth(value: number): void;
-  setBeatFxOn(on: boolean): void;
+  /** 0 is off and lets the effect ring out. All four can run together. */
+  setDeckFx(id: DeckId, type: BeatFx, amount: number): void;
+  /** The time of echo and flanger. The roll takes its length from its own knob, see ROLL_BEATS. */
+  setDeckFxBeats(id: DeckId, beats: number): void;
+  /** Brings a song to the common loudness, as a factor. It has no knob; TRIM works on top. */
+  setAutoGain(id: DeckId, gain: number): void;
+  /**
+   * The help of SMART and MIX beside the owner's knobs. `low` is how much of the bass stays, 0 to 1. `echo` is how much
+   * goes into an echo that rings out on its own, 0 to 1.
+   */
+  setBlend(id: DeckId, low: number, echo: number): void;
   /** Pre-fader listening in the headphones. */
   setCue(id: DeckId, on: boolean): void;
   /** 0 is the cued decks alone, 1 is the master alone. */
@@ -150,4 +170,35 @@ export interface DjEngine {
   update(): void;
   onEnded: ((id: DeckId) => void) | null;
   onError: ((message: string) => void) | null;
+}
+
+export const MIX_BARS = [4, 8, 16, 32] as const;
+export type MixBars = (typeof MIX_BARS)[number];
+
+/** Updated in place, once per frame. */
+export interface MixStatus {
+  /** waiting: for the bar line on which the other deck starts. */
+  phase: 'idle' | 'waiting' | 'mixing';
+  from: DeckId | null;
+  to: DeckId | null;
+  /** 0 to 1 over the whole transition. */
+  progress: number;
+  /** Beats until the start while waiting, beats left while mixing; null without a grid. */
+  beats: number | null;
+}
+
+/** Implemented by `SmartMix` in smart-mix.ts: `new SmartMix(engine, moveCrossfader)`. */
+export interface DjAssistant {
+  readonly status: Readonly<MixStatus>;
+  /** SMART: the crossfader takes care of bass, tempo and echo. */
+  setSmart(on: boolean): void;
+  setBars(bars: MixBars): void;
+  /** MIX: starts the transition, or stops it where it is. Returns why it cannot start, else null. */
+  press(): string | null;
+  /** The owner moved the crossfader. Ends an automatic transition. */
+  crossfaderMoved(value: number): void;
+  /** Call once per frame after `DjEngine.update`. */
+  update(): void;
+  /** Takes all help out of the sound, for closing the deck. */
+  release(): void;
 }

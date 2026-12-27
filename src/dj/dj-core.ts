@@ -1,5 +1,7 @@
 import type { GridOverride } from '../audio/features';
-import { HOT_CUES, TEMPO_RANGES, type DeckId, type DeckState, type DjDeck, type TempoRange } from './dj-types';
+import { HOT_CUES, TEMPO_RANGES, type DeckId, type DeckState, type DjDeck, type TempoRange, type Touch } from './dj-types';
+import { Hand } from './hand';
+import { Resampler } from './resample';
 import { TimeStretch } from './time-stretch';
 
 export type Stereo = [Float32Array, Float32Array];
@@ -14,7 +16,7 @@ export function emptyDeck(): PlatterState {
   return {
     gridOrigin: 0, loopTurns: 0,
     loaded: false, duration: 0, position: 0, audiblePosition: 0,
-    playing: false, previewing: false, scratching: false, speed: 0,
+    playing: false, previewing: false, scratching: false, pushing: false, speed: 0,
     tempo: 0, tempoRange: 0.1, trackBpm: null, bpm: null, keyLock: false,
     quantize: false, slip: false, reverse: false, synced: false, master: false,
     cue: 0, hotCues: Array(HOT_CUES).fill(null), loop: null,
@@ -25,21 +27,13 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(value, max));
 }
 
-/** Catmull-Rom through the middle pair. Extend the end samples into the outgoing fade. */
-function sample(data: Float32Array, position: number): number {
-  const index = Math.floor(position);
-  if (index < 0) return data[0];
-  if (index >= data.length - 1) return data[data.length - 1];
-  const fraction = position - index;
-  const before = index ? data[index - 1] : data[0];
-  const here = data[index];
-  const next = data[index + 1];
-  const after = index + 2 < data.length ? data[index + 2] : next;
-  return here + 0.5 * fraction * (next - before + fraction * (2 * before - 5 * here + 4 * next - after +
-    fraction * (3 * (here - next) + after - before)));
+function smooth(fraction: number): number {
+  return fraction * fraction * (3 - 2 * fraction);
 }
 
 const SILENCE = new Float32Array(1);
+/** Tempo and sync are settled once per this many frames. */
+const BLOCK = 128;
 
 /** All motion is in source frames. Only the public clock, grid and cue points use seconds. */
 class Platter implements Omit<DjDeck, 'load'> {
@@ -67,25 +61,35 @@ class Platter implements Omit<DjDeck, 'load'> {
   private ratio = 1;
   private correction = 0;
 
-  private hand = 0;
-  private follower = 0;
-  private readonly follow: number;
+  private readonly ring: Hand;
+  private readonly lip: Hand;
+  private ringSpeed = 0;
+  private brake = 0;
+  private brakeSpeed = 0;
+  private readonly brakeFrames: number;
+  private push = 0;
+  private readonly pushRate: number;
   private release = 0;
   private readonly releaseFrames: number;
 
   private readonly stretch: TimeStretch;
-  private locked = false;
+  private readonly reader = new Resampler();
+  private lockMix = 0;
   private readonly tail: Stereo;
   private fade = 0;
   private readonly fadeFrames: number;
   private readonly rampFrames: number;
+  private easing: { tempo: number; step: number } | null = null;
 
   constructor(readonly id: DeckId, private readonly rate: number, private readonly core: DjCore) {
     this.fadeFrames = Math.round(rate * 0.004);
     this.tail = [new Float32Array(this.fadeFrames), new Float32Array(this.fadeFrames)];
     this.rampFrames = Math.round(rate * 0.01);
-    this.follow = 1 - Math.exp(-1 / (rate * 0.0026));
-    this.releaseFrames = Math.round(rate * 0.05);
+    this.ring = new Hand(rate);
+    this.lip = new Hand(rate);
+    this.pushRate = 1 - Math.exp(-1 / (rate * 0.06));
+    this.brakeFrames = Math.round(rate * 0.025);
+    this.releaseFrames = Math.round(rate * 0.09);
     this.stretch = new TimeStretch(rate);
   }
 
@@ -124,9 +128,9 @@ class Platter implements Omit<DjDeck, 'load'> {
     Object.assign(this.state, emptyDeck(), { tempo, tempoRange, keyLock, quantize });
     this.left = this.right = SILENCE;
     this.head = this.beat = this.bend = this.ramp = this.release = 0;
-    this.hand = this.follower = this.loopStart = this.loopEnd = 0;
+    this.loopStart = this.loopEnd = 0;
     this.drive = this.target = 1 + tempo;
-    this.grid = this.pendingIn = this.slipHead = null;
+    this.grid = this.pendingIn = this.slipHead = this.easing = null;
     this.previewPad = this.heldPad = -1;
   }
 
@@ -166,7 +170,7 @@ class Platter implements Omit<DjDeck, 'load'> {
     this.state.loopTurns = 0;
     if (this.state.loop?.active && (this.head < this.loopStart || this.head >= this.loopEnd)) this.state.loop.active = false;
     if (!this.slipping) this.slipHead = null;
-    this.hand = this.follower = this.head;
+    this.resetHands();
   }
 
   seek(seconds: number): void {
@@ -211,10 +215,17 @@ class Platter implements Omit<DjDeck, 'load'> {
     if (this.other.waitingForPlay) this.other.setSync(true);
   }
 
+  private resetHands(): void {
+    this.ring.reset();
+    this.lip.reset();
+    this.ringSpeed = this.brake = this.push = 0;
+  }
+
   pause(): void {
-    if (this.state.playing || this.state.scratching || this.release) this.join();
+    if (this.state.playing || this.state.scratching || this.pushing || this.release || this.ring.moving) this.join();
     this.waitingForPlay = false;
-    this.state.playing = this.state.previewing = this.state.scratching = false;
+    this.state.playing = this.state.previewing = this.state.scratching = this.state.pushing = false;
+    this.resetHands();
     this.state.speed = this.release = 0;
     this.heldPad = -1;
     this.slipHead = null;
@@ -292,8 +303,25 @@ class Platter implements Omit<DjDeck, 'load'> {
   }
 
   setTempo(tempo: number): void {
+    this.easing = null;
     if (this.state.synced) this.setSync(false);
     this.state.tempo = clamp(tempo, -this.state.tempoRange, this.state.tempoRange);
+    this.updateBpm();
+  }
+
+  easeTempo(tempo: number, seconds: number): void {
+    this.setTempo(this.state.tempo);
+    const { tempo: now, tempoRange } = this.state;
+    const target = clamp(tempo, -tempoRange, tempoRange);
+    this.easing = { tempo: target, step: Math.abs(target - now) * BLOCK / (seconds * this.rate) };
+  }
+
+  private ease(): void {
+    if (!this.easing || !this.state.playing) return;
+    const { tempo, step } = this.easing;
+    const rest = tempo - this.state.tempo;
+    if (Math.abs(rest) <= step) this.easing = null;
+    this.state.tempo = Math.abs(rest) <= step ? tempo : this.state.tempo + Math.sign(rest) * step;
     this.updateBpm();
   }
 
@@ -306,20 +334,39 @@ class Platter implements Omit<DjDeck, 'load'> {
     if (this.state.synced && this.bend) this.keepPhase = true;
   }
 
-  scratchStart(): void {
-    if (!this.state.loaded || this.state.scratching) return;
-    this.join();
-    this.state.scratching = true;
+  scratchStart(touch: Touch = 'ring'): void {
+    const state = this.state;
+    if (!state.loaded || state.scratching || (touch === 'lip' && state.pushing)) return;
+    state.pushing = touch === 'lip';
+    if (state.pushing) {
+      if (!this.lip.moving) this.lip.reset();
+      return;
+    }
+    state.scratching = true;
     this.beginSlip();
-    this.release = this.state.speed = 0;
-    this.hand = this.follower = this.head;
+    // A quick second press can arrive before the previous stroke reaches the needle.
+    // Keep that travel and brake only the part of the speed supplied by the motor.
+    if (!this.ring.moving) this.ring.reset();
+    if (state.playing) this.lip.reset();
+    this.brakeSpeed = state.playing ? state.speed - this.ringSpeed : 0;
+    this.brake = this.brakeFrames;
+    this.release = this.push = 0;
   }
 
-  scratchBy(seconds: number): void {
-    if (this.state.scratching) this.hand = clamp(this.hand + seconds * this.rate, 0, this.left.length);
+  scratchBy(seconds: number, elapsed?: number): void {
+    const state = this.state;
+    if (!state.scratching && !state.pushing) return;
+    if (!Number.isFinite(seconds)) {
+      this.core.onError?.('Expected a finite turn of the wheel.');
+      return;
+    }
+    if (state.pushing && state.synced && seconds) this.keepPhase = true;
+    const hand = state.pushing ? this.lip : this.ring;
+    hand.push(seconds * this.rate * (state.pushing ? 0.35 : 1), elapsed === undefined ? undefined : elapsed * this.rate);
   }
 
   scratchEnd(): void {
+    this.state.pushing = false;
     if (!this.state.scratching) return;
     this.state.scratching = false;
     this.release = this.releaseFrames;
@@ -420,11 +467,6 @@ class Platter implements Omit<DjDeck, 'load'> {
     this.state.loopTurns += turns;
     const shift = turns * length;
     this.move(this.head - shift);
-    // The hand and its follower are positions on the same record as the needle.
-    if (this.state.scratching || this.release) {
-      this.hand -= shift;
-      this.follower -= shift;
-    }
   }
 
   setMaster(): void {
@@ -458,6 +500,7 @@ class Platter implements Omit<DjDeck, 'load'> {
       return;
     }
     if (this.state.master) this.other.setMaster();
+    this.easing = null;
     this.state.synced = true;
     this.matchTempo();
   }
@@ -481,18 +524,23 @@ class Platter implements Omit<DjDeck, 'load'> {
     return (1 + this.state.tempo) * (1 + this.bend);
   }
 
+  private get pushing(): boolean {
+    return this.state.pushing || this.push !== 0 || this.lip.moving;
+  }
+
   private get canLeadPhase(): boolean {
     const state = this.state;
-    return state.playing && !state.scratching && !state.reverse && !state.previewing &&
+    return state.playing && !state.scratching && !this.pushing && !state.reverse && !state.previewing &&
       !this.release && !this.bend && this.heldPad < 0 && this.slipHead === null &&
       (!state.loop?.active || this.loopEnd - this.loopStart >= this.beat - 1e-8);
   }
 
   prepare(): void {
     this.correction = 0;
+    this.ease();
     if (this.state.synced) {
       this.matchTempo();
-      if (this.state.playing && !this.state.previewing && this.other.canLeadPhase && !this.keepPhase && !this.slipping && !this.release) {
+      if (this.state.playing && !this.state.previewing && this.other.canLeadPhase && !this.keepPhase && !this.pushing && !this.slipping && !this.release) {
         const error = this.phaseError(1);
         if (Math.abs(error) > 0.05) {
           // Use the adjacent beat if the nearest one would run off the record.
@@ -516,7 +564,7 @@ class Platter implements Omit<DjDeck, 'load'> {
   finish(): void {
     if (this.keepPhase) {
       this.phaseOffset -= this.phaseError(1);
-      if (this.bend === 0 && !this.ramp) this.keepPhase = false;
+      if (this.bend === 0 && !this.ramp && !this.pushing) this.keepPhase = false;
     }
   }
 
@@ -526,15 +574,13 @@ class Platter implements Omit<DjDeck, 'load'> {
   private read(frame: number, speed: number): void {
     if (speed === 0) {
       this.soundLeft = this.soundRight = 0;
-    } else if (this.locked) {
-      this.stretch.read(this.left, this.right, frame, speed);
-      this.soundLeft = this.stretch.left;
-      this.soundRight = this.stretch.right;
     } else {
-      // A stopped needle must not leave a DC signal on the bus.
-      const gain = Math.min(1, Math.abs(speed) * 10);
-      this.soundLeft = sample(this.left, frame) * gain;
-      this.soundRight = sample(this.right, frame) * gain;
+      if (this.lockMix < 1) this.reader.read(this.left, this.right, frame, speed);
+      if (this.lockMix > 0) this.stretch.read(this.left, this.right, frame, clamp(speed, 0.5, 1.5));
+      const mix = smooth(this.lockMix);
+      const gain = smooth(Math.min(1, Math.abs(speed) / 0.3));
+      this.soundLeft = (this.reader.left * (1 - mix) + this.stretch.left * mix) * gain;
+      this.soundRight = (this.reader.right * (1 - mix) + this.stretch.right * mix) * gain;
     }
     if (this.fade > 0) {
       const index = this.fadeFrames - this.fade;
@@ -556,7 +602,7 @@ class Platter implements Omit<DjDeck, 'load'> {
     }
     this.fade = this.fadeFrames;
     this.stretch.reset();
-    this.locked = false;
+    this.lockMix = 0;
   }
 
   private motion(): number {
@@ -568,21 +614,19 @@ class Platter implements Omit<DjDeck, 'load'> {
     let speed = this.state.playing ? this.state.reverse ? -this.drive : this.drive : 0;
     if (this.slipHead !== null && !this.state.scratching &&
         (speed < 0 ? this.head <= 0 : this.head >= this.left.length) && !this.state.loop?.active) return 0;
-    if (this.state.scratching || this.release > 0) {
-      // Two identical one-poles give a critically damped response to changes in hand position.
-      this.follower += (this.hand - this.follower) * this.follow;
-      let delta = (this.follower - this.head) * this.follow;
-      // Finish the last thousandth of a sample exactly. An exponential tail never reaches rest.
-      if (Math.abs(this.hand - this.head) < 0.001 && Math.abs(delta) < 0.00001) {
-        this.follower = this.hand;
-        delta = this.hand - this.head;
-      }
-      if (this.release > 0) {
-        speed *= 1 - --this.release / this.releaseFrames;
-        this.hand += speed;
-        this.follower += speed;
-      } else speed = 0;
-      speed += delta;
+    if (this.state.scratching || this.release || this.ring.moving) {
+      // Finish the hand's distance independently of the motor, even on a quick release.
+      const brake = this.brake ? smooth(--this.brake / this.brakeFrames) : 0;
+      const motor = this.state.scratching ? 0 : this.release ? smooth(1 - --this.release / this.releaseFrames) : 1;
+      this.ringSpeed = this.ring.step();
+      speed = this.ringSpeed + brake * this.brakeSpeed * (1 - motor) + motor * speed;
+    }
+    if (this.pushing) {
+      const movement = this.lip.step();
+      if (!this.state.playing) return speed + movement;
+      this.push += (movement - this.push) * this.pushRate;
+      if (!this.lip.moving && Math.abs(this.push) < 1e-6) this.push = 0;
+      if (this.push) speed = clamp(speed + this.push, -0.5, 2.5);
     }
     return speed;
   }
@@ -591,10 +635,15 @@ class Platter implements Omit<DjDeck, 'load'> {
     const state = this.state;
     for (let i = start; i < end; i++) {
       const speed = this.motion();
-      const lock = state.keyLock && state.tempo !== 0 && Math.abs(state.tempo) <= 0.5 &&
-        !state.scratching && !this.release && speed >= 0.5 && speed <= 1.5;
-      if (this.locked !== lock || speed * state.speed < 0 || (speed === 0) !== (state.speed === 0)) this.join();
-      this.locked = lock;
+      // Keep both readers live through a change of range. A bend can cross the
+      // stretch limit repeatedly without restarting a join or cutting off a grain.
+      const lock = state.keyLock && state.playing && !state.scratching && !this.release &&
+        (state.tempo !== 0 || this.push !== 0) && Math.abs(state.tempo) <= 0.5 && speed >= 0.5 && speed <= 1.5;
+      if (lock && this.lockMix < 1) this.lockMix = Math.min(1, this.lockMix + 1 / this.fadeFrames);
+      if (!lock && this.lockMix > 0) {
+        this.lockMix = Math.max(0, this.lockMix - 1 / this.fadeFrames);
+        if (!this.lockMix) this.stretch.reset();
+      }
       state.speed = speed;
       this.read(this.head, speed);
       output[0][i] = this.soundLeft;
@@ -630,8 +679,8 @@ export class DjCore {
   render(outA: Stereo, outB: Stereo, frames: number): void {
     const first = this.decks.a;
     const second = this.decks.b;
-    for (let start = 0; start < frames; start += 128) {
-      const end = Math.min(start + 128, frames);
+    for (let start = 0; start < frames; start += BLOCK) {
+      const end = Math.min(start + BLOCK, frames);
       first.prepare();
       second.prepare();
       first.render(outA, start, end);

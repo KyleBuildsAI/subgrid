@@ -18,6 +18,7 @@ class Part extends EventTarget {
   getAttribute(name: string) { return this.attributes.get(name); }
   appendChild(child: Part) { this.children.push(child); }
   append(...children: Part[]) { this.children.push(...children); }
+  replaceChildren(...children: Part[]) { this.children.splice(0, this.children.length, ...children); }
   click() { this.dispatchEvent(new Event('click')); }
   focus = vi.fn();
   contains(target: Part): boolean { return this === target || this.children.some((child) => child.contains(target)); }
@@ -35,14 +36,14 @@ afterEach(() => vi.unstubAllGlobals());
 it('uses native switch buttons, mirrors their values, and omits the updates section without a shell', () => {
   const settings = new SettingsMenu(false);
   const change = vi.fn();
-  settings.bind({ rateSongs: false, artistNames: true }, change);
+  settings.bind({ rateSongs: false, artistNames: true, infoOnStage: true, infoInOutput: false }, change);
   const parts = (settings.panel as unknown as Part).all();
   const switches = parts.filter((part) => part.getAttribute('role') === 'switch');
   expect(settings.button.getAttribute('aria-label')).toBe('Settings');
-  expect(switches.map((part) => part.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+  expect(switches.map((part) => part.getAttribute('aria-checked'))).toEqual(['false', 'true', 'true', 'false']);
   switches.forEach((part) => part.click());
-  expect(switches.map((part) => part.getAttribute('aria-checked'))).toEqual(['true', 'false']);
-  expect(change.mock.calls).toEqual([['rateSongs', true], ['artistNames', false]]);
+  expect(switches.map((part) => part.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'true']);
+  expect(change.mock.calls).toEqual([['rateSongs', true], ['artistNames', false], ['infoOnStage', false], ['infoInOutput', true]]);
   expect(parts.some((part) => part.textContent === 'UPDATES')).toBe(false);
   expect(settings.updateButton).toBeNull();
 });
@@ -76,4 +77,19 @@ it('shows the installed version and keeps Settings open for updates, with only o
   settings.button.click();
   document.dispatchEvent(new Event('click'));
   expect(menu.classes.has('is-open')).toBe(false);
+});
+
+it.each([true, false])('inserts, replaces and removes the deck before updates (desktop %s)', (desktop) => {
+  const settings = new SettingsMenu(desktop);
+  const first = document.createElement('section');
+  const second = document.createElement('section');
+  const order = () => (settings.panel as unknown as Part).all() as unknown as HTMLElement[];
+  settings.setExtra(first);
+  expect(order()).toContain(first);
+  if (settings.updateButton) expect(order().indexOf(first)).toBeLessThan(order().indexOf(settings.updateButton));
+  settings.setExtra(second);
+  expect(order()).not.toContain(first);
+  expect(order()).toContain(second);
+  settings.setExtra(null);
+  expect(order()).not.toContain(second);
 });

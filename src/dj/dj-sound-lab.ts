@@ -494,11 +494,76 @@ const eq = measure(0.75, async ({ decks, mixer }, render, rate) => {
   };
 });
 
+const blend = measure(0.85, async ({ decks, mixer }, render, rate) => {
+  const frequencies = [60, 250, 1000, 3000, 10000];
+  const { mix, direct } = await render([
+    [0, () => {
+      start(decks.a, track(rate, 1, frequencies));
+      mixer.setAutoGain('a', 1);
+      mixer.setBlend('a', 0, 0);
+    }],
+    [0.4, () => mixer.setBlend('a', 1, 0)],
+  ]);
+  const input = segment(direct, rate, 0.5, 0.3)[0];
+  const cut = segment(mix, rate, 0.1, 0.2);
+  const flat = segment(mix, rate, 0.5, 0.3);
+  const bass = Math.max(...cut.map(samples => db(amplitude(samples, rate, 60) / amplitude(input, rate, 60))));
+  const error = Math.max(...frequencies.flatMap(frequency => flat.map(samples =>
+    Math.abs(db(amplitude(samples, rate, frequency) / amplitude(input, rate, frequency))))));
+  return {
+    pass: bass < -40 && error < 0.1,
+    measurements: 'bass at 60 Hz=' + fixed(bass) + ' dB, worst neutral error=' + fixed(error) + ' dB',
+  };
+});
+
+const echoTail = measure(1.2, async ({ decks, mixer }, render, rate) => {
+  const { mix, direct } = await render([
+    [0, () => {
+      start(decks.a, track(rate, 2, [600]), 120);
+      mixer.setCrossfader(-1);
+      mixer.setBlend('a', 1, 1);
+    }],
+    [0.22, () => {
+      mixer.setCrossfader(1);
+      mixer.setBlend('a', 1, 0);
+      decks.a.pause();
+    }],
+  ]);
+  const dry = segment(mix, rate, 0.05, 0.1).map(rms);
+  const gap = peak(segment(mix, rate, 0.28, 0.06));
+  const first = segment(mix, rate, 0.425, 0.1).map(rms);
+  const second = segment(mix, rate, 0.8, 0.1).map(rms);
+  const stopped = peak(segment(direct, rate, 0.28, 0.8));
+  const repeat = second.map((level, index) => level / first[index]);
+  return {
+    pass: stopped < 1e-5 && gap < 1e-5 && first.every((level, index) => level > 0.01 && level < dry[index]) &&
+      repeat.every(ratio => Math.abs(ratio - 0.5) < 0.05),
+    measurements: 'stopped peak=' + fixed(stopped) + ' gap=' + fixed(gap) + ' first rms=' + first.map(fixed) + ' feedback=' + repeat.map(fixed),
+  };
+});
+
+const autoGain = measure(0.75, async ({ decks, mixer }, render, rate) => {
+  const { mix } = await render([
+    [0, () => {
+      start(decks.a, track(rate, 1, [1000]));
+      mixer.setAutoGain('a', 1);
+      mixer.setTrim('a', 0.25);
+    }],
+    [0.3, () => mixer.setAutoGain('a', 1.75)],
+  ]);
+  const before = segment(mix, rate, 0.1, 0.15).map(rms);
+  const ratios = segment(mix, rate, 0.45, 0.2).map((samples, index) => rms(samples) / before[index]);
+  const weight = mixer.weight('a');
+  return {
+    pass: before.every(level => level > 0.005) && ratios.every(ratio => Math.abs(ratio - 1.75) < 0.01) && weight === 0.25,
+    measurements: 'level ratio=' + ratios.map(fixed) + ' picture weight=' + fixed(weight),
+  };
+});
+
 const effects = measure(16.7, async ({ decks, mixer }, render, rate) => {
   const stops: Stop[] = [[0, () => {
     start(decks.a, track(rate, 17, [430, 990, 3170]));
-    mixer.setBeatFxBeats(1 / 8);
-    mixer.setBeatFxDepth(0.65);
+    mixer.setDeckFxBeats('a', 1 / 8);
   }]];
   const results: string[] = [];
   const readings: { name: string; from: number; until: number; active: number[]; times: string[] }[] = [];
@@ -530,8 +595,8 @@ const effects = measure(16.7, async ({ decks, mixer }, render, rate) => {
   }
   for (const type of BEAT_FX) {
     exercise('beat-' + type, [
-      () => { mixer.setBeatFx(type); mixer.setBeatFxOn(true); },
-    ], () => mixer.setBeatFxOn(false), 0.2, type === 'reverb' ? 2.85 : type === 'echo' ? 1 : 0.04);
+      () => mixer.setDeckFx('a', type, 0.65),
+    ], () => mixer.setDeckFx('a', type, 0), 0.2, type === 'reverb' ? 2.85 : type === 'echo' ? 1 : 0.04);
   }
 
   const { mix } = await render(stops);
@@ -639,8 +704,8 @@ async function live(name: 'cpu' | 'dispose'): Promise<Result> {
         mixer.setCrossfader(0);
         mixer.setColorFx('echo');
         mixer.setColor('a', 0.7);
-        mixer.setBeatFx('reverb');
-        mixer.setBeatFxOn(true);
+        for (const type of BEAT_FX) mixer.setDeckFx('a', type, 0.6);
+        mixer.setDeckFx('b', 'reverb', 0.7);
         await capture(0.1, 0.2);
         // Render time and wall time advance together even on an idle device. Their ratio is not CPU use.
         const stats = context as AudioContext & {
@@ -707,7 +772,7 @@ async function live(name: 'cpu' | 'dispose'): Promise<Result> {
 }
 
 const sound = {
-  load, playback, sync, keyLock, loop, eq, effects, crossfader, scratch,
+  load, playback, sync, keyLock, loop, eq, blend, echoTail, autoGain, effects, crossfader, scratch,
   cpu: () => live('cpu'), dispose: () => live('dispose'),
 };
 

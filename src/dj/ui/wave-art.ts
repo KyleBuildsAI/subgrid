@@ -1,12 +1,14 @@
 import type { TrackAnalysis } from '../../audio/analysis-core';
-import { cssVar, h } from '../../ui/dom';
+import { h } from '../../ui/dom';
 import { tileWindow } from './wave-window';
 
 const TILE_FRAMES = 1024;
 const SHADE_COUNT = 32;
 
 /** The same low core and pale treble as the main deck. Resolve the palette once, outside update. */
-export function waveInk() {
+export function waveInk(strip: HTMLElement) {
+  const style = getComputedStyle(strip);
+  const cssVar = (name: string) => style.getPropertyValue(name).trim();
   const channels = cssVar('--acid-rgb').split(',').map(Number);
   const shades = Array.from({ length: SHADE_COUNT }, (_, index) => {
     const mix = 0.15 + 0.6 * index / (SHADE_COUNT - 1);

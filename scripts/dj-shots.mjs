@@ -23,17 +23,40 @@ async function prepare(state, theme, detail, width, shade) {
   lab.engine.update(Math.max(performance.now(), lab.engine.timeMs) + lab.engine.reportDelayMs);
   lab.example(state);
   lab.engine.update(lab.engine.timeMs + lab.engine.reportDelayMs);
-  lab.draw(0);
+  lab.draw(lab.engine.timeMs);
   await document.fonts.ready;
   // Allow the play button's 160 ms light change to finish before stamping the picture.
   await new Promise((resolve) => setTimeout(resolve, 200));
-  lab.draw(0);
-  if (lab.engine.mixer.on !== (state !== 'empty')) throw new Error('Beat effect did not switch');
+  lab.draw(lab.engine.timeMs);
+  if (state === 'waiting' || state === 'mixing') {
+    if (lab.assistant.status.phase !== state) throw new Error('Unexpected mix phase');
+    if (state === 'mixing' && Math.abs(lab.assistant.status.progress - 0.5) > 0.01) throw new Error('Mix missed the middle');
+  }
+  const busy = lab.deck.el.querySelector(".dj-deck[data-deck='b']").getAttribute('aria-busy');
+  if ((busy === 'true') !== (state === 'loading')) throw new Error('Wrong loading state');
+  const dark = state === 'end-dark';
+  for (const light of [lab.deck.el.querySelector('.dj-wheel'), lab.waves.el.querySelector('.dj-wave-overview')]) {
+    if (light.classList.contains('is-dark') !== dark) throw new Error('Wrong warning phase');
+  }
+  if (!!lab.deck.settingsPanel.offsetWidth !== (state === 'settings')) throw new Error('Wrong settings state');
+  if (!!lab.deck.el.querySelector('.dj-level .round').offsetWidth !== ['phones', 'settings'].includes(state)) throw new Error('Wrong cue state');
   if (lab.engine.decks.a.state.scratching !== (state === 'scratch')) throw new Error('Wrong scratch state');
   const consoleBox = lab.deck.el.getBoundingClientRect();
   const scale = detail ? 2 : width / 1600;
   if (Math.abs(consoleBox.width - 1568 * scale) > 1 || Math.abs(consoleBox.height - 400 * scale) > 1) {
     throw new Error('Unexpected console size ' + consoleBox.width + ' x ' + consoleBox.height);
+  }
+  const cross = lab.deck.el.querySelector('.dj-cross .dj-fader-slot').getBoundingClientRect();
+  if (Math.abs(cross.left + cross.width / 2 - consoleBox.left - consoleBox.width / 2) > 1) throw new Error('Crossfader is off centre');
+  for (const deck of lab.deck.el.querySelectorAll('.dj-deck')) {
+    const wheel = deck.querySelector('.dj-wheel').getBoundingClientRect();
+    if (Math.abs(wheel.width - 272 * scale) > 1 || Math.abs(wheel.height - 272 * scale) > 1) throw new Error('Wrong wheel size');
+    for (const part of deck.querySelectorAll('.dj-filter .knob-dial, .dj-filter .knob-label, .dj-beats > *')) {
+      const box = part.getBoundingClientRect();
+      const distance = Math.hypot(Math.max(0, Math.abs(wheel.x + wheel.width / 2 - box.x - box.width / 2) - box.width / 2),
+        wheel.y + wheel.height / 2 - box.bottom);
+      if (distance < wheel.width / 2) throw new Error('Corner control overlaps the wheel');
+    }
   }
   const subject = detail ? lab.deck.el.querySelector(detail) : lab.frame;
   if (!subject) throw new Error('Missing detail ' + detail);
@@ -104,7 +127,7 @@ async function drive({ evaluate, save, saveJson, out }) {
   if (!page) throw new Error('The hidden DJ lab did not open.');
   const shots = [];
   async function capture(name, state, theme = 'acid', detail = '', width = WIDTH) {
-    const shade = (shots.length + 1) * 24;
+    const shade = (shots.length + 1) * 14;
     const args = [state, theme, detail, width, shade];
     const rect = await evaluate('(' + prepare.toString() + ')(...' + JSON.stringify(args) + ')');
     const image = await freshPicture(page.webContents, name, rect, shade);
@@ -119,6 +142,7 @@ async function drive({ evaluate, save, saveJson, out }) {
   await capture('playing', 'playing');
   const update = await evaluate('(' + measure.toString() + ')()');
   await capture('scratch', 'scratch');
+  for (const state of ['waiting', 'mixing', 'loading', 'end-lit', 'end-dark', 'phones', 'settings']) await capture(state, state);
   for (const theme of ['ice', 'magma', 'uv']) await capture('playing-' + theme, 'playing', theme);
   await capture('wheel-2x', 'playing', 'acid', '.dj-deck[data-deck="a"] .dj-wheel');
   await capture('mixer-2x', 'playing', 'acid', '.dj-mixer');
@@ -131,5 +155,5 @@ async function drive({ evaluate, save, saveJson, out }) {
 }
 
 if (process.argv.slice(1).some((argument) => path.resolve(argument) === fileURLToPath(import.meta.url))) {
-  await runLab(import.meta.url, { page: 'dj-lab.html', width: WIDTH, height: HEIGHT, limitSeconds: 40, switches: ['force-color-profile=srgb'] }, drive);
+  await runLab(import.meta.url, { page: 'dj-lab.html', width: WIDTH, height: HEIGHT, limitSeconds: 65, switches: ['force-color-profile=srgb'] }, drive);
 }

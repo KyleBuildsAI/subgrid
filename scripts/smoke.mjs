@@ -171,6 +171,9 @@ export function checkLibrary(report) {
   const expect = (ok, text) => {
     if (!ok) problems.push(text);
   };
+  const overlays = report.overlays;
+  expect(overlays?.stageTitle && overlays.stageClear === true, 'stage should show the song until INFO ON STAGE is turned off');
+  expect(overlays?.outputClear === true && overlays.outputTitle, 'output should show only the picture until INFO IN OUTPUT is turned on');
   const { list, preset, broken, next, panel, motion, auto } = library;
   expect(list?.builtin === BUILTIN_PRESETS && list?.folder === FOLDER_PRESETS, `the list has ${list?.builtin} built-in and ${list?.folder} folder presets, expected ${BUILTIN_PRESETS} and ${FOLDER_PRESETS}`);
   expect(preset?.shown === true, `the folder preset ${preset?.name} did not come into the picture`);

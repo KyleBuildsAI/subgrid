@@ -7,6 +7,16 @@ const VISUAL_NAME_MS = 1600;
 // LEDs in the row at the bottom right of the picture.
 const DOT_COUNT = 9;
 
+/** The frameless window needs a drag handle, but a stationary pointer should never cover the picture. */
+export function wireOutputBar(shell: HTMLElement): void {
+  let idle = 0;
+  window.addEventListener('mousemove', () => {
+    shell.classList.add('is-awake');
+    window.clearTimeout(idle);
+    idle = window.setTimeout(() => shell.classList.remove('is-awake'), 2000);
+  });
+}
+
 /** Title and tempo information for the stage. */
 export interface NowPlaying {
   number: number;
@@ -120,6 +130,10 @@ export class Hud {
       this.name,
       this.chip,
     );
+  }
+
+  get visibleTitle(): string | null {
+    return this.npTitle.checkVisibility({ opacityProperty: true }) ? this.npTitle.textContent : null;
   }
 
   setTrack(np: NowPlaying | null): void {

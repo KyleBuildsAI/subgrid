@@ -18,6 +18,7 @@
         background: radial-gradient(120% 80% at 50% 0%, rgba(var(--acid-rgb), 0.05), transparent 60%), var(--bg);
       }
       .lab-frame {
+        position: relative;
         width: 1600px;
         display: grid;
         gap: 12px;
@@ -28,7 +29,12 @@
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
       }
       .lab-controls, .lab-controls div { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
-      .lab-controls { gap: 32px; }
+      .lab-controls { gap: 16px; padding-inline: 12px; }
+      .lab-controls[hidden] { display: none; }
+      .lab-frame .lab-menu { position: absolute; top: 14px; right: 16px; z-index: 2; }
+      .lab-menu:not(.is-open) { display: none; }
+      [data-capture] .dj-deck[aria-busy='true']::after { animation-delay: -0.5s; animation-play-state: paused; }
+      [data-capture] .dj-loading-light { animation-delay: -0.3s !important; animation-play-state: paused !important; }
       .lab-controls output { min-width: 215px; color: var(--ink-2); }
       [data-capture] .lab-controls { display: none; }
       [data-capture] .lab-stage { position: absolute; left: 0; top: 0; }

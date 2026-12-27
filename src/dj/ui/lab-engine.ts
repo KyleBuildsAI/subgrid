@@ -2,7 +2,7 @@ import type { TrackAnalysis } from '../../audio/analysis-core';
 import type { EqBand } from '../../audio/engine';
 import type { GridOverride } from '../../audio/features';
 import { emptyDeck } from '../dj-core';
-import { DECK_IDS, HOT_CUES, LOOP_BEATS, type BeatFx, type ColorFx, type DeckId, type DjDeck, type DjEngine, type DjMixer, type FaderCurve, type FxTarget, type TempoRange } from '../dj-types';
+import { DECK_IDS, HOT_CUES, LOOP_BEATS, type BeatFx, type ColorFx, type DeckId, type DjDeck, type DjEngine, type DjMixer, type FaderCurve, type DjAssistant, type MixBars, type MixStatus, type TempoRange } from '../dj-types';
 
 /** Peaks only. Vary the kick, bass and breaks independently so the two grids can be judged by eye. */
 export function labTrack(id: DeckId) {
@@ -166,6 +166,8 @@ class LabDeck implements DjDeck {
     this.applyTempo(tempo);
   }
 
+  easeTempo(tempo: number): void { this.setTempo(tempo); }
+
   private applyTempo(tempo: number): void {
     const state = this.state;
     state.tempo = state.synced ? tempo : Math.max(-state.tempoRange, Math.min(state.tempoRange, tempo));
@@ -273,7 +275,10 @@ class LabDeck implements DjDeck {
 }
 
 function channel() {
-  return { trim: 0.5, high: 0.5, mid: 0.5, low: 0.5, color: 0, fader: 1, cue: false };
+  return {
+    trim: 0.5, high: 0.5, mid: 0.5, low: 0.5, color: 0, fader: 1, cue: false, gain: 1, blend: { low: 1, echo: 0 },
+    fxBeats: 0.5, fx: { echo: 0, reverb: 0, flanger: 0, roll: 0 },
+  };
 }
 
 class LabMixer implements DjMixer {
@@ -281,11 +286,6 @@ class LabMixer implements DjMixer {
   cross = 0;
   curve: FaderCurve = 'smooth';
   colorFx: ColorFx = 'filter';
-  beatFx: BeatFx = 'echo';
-  target: FxTarget = 'master';
-  beats = 1;
-  depth = 0.5;
-  on = false;
   mix = 0.5;
   levelPhones = 0.5;
   device: string | null = null;
@@ -299,11 +299,10 @@ class LabMixer implements DjMixer {
   setFader(id: DeckId, value: number): void { this.channels[id].fader = value; }
   setCrossfader(value: number): void { this.cross = value; }
   setCrossfaderCurve(curve: FaderCurve): void { this.curve = curve; }
-  setBeatFx(type: BeatFx): void { this.beatFx = type; }
-  setBeatFxTarget(target: FxTarget): void { this.target = target; }
-  setBeatFxBeats(beats: number): void { this.beats = beats; }
-  setBeatFxDepth(value: number): void { this.depth = value; }
-  setBeatFxOn(on: boolean): void { this.on = on; }
+  setDeckFx(id: DeckId, type: BeatFx, value: number): void { this.channels[id].fx[type] = value; }
+  setDeckFxBeats(id: DeckId, beats: number): void { this.channels[id].fxBeats = beats; }
+  setAutoGain(id: DeckId, gain: number): void { this.channels[id].gain = gain; }
+  setBlend(id: DeckId, low: number, echo: number): void { this.channels[id].blend = { low, echo }; }
   setCue(id: DeckId, on: boolean): void { this.channels[id].cue = on; }
   setPhonesMix(value: number): void { this.mix = value; }
   setPhonesLevel(value: number): void { this.levelPhones = value; }
@@ -313,7 +312,7 @@ class LabMixer implements DjMixer {
     const state = this.engine.decks[id].state;
     if (!state.playing && !state.previewing) return 0;
     const strip = this.channels[id];
-    const gain = strip.trim * 2 * (strip.high + strip.mid + strip.low) / 1.5;
+    const gain = strip.gain * strip.trim * 2 * (strip.high + strip.mid + strip.low) / 1.5;
     const beat = state.position * (state.trackBpm ?? 120) / 60;
     return Math.min(1, gain * (0.56 + 0.36 * Math.exp(-4 * (beat % 1)) + 0.08 * Math.sin(beat * 3)));
   }
@@ -345,6 +344,7 @@ function delayedDeck(player: LabDeck, send: (command: () => void) => void): Omit
     scratchBy: (seconds) => send(() => player.scratchBy(seconds)),
     scratchEnd: () => send(() => player.scratchEnd()),
     setTempo: (tempo) => send(() => player.setTempo(tempo)),
+    easeTempo: (tempo) => send(() => player.easeTempo(tempo)),
     setTempoRange: (range) => send(() => player.setTempoRange(range)),
     setKeyLock: (on) => send(() => player.setKeyLock(on)),
     setQuantize: (on) => send(() => player.setQuantize(on)),
@@ -403,5 +403,70 @@ export class LabEngine implements DjEngine {
     const seconds = Math.max(0, nowMs - this.timeMs) / 1000;
     this.timeMs = nowMs;
     for (const id of DECK_IDS) this.players[id].advance(seconds);
+  }
+}
+
+/** The lab stages a nine-beat lead-in so the waiting lamp can be inspected at any tempo. */
+export class LabAssistant implements DjAssistant {
+  readonly status: MixStatus = { phase: 'idle', from: null, to: null, beats: null, progress: 0 };
+  smart = true;
+  private bars: MixBars = 16;
+  private start = 0;
+  private beatMs = 0;
+  private length = 0;
+
+  constructor(private readonly engine: LabEngine, private readonly move: (value: number) => void) {}
+
+  setSmart(on: boolean): void { this.smart = on; }
+  setBars(bars: MixBars): void { this.bars = bars; }
+  crossfaderMoved(_value: number): void { this.release(); }
+
+  release(): void {
+    Object.assign(this.status, { phase: 'idle', from: null, to: null, beats: null, progress: 0 });
+  }
+
+  press(): string | null {
+    if (this.status.phase !== 'idle') {
+      this.release();
+      return null;
+    }
+    const from = this.engine.leading;
+    if (!from) return 'Play a track first.';
+    const to = from === 'a' ? 'b' : 'a';
+    if (!this.engine.decks[to].state.loaded) return 'Load deck ' + to.toUpperCase() + '.';
+    const tempo = this.engine.decks[from].state.bpm;
+    this.beatMs = 60000 / (tempo && tempo > 0 ? tempo : 120);
+    this.start = this.engine.timeMs + 9 * this.beatMs;
+    this.length = this.bars * 4;
+    Object.assign(this.status, { phase: 'waiting', from, to, beats: 9 });
+    this.move(from === 'a' ? -1 : 1);
+    return null;
+  }
+
+  stageMiddle(): void {
+    if (this.status.to) {
+      this.engine.players[this.status.to].play();
+      this.start = this.engine.timeMs - this.length * this.beatMs / 2;
+      this.update();
+    }
+  }
+
+  update(): void {
+    const { from, to } = this.status;
+    if (!from || !to) return;
+    const elapsed = (this.engine.timeMs - this.start) / this.beatMs;
+    if (elapsed < 0) {
+      this.status.beats = -elapsed;
+      return;
+    }
+    if (this.status.phase === 'waiting') this.engine.decks[to].play();
+    this.status.phase = 'mixing';
+    this.status.progress = Math.min(1, elapsed / this.length);
+    this.status.beats = this.length - elapsed;
+    this.move((from === 'a' ? 1 : -1) * (2 * this.status.progress - 1));
+    if (elapsed >= this.length) {
+      this.engine.decks[from].pause();
+      this.release();
+    }
   }
 }

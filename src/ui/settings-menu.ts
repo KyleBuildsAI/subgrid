@@ -2,7 +2,7 @@ import type { PersistedState } from '../app/state';
 import { h } from './dom';
 import { icon } from './icons';
 
-type Settings = Pick<PersistedState, 'rateSongs' | 'artistNames'>;
+type Settings = Pick<PersistedState, 'rateSongs' | 'artistNames' | 'infoOnStage' | 'infoInOutput'>;
 
 function setting(label: string, explanation: string, description: string): HTMLButtonElement {
   return h(
@@ -19,22 +19,30 @@ export class SettingsMenu {
   private readonly switches = {
     rateSongs: setting('RATE SONGS', 'Save stars and notes in a Markdown file.', 'rate-info'),
     artistNames: setting('ARTIST NAMES', 'Show artists in the queue and on screen.', 'artist-info'),
+    infoOnStage: setting('INFO ON STAGE', 'Show song, bar and dots on the full-screen stage.', 'stage-info'),
+    infoInOutput: setting('INFO IN OUTPUT', 'Show song, bar and dots in the output window.', 'output-info'),
   };
   readonly panel = h('div', { class: 'menu-panel settings-panel', id: 'settings' },
-    h('div', { class: 'menu-title' }, 'SETTINGS'), this.switches.rateSongs, this.switches.artistNames);
+    h('div', { class: 'menu-title' }, 'SETTINGS'), ...Object.values(this.switches));
+  private readonly extra = h('div');
   readonly updateButton: HTMLButtonElement | null;
   private readonly version = h('span', { class: 'settings-version' });
 
   constructor(isDesktop: boolean) {
+    this.panel.append(this.extra);
     this.updateButton = isDesktop ? h('button', { class: 'pill update', type: 'button' }, 'Check for updates') : null;
     if (this.updateButton) {
       this.panel.append(h('div', { class: 'settings-updates' }, h('div', { class: 'menu-title has-action' }, 'UPDATES', this.version), this.updateButton));
     }
   }
 
+  setExtra(section: HTMLElement | null): void {
+    this.extra.replaceChildren(...(section ? [section] : []));
+  }
+
   bind(settings: Settings, change: (name: keyof Settings, on: boolean) => void): void {
     this.set(settings);
-    for (const name of ['rateSongs', 'artistNames'] as const) {
+    for (const name of Object.keys(this.switches) as (keyof Settings)[]) {
       const button = this.switches[name];
       button.addEventListener('click', () => {
         const on = button.getAttribute('aria-checked') !== 'true';
@@ -45,8 +53,9 @@ export class SettingsMenu {
   }
 
   set(settings: Settings): void {
-    this.switches.rateSongs.setAttribute('aria-checked', String(settings.rateSongs));
-    this.switches.artistNames.setAttribute('aria-checked', String(settings.artistNames));
+    for (const name of Object.keys(this.switches) as (keyof Settings)[]) {
+      this.switches[name].setAttribute('aria-checked', String(settings[name]));
+    }
   }
 
   setVersion(version: string): void {

@@ -1,20 +1,13 @@
-import { Meter, pillButton, roundButton } from '../../ui/controls';
-import { h } from '../../ui/dom';
-import { icon } from '../../ui/icons';
+import { ledButton, Meter, pillButton, roundButton } from '../../ui/controls';
+import { h, svg } from '../../ui/dom';
 import { Knob } from '../../ui/knob';
-import { BEAT_FX, COLOR_FX, FX_BEATS, type DeckId, type DjMixer, type FxTarget } from '../dj-types';
+import { COLOR_FX, FX_BEATS, MIX_BARS, type DeckId, type DjAssistant, type DjEngine, type DjMixer, type MixStatus } from '../dj-types';
 import type { DjConsoleHandlers } from './dj-console';
 import { DEFAULT_DJ_SETTINGS, type MixerSettings } from './dj-settings';
 import { Fader } from './fader';
 import { releaseHolds } from './holds';
-import { action, choice, light, roundLegend, well } from './panel-parts';
-import { beatText, meterScale } from './readout';
-
-const TARGETS: FxTarget[] = ['a', 'b', 'master'];
-
-function percent(value: number): string {
-  return Math.round(value * 100) + '%';
-}
+import { action, choice, light, press, roundLegend, well } from './panel-parts';
+import { meterScale, showText } from './readout';
 
 /** Keep the buttons on the same divisions as the menu. 3/4 falls between
  * two divisions after scaling, so take the closer one in ratio. */
@@ -25,16 +18,13 @@ export function effectLength(beats: number, factor: 0.5 | 2): number {
 }
 
 function knob(label: string, title: string, onInput: (value: number) => void, bipolar = false): Knob {
-  const color = label === 'COLOR';
-  const centre = color ? 0 : 0.5;
   const dial = new Knob({
-    label, size: 'sm', min: color ? -1 : 0, value: centre, defaultValue: centre, onInput,
-    bipolar, centreIsOff: color, isCentre: (value) => Math.abs(value - centre) < 0.001,
+    label, size: 'sm', value: 0.5, defaultValue: 0.5, onInput,
+    bipolar, isCentre: (value) => Math.abs(value - 0.5) < 0.001,
     // The mixer contract is normalised. Print distance from centre without guessing a dB scale.
     format(value) {
       if (!bipolar) return String(Math.round(value * 100));
-      const amount = Math.round((value - centre) * (color ? 100 : 200));
-      if (!amount && color) return 'OFF';
+      const amount = Math.round((value - 0.5) * 200);
       return (amount > 0 ? '+' : '') + amount;
     },
   });
@@ -43,17 +33,8 @@ function knob(label: string, title: string, onInput: (value: number) => void, bi
   return dial;
 }
 
-function latch(button: HTMLButtonElement, input: (on: boolean) => void): void {
-  let on = false;
-  light(button, on);
-  button.addEventListener('click', () => {
-    on = !on;
-    input(on);
-    light(button, on);
-  });
-}
-
-function channel(id: DeckId, mixer: DjMixer, meter: Meter, onCue: (on: boolean) => void): HTMLElement {
+function channel(id: DeckId, mixer: DjMixer) {
+  const meter = new Meter();
   const letter = id.toUpperCase();
   const name = 'Channel ' + letter;
   const knobs = h('div', { class: 'dj-eq' },
@@ -61,118 +42,170 @@ function channel(id: DeckId, mixer: DjMixer, meter: Meter, onCue: (on: boolean) 
     knob('HI', name + ' high EQ', (value) => mixer.setEq(id, 'high', value), true).el,
     knob('MID', name + ' middle EQ', (value) => mixer.setEq(id, 'mid', value), true).el,
     knob('LOW', name + ' low EQ', (value) => mixer.setEq(id, 'low', value), true).el,
-    knob('COLOR', name + ' color effect', (value) => mixer.setColor(id, value), true).el,
   );
   const fader = new Fader({
     label: name + ' level', defaultValue: 1, min: 0, max: 1,
-    format: percent, onInput: (value) => mixer.setFader(id, value),
+    format: (value) => Math.round(value * 100) + '%', onInput: (value) => mixer.setFader(id, value),
   });
   const cue = roundButton('headphones', 'Listen to ' + name.toLowerCase() + ' in the headphones');
-  latch(cue, onCue);
-  const level = h('div', { class: 'dj-level' },
-    h('b', null, letter), h('div', { class: 'dj-channel-fader' }, fader.el, meter.el), cue, h('span', null, 'CUE'),
-  );
-  return h('div', { class: 'dj-channel', 'data-channel': id, role: 'group', 'aria-label': name }, knobs, level);
-}
-
-function effectTime(select: HTMLSelectElement, change: (beats: number) => void): HTMLElement {
-  const scale = (factor: 0.5 | 2) => {
-    const beats = effectLength(FX_BEATS[select.selectedIndex], factor);
-    change(beats);
+  let listening = false;
+  const listen = (on: boolean) => {
+    listening = on;
+    mixer.setCue(id, on);
+    light(cue, on);
   };
-  return h('div', { class: 'dj-three' },
-    action('½', 'Halve the effect length', () => scale(0.5)),
-    well(select),
-    action('×2', 'Double the effect length', () => scale(2)),
+  light(cue, false);
+  cue.addEventListener('click', () => listen(!listening));
+  const caption = h('span', null, 'CUE');
+  const level = h('div', { class: 'dj-level' },
+    h('b', null, letter), h('div', { class: 'dj-channel-fader' }, fader.el, meter.el), cue, caption,
   );
+  const el = h('div', { class: 'dj-channel', 'data-channel': id, 'data-deck': id, role: 'group', 'aria-label': name }, knobs, level);
+  return {
+    el, meter,
+    showCue(show: boolean) {
+      if (!show && listening) listen(false);
+      cue.hidden = caption.hidden = !show;
+      level.classList.toggle('has-phones', show);
+    },
+  };
 }
 
-function effectTargets(mixer: DjMixer): HTMLElement {
-  const buttons = TARGETS.map((target) => {
-    const button = action(target, 'Send the beat effect to ' + target.toUpperCase(), () => {
-      mixer.setBeatFxTarget(target);
-      for (const other of buttons) light(other, other === button);
-    });
-    light(button, target === 'master');
-    return button;
-  });
-  return h('div', { class: 'dj-targets', role: 'group', 'aria-label': 'Beat effect target' }, ...buttons);
-}
-
-function effects(mixer: DjMixer, phones: HTMLSelectElement, change: (partial: Partial<MixerSettings>) => void) {
-  const color = choice('Color effect', COLOR_FX, 0, (index) => change({ colorFx: COLOR_FX[index] }));
-  const beat = choice('Beat effect', BEAT_FX, 0, (index) => change({ beatFx: BEAT_FX[index] }));
-  const length = (beats: number) => change({ beatFxBeats: beats });
-  const beats = choice('Beat effect length in beats', FX_BEATS.map(beatText), FX_BEATS.indexOf(1), (index) => length(FX_BEATS[index]));
-  const depth = knob('DEPTH', 'Beat effect depth', (value) => change({ beatFxDepth: value }));
+function settings(phones: HTMLSelectElement, change: (partial: Partial<MixerSettings>) => void) {
+  const color = choice('Filter knob effect', COLOR_FX, 0, (index) => change({ colorFx: COLOR_FX[index] }));
   const mix = knob('MIX', 'Headphones mix from cue to master', (value) => change({ phonesMix: value }));
   const level = knob('LEVEL', 'Headphones level', (value) => change({ phonesLevel: value }));
-  const power = roundLegend('ON', 'Turn the beat effect on or off');
-  power.classList.add('dj-fx-on');
-  latch(power, (on) => mixer.setBeatFxOn(on));
-  const el = h('div', { class: 'dj-effects' },
-    h('div', { class: 'dj-caption' }, 'COLOR FX'), well(color),
-    h('div', { class: 'dj-caption' }, 'BEAT FX'), well(beat),
-    effectTime(beats, length), effectTargets(mixer),
-    h('div', { class: 'dj-pair' }, depth.el, power),
-    h('div', { class: 'dj-caption' }, icon('headphones')),
-    h('div', { class: 'dj-pair' }, mix.el, level.el),
-    well(phones),
+  const curve = pillButton('SMOOTH', 'Switch the crossfader curve between smooth and sharp');
+  light(curve, false);
+  curve.addEventListener('click', () => change({ crossfaderCurve: curve.getAttribute('aria-pressed') === 'true' ? 'smooth' : 'sharp' }));
+  const label = (text: string) => h('span', { class: 'setting-label' }, text);
+  const el = h('section', { class: 'dj-settings', 'aria-label': 'DJ deck' },
+    h('div', { class: 'menu-title' }, 'DJ DECK'),
+    h('div', { class: 'dj-phones' }, h('div', null, label('HEADPHONES'), well(phones)), mix.el, level.el),
+    h('div', { class: 'dj-setting' }, label('CROSSFADER'), curve),
+    h('div', { class: 'dj-setting' }, label('FILTER KNOB'), well(color)),
   );
-  return { el, color, beat, beats, depth, mix, level };
+  return { el, curve, color, mix, level };
 }
 
-function crossfader(mixer: DjMixer, curve: HTMLButtonElement): HTMLElement {
-  const fader = new Fader({
-    label: 'Crossfader', min: -1, max: 1, horizontal: true, defaultValue: 0,
-    format: (value) => value === 0 ? 'Centre' : (value < 0 ? 'A ' : 'B ') + percent(Math.abs(value)),
-    onInput: (value) => mixer.setCrossfader(value),
+function statusText(status: Readonly<MixStatus>, engine: DjEngine, loading: DeckId | null): string {
+  const { phase, beats } = status;
+  if (phase === 'waiting') return beats === null ? 'WAITING' : 'STARTS IN ' + Math.ceil(beats);
+  if (phase === 'mixing') {
+    if (beats === null) return 'MIXING';
+    const bars = Math.ceil(beats / 4);
+    return bars + (bars === 1 ? ' BAR LEFT' : ' BARS LEFT');
+  }
+  if (loading) return 'LOADING ' + loading.toUpperCase();
+  if (!engine.decks.a.state.loaded) return 'LOAD DECK A';
+  if (!engine.decks.b.state.loaded) return 'LOAD DECK B';
+  return 'READY';
+}
+
+function mixControls(assistant: DjAssistant, handlers: DjConsoleHandlers, change: (partial: Partial<MixerSettings>) => void) {
+  const button = roundLegend('MIX', 'Start or stop an automatic mix');
+  button.classList.add('dj-mix-button');
+  let loading: DeckId | null = null;
+  press(button, () => {
+    const wait = loading && assistant.status.phase === 'idle';
+    const message = wait ? 'Deck ' + loading!.toUpperCase() + ' is still loading.' : assistant.press();
+    if (message !== null) handlers.notify(message, false);
   });
-  return h('div', { class: 'dj-cross' }, h('b', null, 'A'), fader.el, h('b', null, 'B'), curve);
+  const ring = svg('svg', { class: 'dj-mix-ring', viewBox: '0 0 100 100', 'aria-hidden': 'true' });
+  const progress = svg('circle', { cx: 50, cy: 50, r: 47, pathLength: 1, 'stroke-dasharray': 1, 'stroke-dashoffset': 1 });
+  ring.append(progress);
+  const status = h('div', { class: 'dj-mix-status', role: 'status' });
+  const bars = h('span', { class: 'pill-well' });
+  let index = MIX_BARS.indexOf(DEFAULT_DJ_SETTINGS.mixBars);
+  const step = (direction: number) => {
+    const next = MIX_BARS[index + direction];
+    if (next) change({ mixBars: next });
+  };
+  const half = action('½', 'Halve the mix length', () => step(-1));
+  const twice = action('×2', 'Double the mix length', () => step(1));
+  const smart = ledButton('SMART', { title: 'Assist manual crossfades with tempo, bass and echo' });
+  smart.addEventListener('click', () => change({ smart: smart.getAttribute('aria-pressed') !== 'true' }));
+  const el = h('div', { class: 'dj-mix' },
+    h('div', { class: 'dj-mix-cap' }, button, ring), status,
+    h('div', { class: 'dj-mix-length' }, half, bars, twice), smart,
+  );
+  let lastProgress = 0;
+  let lastBeat: number | null = null;
+  let flashUntil = 0;
+  return {
+    el,
+    /** While a deck waits for a new song, MIX would start the old one that is still on it. */
+    setLoading(id: DeckId | null) {
+      loading = id;
+      if (!id || assistant.status.phase !== 'waiting') return;
+      assistant.press();
+      handlers.notify('MIX stopped. Deck ' + id.toUpperCase() + ' gets a new song.', false);
+    },
+    setLength(length: MixerSettings['mixBars']) {
+      index = MIX_BARS.indexOf(length);
+      half.disabled = index === 0;
+      twice.disabled = index === MIX_BARS.length - 1;
+      showText(bars, length + ' BARS');
+      assistant.setBars(length);
+    },
+    setSmart(on: boolean) {
+      light(smart, on);
+      assistant.setSmart(on);
+    },
+    render(engine: DjEngine, nowMs: number) {
+      const current = assistant.status;
+      const beat = current.phase === 'waiting' ? Math.ceil(current.beats ?? nowMs / 500) : null;
+      if (beat !== null && beat !== lastBeat) flashUntil = nowMs + 150;
+      lastBeat = beat;
+      light(button, current.phase === 'mixing' || (beat !== null && nowMs < flashUntil));
+      const fraction = current.phase === 'mixing' ? current.progress : 0;
+      if (lastProgress !== fraction) {
+        progress.setAttribute('stroke-dashoffset', String(1 - fraction));
+        lastProgress = fraction;
+      }
+      showText(status, statusText(current, engine, loading));
+    },
+  };
 }
 
-/** The mixer reports its meters. Switches and knobs keep the last setting sent by this panel. */
 export class MixerPanel {
   readonly el: HTMLElement;
-  private readonly strips: Record<DeckId, HTMLElement>;
-  private readonly cross: HTMLElement;
-  private readonly curve = pillButton('SMOOTH', 'Switch the crossfader curve between smooth and sharp');
-  private readonly controls: ReturnType<typeof effects>;
+  private readonly strips: Record<DeckId, ReturnType<typeof channel>>;
+  private readonly controls: ReturnType<typeof settings>;
+  private readonly mix: ReturnType<typeof mixControls>;
   private preferences: MixerSettings;
-  private readonly meters = { a: new Meter(), b: new Meter() };
   private readonly phones: HTMLSelectElement;
   private selected: string | null = null;
 
-  constructor(private readonly mixer: DjMixer, handlers: DjConsoleHandlers) {
+  constructor(private readonly mixer: DjMixer, handlers: DjConsoleHandlers, assistant: DjAssistant, private readonly cross: Fader) {
     this.phones = choice('Headphone output device', ['Off'], 0, () => {
       const requested = this.phones.value || null;
       // Only the host can confirm that the output actually opened.
       this.phones.value = this.selected ?? '';
       handlers.onPhonesDevice(requested);
     });
+    this.strips = { a: channel('a', mixer), b: channel('b', mixer) };
     this.setPhones([], null);
-    const strip = (id: DeckId) => channel(id, mixer, this.meters[id], (on) => {
-      mixer.setCue(id, on);
-      if (on && this.selected === null) handlers.notify('Choose a headphone output below MIX and LEVEL to hear the cue.', false);
-    });
     const { decks, ...defaults } = DEFAULT_DJ_SETTINGS;
     this.preferences = defaults;
     const change = (partial: Partial<MixerSettings>) => {
       if (this.applySettings({ ...this.preferences, ...partial })) handlers.onSettingsChanged?.();
     };
-    light(this.curve, false);
-    this.curve.addEventListener('click', () => change({ crossfaderCurve: this.preferences.crossfaderCurve === 'sharp' ? 'smooth' : 'sharp' }));
-    this.strips = { a: strip('a'), b: strip('b') };
-    this.cross = crossfader(mixer, this.curve);
-    this.controls = effects(mixer, this.phones, change);
+    this.controls = settings(this.phones, change);
+    this.mix = mixControls(assistant, handlers, change);
+    this.mix.setSmart(defaults.smart);
+    this.mix.setLength(defaults.mixBars);
     this.el = h('section', { class: 'section dj-mixer', 'aria-label': 'Mixer' },
-      this.strips.a, this.controls.el, this.strips.b, this.cross,
+      this.strips.a.el, this.mix.el, this.strips.b.el,
+      h('div', { class: 'dj-cross' }, h('b', { 'data-deck': 'a' }, 'A'), cross.el, h('b', { 'data-deck': 'b' }, 'B')),
     );
   }
 
+  get settingsPanel(): HTMLElement { return this.controls.el; }
+
   releaseFaders(id: DeckId): void {
-    releaseHolds(this.strips[id]);
-    releaseHolds(this.cross);
+    releaseHolds(this.strips[id].el);
+    releaseHolds(this.cross.el);
   }
 
   settings(): MixerSettings {
@@ -184,25 +217,15 @@ export class MixerPanel {
     const { controls, mixer } = this;
     if (next.crossfaderCurve !== previous.crossfaderCurve) {
       mixer.setCrossfaderCurve(next.crossfaderCurve);
-      this.curve.textContent = next.crossfaderCurve.toUpperCase();
-      light(this.curve, next.crossfaderCurve === 'sharp');
+      controls.curve.textContent = next.crossfaderCurve.toUpperCase();
+      light(controls.curve, next.crossfaderCurve === 'sharp');
     }
     if (next.colorFx !== previous.colorFx) {
       mixer.setColorFx(next.colorFx);
       controls.color.selectedIndex = COLOR_FX.indexOf(next.colorFx);
     }
-    if (next.beatFx !== previous.beatFx) {
-      mixer.setBeatFx(next.beatFx);
-      controls.beat.selectedIndex = BEAT_FX.indexOf(next.beatFx);
-    }
-    if (next.beatFxBeats !== previous.beatFxBeats) {
-      mixer.setBeatFxBeats(next.beatFxBeats);
-      controls.beats.selectedIndex = FX_BEATS.findIndex((beats) => beats === next.beatFxBeats);
-    }
-    if (next.beatFxDepth !== previous.beatFxDepth) {
-      mixer.setBeatFxDepth(next.beatFxDepth);
-      controls.depth.setValue(next.beatFxDepth);
-    }
+    if (next.smart !== previous.smart) this.mix.setSmart(next.smart);
+    if (next.mixBars !== previous.mixBars) this.mix.setLength(next.mixBars);
     if (next.phonesMix !== previous.phonesMix) {
       mixer.setPhonesMix(next.phonesMix);
       controls.mix.setValue(next.phonesMix);
@@ -221,11 +244,20 @@ export class MixerPanel {
       ...devices.map(({ id, label }) => h('option', { value: id }, label || id)));
     this.phones.value = this.selected ?? '';
     this.phones.title = 'Headphone output · ' + this.phones.selectedOptions[0].text;
+    for (const strip of Object.values(this.strips)) strip.showCue(this.selected !== null);
   }
 
-  update(id: DeckId): number {
+  setLoading(id: DeckId | null): void {
+    this.mix.setLoading(id);
+  }
+
+  update(engine: DjEngine, nowMs: number): void {
+    this.mix.render(engine, nowMs);
+  }
+
+  level(id: DeckId): number {
     const level = this.mixer.level(id);
-    this.meters[id].setLevel(meterScale(level));
+    this.strips[id].meter.setLevel(meterScale(level));
     return level;
   }
 }

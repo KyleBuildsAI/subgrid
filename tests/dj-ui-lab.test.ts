@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LOOP_BEATS } from '../src/dj/dj-types';
-import { LabEngine, labTrack } from '../src/dj/ui/lab-engine';
+import { LabAssistant, LabEngine, labTrack } from '../src/dj/ui/lab-engine';
 
 const grid = { bpm: 120, offset: 0.25, downbeat: 0 };
 
@@ -241,4 +241,48 @@ describe('silent DJ lab', () => {
     expect(deck.state.scratching).toBe(false);
     expect(deck.state.position).toBeCloseTo(41.5);
   });
+});
+
+it('runs the lab transition from the engine clock and hands the fader back', () => {
+  const engine = new LabEngine();
+  const move = vi.fn();
+  const assistant = new LabAssistant(engine, move);
+  assistant.setBars(4);
+  expect(assistant.press()).toBeTruthy();
+  engine.decks.a.load({ duration: 90 }, grid);
+  engine.decks.b.load({ duration: 90 }, grid);
+  engine.decks.a.play();
+  engine.update(20);
+  expect(assistant.press()).toBeNull();
+  expect(assistant.status.phase).toBe('waiting');
+  engine.update(20 + assistant.status.beats! * 500 + 4000);
+  assistant.update();
+  expect(assistant.status).toMatchObject({ phase: 'mixing', progress: 0.5, beats: 8 });
+  expect(move).toHaveBeenLastCalledWith(0);
+  assistant.crossfaderMoved(0.25);
+  move.mockClear();
+  engine.update(engine.timeMs + 10000);
+  assistant.update();
+  expect(assistant.status.phase).toBe('idle');
+  expect(move).not.toHaveBeenCalled();
+});
+
+it('stages a half mix on the lab clock and completes the handover', () => {
+  const engine = new LabEngine();
+  engine.players.a.load({ duration: 90 }, grid);
+  engine.players.b.load({ duration: 90 }, grid);
+  engine.players.a.play();
+  const assistant = new LabAssistant(engine, (value) => engine.mixer.setCrossfader(value));
+  expect(assistant.press()).toBeNull();
+  assistant.stageMiddle();
+  expect(assistant.status).toMatchObject({ phase: 'mixing', progress: 0.5, beats: 32 });
+  expect(engine.mixer.cross).toBe(0);
+  expect(engine.decks.b.state.playing).toBe(true);
+  engine.update(16000);
+  assistant.update();
+  engine.update(16020);
+  expect(engine.mixer.cross).toBe(1);
+  expect(engine.decks.a.state.playing).toBe(false);
+  expect(engine.leading).toBe('b');
+  expect(assistant.status.phase).toBe('idle');
 });

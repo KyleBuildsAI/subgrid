@@ -6,7 +6,7 @@ const script = '../scripts/dj-shots.mjs';
 describe('DJ pictures', () => {
   it('rejects two identical stale frames and crops the stamp off the first fresh one', async () => {
     const { freshPicture } = await import(script);
-    const rect = { x: 0, y: 0, width: 624, height: 624 };
+    const rect = { x: 0, y: 0, width: 592, height: 592 };
     const area = { ...rect, height: rect.height + 4 };
     const frame = (shade: number) => {
       const pixels = new Uint8Array(area.width * area.height * 4);

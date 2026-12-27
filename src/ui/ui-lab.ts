@@ -20,7 +20,7 @@ import { createFrame } from '../viz/frame';
 import { PALETTES } from '../viz/palette';
 import { installDefs, ledButton, miniButton, pillButton, pillWell, PlayButton, roundButton, setPressed, windowButtons, type WindowButtons } from './controls';
 import { h, type Child } from './dom';
-import { Hud } from './hud';
+import { Hud, wireOutputBar } from './hud';
 import { icon } from './icons';
 import { Knob } from './knob';
 import { PresetPanel } from './preset-panel';
@@ -34,7 +34,7 @@ import { VisualsMenu } from './visuals-menu';
  * state=scene|preset|off|locked|long|warming|empty|list|failed|menu-flow|menu-calm|menu-wild|stage|ratings|settings.
  * Query: view=window (the whole operator window, default), view=specimen (every button-like
  * control in every state beside the knobs, in sheets of one window each) or view=output (the
- * output window's bar); theme=acid|ice|magma|uv; entries=<count>; bare=1 hides the lab's own box;
+ * output window, info=1 shows its overlays); theme=acid|ice|magma|uv; entries=<count>; bare=1 hides the lab's own box;
  * anim=1 runs a moving canvas behind the interface, like the visuals do.
  */
 
@@ -139,16 +139,34 @@ function labQueue(refs: OperatorRefs) {
       view.updateRating(id, rating);
     },
   });
-  const state = { rateSongs: false, artistNames: true };
+  const state = { rateSongs: false, artistNames: true, infoOnStage: true, infoInOutput: false };
   const render = () => {
+    refs.app.classList.toggle('stage-info', state.infoOnStage);
     view.render(rows.map((row, index) => ({
       ...row, artist: state.artistNames ? row.artist : '', rating: state.rateSongs ? ratings[index] : undefined,
     })), 1, 2);
     refs.hud.setTrack({ number: 1, title: rows[0].title, artist: state.artistNames ? rows[0].artist : '', bpm: 174 });
   };
+  let output: Window | null = null;
+  const sendInfo = () => output?.postMessage({ infoInOutput: state.infoInOutput }, location.origin);
+  window.addEventListener('message', (event) => {
+    if (event.source === output && event.origin === location.origin && event.data === 'lab-output-ready') sendInfo();
+  });
+  refs.outputButton.addEventListener('click', () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', 'output');
+    url.searchParams.set('info', state.infoInOutput ? '1' : '0');
+    output = window.open(url, 'lab-output');
+    refs.outputButton.classList.toggle('is-on', !!output);
+    if (!output) {
+      refs.toast.textContent = 'Allow pop-ups to open the output preview.';
+      refs.toast.classList.add('is-visible');
+    }
+  });
   refs.settings.setVersion(version);
   refs.settings.bind(state, (name, on) => {
     state[name] = on;
+    if (name === 'infoInOutput') sendInfo();
     render();
   });
   return (edit: boolean) => {
@@ -190,7 +208,14 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
   }
 
   for (const swatch of refs.swatches) swatch.addEventListener('click', () => lab.setTheme(swatch.dataset.palette ?? 'acid'));
-  refs.outputButton.addEventListener('click', () => refs.outputButton.classList.toggle('is-on'));
+  const toggleStage = () => refs.app.classList.toggle('is-stage');
+  refs.stageButton.addEventListener('click', toggleStage);
+  refs.stage.addEventListener('dblclick', toggleStage);
+  window.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.target instanceof HTMLInputElement) return;
+    if (event.key === 'Escape') refs.app.classList.remove('is-stage');
+    else if (event.key.toLowerCase() === 'f') toggleStage();
+  });
   refs.syncInput.addEventListener('input', () => {
     refs.syncOutput.textContent = `${refs.syncInput.value} ms`;
   });
@@ -249,6 +274,7 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
     current = index;
     lab.picks.push(entry.id);
     display.current(entry.id, entry.name, index + 1, entries.length);
+    if (refs.app.classList.contains('is-stage')) refs.hud.showName(entry.name);
     panel.setCurrent(entry.id);
     refs.readoutExtra.replaceChildren();
     if (entry.family !== 'scene') refs.readoutExtra.append(h('i', null, '/'), 'MESH ', h('b', null, '96×54'));
@@ -622,16 +648,26 @@ function buildSpecimenView(root: HTMLElement, lab: LabHandle): void {
 }
 
 /** The output window's bar over a stage, as output.ts builds it (that window needs a GPU and the operator link to run). */
-function buildOutputView(root: HTMLElement): void {
+function buildOutputView(root: HTMLElement, info: boolean): void {
   installDefs();
-  const hud = new Hud({ chip: false });
+  const hud = new Hud({ chip: true });
   hud.setVisual('builtin:ice-tunnel', 'Ice Tunnel');
   hud.setTrack({ number: 1, title: 'Lab track one', artist: 'Interface Lab', bpm: 174 });
   hud.setFx(true, false);
   const stage = h('section', { class: 'stage lab-output-stage' }, hud.el);
   const fullscreenButton = h('button', { class: 'pill small', type: 'button' }, icon('stage'), 'Fullscreen');
   const bar = h('div', { class: 'output-bar' }, h('span', null, 'SUBGRID OUTPUT · DOUBLE-CLICK = FULLSCREEN'), h('div', { class: 'actions' }, fullscreenButton, windowButtons().el));
-  root.replaceChildren(h('div', { class: 'output is-awake' }, stage, bar));
+  hud.update({ ...createFrame(), playing: true, hasGrid: true, bpm: 174, bar: 41 });
+  const shell = h('div', { class: 'output' }, stage, bar);
+  shell.classList.toggle('output-info', info);
+  root.replaceChildren(shell);
+  wireOutputBar(shell);
+  window.addEventListener('message', (event) => {
+    if (event.source === window.opener && event.origin === location.origin && typeof event.data?.infoInOutput === 'boolean') {
+      shell.classList.toggle('output-info', event.data.infoInOutput);
+    }
+  });
+  window.opener?.postMessage('lab-output-ready', location.origin);
 }
 
 function buildLabBox(lab: LabHandle): HTMLElement {
@@ -729,7 +765,7 @@ function startLab(root: HTMLElement): void {
   if (params.get('view') === 'specimen') {
     buildSpecimenView(root, lab);
   } else if (params.get('view') === 'output') {
-    buildOutputView(root);
+    buildOutputView(root, params.get('info') === '1');
   } else {
     buildWindowView(root, lab, entries, failures);
     const example = lab.examples.find((name) => name === params.get('state')) ?? 'scene';

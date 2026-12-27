@@ -1,20 +1,28 @@
-import type { DjDeck } from '../dj-types';
+import type { DjDeck, Touch } from '../dj-types';
 
 // The wheel and strip move one platter. Only the last hand releases it.
-const hands = new WeakMap<DjDeck, number>();
+const hands = new WeakMap<DjDeck, Record<Touch, number>>();
 
-export function holdScratch(deck: DjDeck): () => void {
-  const count = hands.get(deck) ?? 0;
-  if (!count) deck.scratchStart();
-  hands.set(deck, count + 1);
+export function holdScratch(deck: DjDeck, touch: Touch = 'ring'): () => void {
+  const counts = hands.get(deck) ?? { ring: 0, lip: 0 };
+  hands.set(deck, counts);
+  if (!counts.ring && (touch === 'ring' || !counts.lip)) deck.scratchStart(touch);
+  counts[touch]++;
   return () => {
-    const remaining = (hands.get(deck) ?? 1) - 1;
-    if (remaining) hands.set(deck, remaining);
-    else {
+    counts[touch]--;
+    if (!counts.ring && !counts.lip) {
       hands.delete(deck);
       deck.scratchEnd();
+    } else if (touch === 'ring' && !counts.ring) {
+      deck.scratchEnd();
+      deck.scratchStart('lip');
     }
   };
+}
+
+export function moveScratch(deck: DjDeck, touch: Touch, seconds: number, elapsed?: number): void {
+  if (touch === 'lip' && hands.get(deck)?.ring) return;
+  deck.scratchBy(seconds, elapsed);
 }
 
 // A detached capture target can lose its pointer without receiving lostpointercapture.

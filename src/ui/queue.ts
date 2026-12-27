@@ -31,6 +31,67 @@ export interface QueueHandlers {
   position?(): number;
 }
 
+type WheelStep = Pick<WheelEvent, 'deltaMode' | 'deltaX' | 'deltaY' | 'shiftKey' | 'ctrlKey'> & { wheelDeltaY?: number };
+
+/** A wheel reports three lines or about 100 pixels per notch. Prefer its tick count when available. */
+export function queueWheel(event: WheelStep, height: number, current: number, pending: number, limit: number, reduced: boolean) {
+  if (event.shiftKey || event.ctrlKey || event.deltaX || !event.deltaY) return null;
+  const lines = event.deltaMode === 1;
+  const pages = event.deltaMode === 2;
+  const ticks = Math.abs(event.wheelDeltaY ?? 0) / 120;
+  const steps = Math.abs(event.deltaY) / (pages ? 1 : lines ? 3 : 100);
+  const notches = ticks >= 1 && Number.isInteger(ticks) ? ticks : steps >= 1 ? Math.round(steps) : 0;
+  const distance = notches ? notches * height : Math.min(steps * height, Math.abs(event.deltaY) * (lines ? 16 : 1));
+  const target = (notches ? pending : current) + Math.sign(event.deltaY) * distance;
+  return { target: Math.max(0, Math.min(limit, target)), glide: !!notches && !reduced };
+}
+
+const GLIDE_MS = 120;
+
+function wireQueueWheel(list: HTMLElement): void {
+  let frame = 0;
+  let target = 0;
+  let lastScroll = 0;
+  // Some displays round scrollTop to whole pixels. Keep the fraction for the next small step.
+  let remainder = 0;
+  const stop = () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    remainder = 0;
+  };
+  list.addEventListener('pointerdown', stop);
+  list.addEventListener('keydown', stop);
+  list.addEventListener('wheel', (event) => {
+    const current = list.scrollTop;
+    if (current !== lastScroll) stop();
+    const height = list.querySelector<HTMLElement>('.track')?.offsetHeight ?? 0;
+    const step = queueWheel(event, height, current + remainder, frame ? target : current,
+      list.scrollHeight - list.clientHeight, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    stop();
+    if (!step) return;
+    event.preventDefault();
+    target = step.target;
+    if (!step.glide || target === current) {
+      list.scrollTop = target;
+      lastScroll = list.scrollTop;
+      remainder = target - lastScroll;
+      return;
+    }
+    lastScroll = current;
+    const start = performance.now();
+    const move = (now: number) => {
+      frame = 0;
+      // Let a scrollbar drag, a key or the newly playing song take over immediately.
+      if (list.scrollTop !== lastScroll) return;
+      const progress = Math.max(0, Math.min(1, (now - start) / GLIDE_MS));
+      list.scrollTop = current + (target - current) * (1 - (1 - progress) ** 3);
+      lastScroll = list.scrollTop;
+      if (progress < 1) frame = requestAnimationFrame(move);
+    };
+    frame = requestAnimationFrame(move);
+  }, { passive: false });
+}
+
 const NOTE_LIMIT = 500;
 
 class RatingControls {
@@ -239,7 +300,9 @@ export class QueueView {
     private readonly list: HTMLElement,
     private readonly count: HTMLElement,
     private readonly handlers: QueueHandlers,
-  ) {}
+  ) {
+    wireQueueWheel(list);
+  }
 
   updateRating(id: number, rating: Rating): void {
     this.tracks.get(id)?.updateRating(rating, id === this.activeId);

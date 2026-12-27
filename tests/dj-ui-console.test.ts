@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MixStatus } from '../src/dj/dj-types';
 import { DjConsole } from '../src/dj/ui/dj-console';
 import { DjWaves } from '../src/dj/ui/dj-waves';
 import { LabEngine } from '../src/dj/ui/lab-engine';
@@ -9,6 +10,8 @@ class Part extends EventTarget {
   attributes = new Map<string, string>();
   className = '';
   disabled = false;
+  hidden = false;
+  textContent = '';
   style = { setProperty() {} };
   selectedIndex = 0;
   pointer: number | null = null;
@@ -25,7 +28,10 @@ class Part extends EventTarget {
   append(...parts: Part[]) { this.children.push(...parts); }
   replaceChild(child: Part, previous: Part) { this.children[this.children.indexOf(previous)] = child; }
   replaceChildren(...parts: Part[]) { this.children = parts; }
-  setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+  setAttribute(name: string, value: string) {
+    if (name === 'class') this.className = value;
+    this.attributes.set(name, value);
+  }
   getAttribute(name: string) { return this.attributes.get(name); }
   contains(target: Part): boolean { return this === target || this.children.some((child) => child.contains(target)); }
   find(name: string): Part[] {
@@ -36,13 +42,16 @@ class Part extends EventTarget {
   animation = { pause() {}, currentTime: 0 };
   animate() { return this.animation; }
   removeAttribute(name: string) { this.attributes.delete(name); }
-  getBoundingClientRect() { return { left: 0, top: 0, width: 288, height: 288 }; }
+  getBoundingClientRect() {
+    const size = this.className.includes('dj-wheel') ? 272 : 288;
+    return { left: 0, top: 0, width: size, height: size };
+  }
   focus() {}
   setPointerCapture(id: number) { this.pointer = id; }
   hasPointerCapture(id: number) { return this.pointer === id; }
   releasePointerCapture() { this.pointer = null; }
   send(type: string, fields = {}) {
-    const event = Object.assign(new Event(type, { cancelable: true }), { button: 0, pointerId: 1, clientX: 180, clientY: 144 }, fields);
+    const event = Object.assign(new Event(type, { cancelable: true }), { button: 0, pointerId: 1, clientX: this.className.includes('dj-wheel') ? 214 : 180, clientY: 144 }, fields);
     vi.spyOn(event, 'stopPropagation');
     this.dispatchEvent(event);
     return event;
@@ -59,12 +68,22 @@ function setup() {
   engine.update(20);
   const changed = vi.fn();
   const cuesChanged = vi.fn();
+  const status: MixStatus = { phase: 'idle', from: null, to: null, beats: null, progress: 0 };
+  const assistant = { status, press: vi.fn<() => string | null>(() => null), update: vi.fn(), release: vi.fn(),
+    crossfaderMoved: vi.fn(), setSmart: vi.fn(), setBars: vi.fn() };
+  let move!: (value: number) => void;
+  const notify = vi.fn();
   const view = new DjConsole(engine, {
-    onLoadRequest: vi.fn(), onDropTrack: vi.fn(), notify: vi.fn(), onHotCuesChanged: cuesChanged,
+    onLoadRequest: vi.fn(), onDropTrack: vi.fn(), notify, onHotCuesChanged: cuesChanged,
     onPhonesDevice: vi.fn(), onSettingsChanged: changed,
+  }, (moveCrossfader) => {
+    move = moveCrossfader;
+    return assistant;
   });
   const root = view.el as unknown as Part;
-  return { engine, view, changed, cuesChanged, find: (name: string, index = 0) => root.find(name)[index] };
+  const settings = view.settingsPanel as unknown as Part;
+  return { engine, view, changed, cuesChanged, assistant, move, notify, root, settings,
+    find: (name: string, index = 0) => [...root.find(name), ...settings.find(name)][index] };
 }
 
 describe('DJ console', () => {
@@ -237,7 +256,7 @@ describe('DJ console', () => {
     engine.update(60);
     view.update(60);
     view.update(61);
-    expect(cuesChanged).toHaveBeenCalledExactlyOnceWith('a');
+    expect(cuesChanged).toHaveBeenCalledExactlyOnceWith('a', [1]);
     expect(deck.state.hotCues[1]).toBe(0);
     pad.send('keydown', { key: 'Delete' });
     expect(cuesChanged).toHaveBeenCalledTimes(1);
@@ -356,57 +375,215 @@ describe('DJ console', () => {
     expect(cue).toHaveBeenCalledTimes(1);
   });
 
-  it.each([0, 120])('settles the rim once after %i ms and leaves the other deck held', (delay) => {
-    vi.useFakeTimers();
-    try {
-      Object.assign(window, { setTimeout, clearTimeout });
-      const { engine, view, find } = setup();
-      const nudge = vi.spyOn(engine.decks.a, 'nudge');
-      const other = vi.spyOn(engine.decks.b, 'scratchEnd');
-      const wheel = find('dj-wheel');
-      const second = find('dj-wheel', 1);
-      second.send('pointerdown', { pointerId: 2 });
-      wheel.send('pointerdown', { clientX: 280 });
-      wheel.send('pointermove', { clientX: 280, clientY: 170 });
-      expect(nudge.mock.calls[0][0]).toBeGreaterThan(0);
-      vi.advanceTimersByTime(delay);
-      expect(nudge).toHaveBeenCalledTimes(delay ? 2 : 1);
-      view.setTrack('a', null);
-      expect(nudge).toHaveBeenLastCalledWith(0);
-      expect(wheel.pointer).toBeNull();
-      wheel.send('pointerup');
-      vi.advanceTimersByTime(120);
-      expect(nudge).toHaveBeenCalledTimes(2);
-      expect(other).not.toHaveBeenCalled();
-      second.send('pointerup', { pointerId: 2 });
-      expect(other).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+  it('bends softly on the lip, lets go once and leaves the other deck held', () => {
+    const { engine, view, find } = setup();
+    const deck = engine.decks.a;
+    const start = vi.spyOn(deck, 'scratchStart');
+    const move = vi.spyOn(deck, 'scratchBy');
+    const end = vi.spyOn(deck, 'scratchEnd');
+    const other = vi.spyOn(engine.decks.b, 'scratchEnd');
+    const wheel = find('dj-wheel');
+    const second = find('dj-wheel', 1);
+    second.send('pointerdown', { pointerId: 2 });
+    wheel.send('pointerdown', { clientX: 265 });
+    expect(start).toHaveBeenLastCalledWith('lip');
+    wheel.send('pointermove', { clientX: 265, clientY: 170 });
+    expect(move.mock.calls[0][0]).toBeGreaterThan(0);
+    view.setTrack('a', null);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(wheel.pointer).toBeNull();
+    wheel.send('pointerup');
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+    second.send('pointerup', { pointerId: 2 });
+    expect(other).toHaveBeenCalledTimes(1);
   });
 
   it('restores partial settings silently and reports only owner changes, even before an engine report', () => {
-    const { engine, view, find, changed } = setup();
-    view.applySettings({ decks: { b: { tempoRange: 1 } }, crossfaderCurve: 'sharp', beatFx: 'roll', beatFxBeats: 2, phonesMix: 0.1 });
-    view.applySettings({ decks: { b: { quantize: true } }, phonesLevel: 0.8, beatFxDepth: 0.2, colorFx: 'space' });
+    const { engine, view, find, changed, assistant } = setup();
+    view.applySettings({ decks: { b: { tempoRange: 1, fxBeats: 2 } }, crossfaderCurve: 'sharp', smart: false, mixBars: 8, phonesMix: 0.1 });
+    view.applySettings({ decks: { b: { quantize: false } }, phonesLevel: 0.8, colorFx: 'space' });
     expect(changed).not.toHaveBeenCalled();
     engine.update(40);
-    expect(engine.decks.b.state).toMatchObject({ tempoRange: 1, quantize: true });
-    expect(engine.mixer).toMatchObject({ curve: 'sharp', colorFx: 'space', beatFx: 'roll', beats: 2, depth: 0.2, mix: 0.1, levelPhones: 0.8 });
-    expect(find('Beat effect').selectedIndex).toBe(6);
+    expect(engine.decks.b.state).toMatchObject({ tempoRange: 1, quantize: false });
+    expect(engine.mixer).toMatchObject({ curve: 'sharp', colorFx: 'space', channels: { b: { fxBeats: 2 } }, mix: 0.1, levelPhones: 0.8 });
+    expect(assistant.setSmart).toHaveBeenLastCalledWith(false);
+    expect(assistant.setBars).toHaveBeenLastCalledWith(8);
+    expect(find('Deck B effect length in beats').selectedIndex).toBe(5);
     expect(find('Headphones level').getAttribute('aria-valuenow')).toBe('0.80');
     const snapshot = view.settings();
     snapshot.decks.b.tempoRange = 0.06;
     expect(view.settings().decks.b.tempoRange).toBe(1);
     vi.spyOn(engine.decks.a, 'setKeyLock').mockImplementation(() => {});
     find('Lock the key when changing tempo').send('click');
-    expect(view.settings().decks.a.keyLock).toBe(true);
+    expect(view.settings().decks.a.keyLock).toBe(false);
     find('Switch the crossfader curve between smooth and sharp').send('click');
-    find('Double the effect length').send('click');
+    find('Double the mix length').send('click');
     find('Headphones level').send('keydown', { key: 'ArrowUp' });
-    find('dj-fx-on').send('click');
-    expect(view.settings()).toMatchObject({ crossfaderCurve: 'smooth', beatFxBeats: 4 });
+    find('Deck A echo').send('keydown', { key: 'ArrowUp' });
+    expect(view.settings()).toMatchObject({ crossfaderCurve: 'smooth', mixBars: 16 });
     expect(view.settings().phonesLevel).toBeCloseTo(0.825);
     expect(changed).toHaveBeenCalledTimes(4);
+  });
+
+  it('separates automatic motion from the hand and shows the live countdown', () => {
+    const { engine, assistant, move, find, view, notify } = setup();
+    assistant.press.mockReturnValueOnce('Load another track');
+    find('dj-mix-button').send('click');
+    expect(notify).toHaveBeenCalledWith('Load another track', expect.any(Boolean));
+    Object.assign(assistant.status, { phase: 'waiting', beats: 8.7 });
+    view.update(40);
+    expect(find('dj-mix-status').textContent).toBe('STARTS IN 9');
+    Object.assign(assistant.status, { phase: 'mixing', beats: 47.1, progress: 0.25 });
+    view.update(60);
+    expect(assistant.update).toHaveBeenCalledTimes(2);
+    expect(find('dj-mix-status').textContent).toBe('12 BARS LEFT');
+    move(-0.5);
+    expect(engine.mixer.cross).toBe(-0.5);
+    expect(find('Crossfader').getAttribute('aria-valuenow')).toBe('-0.5');
+    expect(assistant.crossfaderMoved).not.toHaveBeenCalled();
+    find('Crossfader').send('keydown', { key: 'ArrowRight' });
+    expect(assistant.crossfaderMoved).toHaveBeenCalledExactlyOnceWith(-0.48);
+    expect(engine.mixer.cross).toBe(-0.48);
+  });
+
+  it('limits mix length, routes independent effects and resets a dial without saving amounts', () => {
+    const { engine, view, find, changed, root } = setup();
+    expect(root.find('dj-pad')).toHaveLength(8);
+    expect(view.settings()).toMatchObject({ smart: true, mixBars: 16, decks: { a: { keyLock: true, quantize: true, fxBeats: 0.5 } } });
+    for (let index = 0; index < 4; index++) find('Halve the mix length').send('click');
+    expect(view.settings().mixBars).toBe(4);
+    expect(find('Halve the mix length').disabled).toBe(true);
+    for (let index = 0; index < 4; index++) find('Double the mix length').send('click');
+    expect(view.settings().mixBars).toBe(32);
+    expect(find('Double the mix length').disabled).toBe(true);
+    const beats = find('Deck B effect length in beats');
+    beats.selectedIndex = 3;
+    beats.send('change');
+    expect(engine.mixer.channels.b.fxBeats).toBe(0.75);
+    expect(view.settings().decks.a.fxBeats).toBe(0.5);
+    changed.mockClear();
+    for (const effect of ['echo', 'reverb', 'flanger', 'roll']) {
+      const dial = find('Deck B ' + effect);
+      expect(dial.getAttribute('aria-valuetext')).toBe('OFF');
+      dial.send('keydown', { key: 'ArrowUp' });
+      expect(dial.getAttribute('aria-valuetext')).toBe(effect === 'roll' ? '1' : '3%');
+    }
+    expect(Object.values(engine.mixer.channels.b.fx)).toEqual([0.025, 0.025, 0.025, 0.025]);
+    expect(Object.values(engine.mixer.channels.a.fx)).toEqual([0, 0, 0, 0]);
+    const roll = find('Deck B roll');
+    for (let index = 0; index < 40; index++) roll.send('keydown', { key: 'ArrowUp' });
+    expect(roll.getAttribute('aria-valuetext')).toBe('1/16');
+    roll.find('knob-dial')[0].send('dblclick');
+    expect(engine.mixer.channels.b.fx.roll).toBe(0);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('keeps device controls in settings and shows cue buttons only on a confirmed output', () => {
+    const { view, root, settings, find } = setup();
+    const label = 'Headphone output device';
+    expect(root.find(label)).toHaveLength(0);
+    expect(settings.find(label)).toHaveLength(1);
+    const cue = find('Listen to channel b in the headphones');
+    expect(cue.hidden).toBe(true);
+    view.setPhones([{ id: 'phones', label: 'Phones' }], 'phones');
+    expect(cue.hidden).toBe(false);
+    view.setPhones([], 'phones');
+    expect(cue.hidden).toBe(true);
+  });
+
+  it('blinks only the warning deck and reads each waveform colour from its strip', () => {
+    const { engine, view, find } = setup();
+    const style = vi.fn((part: Part) => ({ getPropertyValue: () => part.getAttribute('data-deck') === 'b' ? '74,168,255' : '157,255,30' }));
+    vi.stubGlobal('getComputedStyle', style);
+    const waves = new DjWaves(engine);
+    const strips = (waves.el as unknown as Part).find('dj-wave');
+    waves.setTrack('a', track);
+    waves.setTrack('b', track);
+    engine.decks.b.seek(85);
+    engine.decks.b.play();
+    const frame = (time: number) => {
+      engine.update(time);
+      view.update(time);
+      waves.update(time);
+    };
+    frame(40);
+    expect(style.mock.calls.map(([part]) => part.getAttribute('data-deck'))).toEqual(['a', 'b']);
+    frame(641);
+    expect(find('dj-wheel', 1).className).toContain('is-dark');
+    expect(strips[1].find('dj-wave-overview')[0].className).toContain('is-dark');
+    expect(strips[1].find('dj-wave-detail')[0].className).not.toContain('is-dark');
+    expect(strips[0].find('dj-wave-overview')[0].className).not.toContain('is-dark');
+    engine.decks.b.pause();
+    frame(665);
+    expect(find('dj-wheel', 1).className).not.toContain('is-dark');
+    expect(strips[1].find('dj-wave-overview')[0].className).not.toContain('is-dark');
+    expect(style).toHaveBeenCalledTimes(2);
+    waves.markDirty();
+    expect(style).toHaveBeenCalledTimes(4);
+  });
+
+  it('lights the waiting cap on beats and shows the progress around it when mixing', () => {
+    const { assistant, find, view, engine } = setup();
+    const button = find('dj-mix-button');
+    const ring = find('dj-mix-ring').children[0];
+    expect(find('dj-mix-status').textContent).toBe('READY');
+    Object.assign(assistant.status, { phase: 'waiting', beats: 9 });
+    view.update(40);
+    expect(button.className).toContain('is-on');
+    view.update(240);
+    expect(button.className).not.toContain('is-on');
+    assistant.status.beats = 8;
+    view.update(540);
+    expect(button.className).toContain('is-on');
+    Object.assign(assistant.status, { phase: 'mixing', progress: 0.25, beats: null });
+    view.update(850);
+    expect(button.className).toContain('is-on');
+    expect(ring.getAttribute('stroke-dashoffset')).toBe('0.75');
+    engine.decks.b.unload();
+    engine.update(900);
+    assistant.status.phase = 'idle';
+    view.update(900);
+    expect(ring.getAttribute('stroke-dashoffset')).toBe('1');
+    expect(find('dj-mix-status').textContent).toBe('LOAD DECK B');
+    view.setLoading('b', 'Arrival');
+    expect(find('dj-hub-load', 1).lastElementChild?.textContent).toBe('LOADING');
+    view.setLoading('b', null);
+    expect(find('dj-hub-load', 1).lastElementChild?.textContent).toBe('LOAD');
+  });
+
+  it('never mixes into the old song of a deck that is getting a new one', () => {
+    const { assistant, find, view, notify, engine } = setup();
+    const mix = find('dj-mix-button');
+    view.setLoading('b', 'Arrival');
+    engine.update(30);
+    view.update(30);
+    expect(find('dj-mix-status').textContent).toBe('LOADING B');
+    mix.send('click');
+    expect(assistant.press).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenLastCalledWith('Deck B is still loading.', false);
+    view.setLoading('b', null);
+    mix.send('click');
+    expect(assistant.press).toHaveBeenCalledTimes(1);
+    assistant.status.phase = 'waiting';
+    view.setLoading('a', 'Other');
+    expect(assistant.press).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith('MIX stopped. Deck A gets a new song.', false);
+  });
+
+  it('keeps the old transport alive while loading, then restores the latest title', () => {
+    const { engine, view, find } = setup();
+    view.setTrack('a', track);
+    view.setLoading('a', 'Next');
+    const panel = find('dj-deck');
+    expect(panel.getAttribute('aria-busy')).toBe('true');
+    expect(find('dj-title').children.map((child) => child.textContent)).toEqual(['Next', 'LOADING']);
+    find('play').send('click');
+    engine.update(40);
+    view.update(40);
+    expect(engine.decks.a.state.playing).toBe(true);
+    view.setLoading('a', null);
+    expect(panel.getAttribute('aria-busy')).toBe('false');
+    expect(find('dj-title').children[0].textContent).toBe('Track');
   });
 });

@@ -3,16 +3,16 @@ import type { ColorFx } from './dj-types';
 const endpoints = new WeakMap<AudioParam, { time: number; value: number }>();
 
 /** End exactly on zero or unity, including when the knob reverses during a ramp. */
-export function ramp(param: AudioParam, value: number, now: number): void {
+export function ramp(param: AudioParam, value: number, now: number, duration = 0.006): void {
   let end = endpoints.get(param);
   if (!end) {
     end = { time: now, value: param.value };
     endpoints.set(param, end);
   }
-  // A ramp starts at the last event. After idle, put a new anchor here so it gets all six ms.
+  // A ramp starts at the last event. After idle, put a new anchor here so it gets the full ramp.
   if (now < end.time) param.cancelAndHoldAtTime(now);
   else param.setValueAtTime(end.value, now);
-  end.time = now + 0.006;
+  end.time = now + duration;
   end.value = value;
   param.linearRampToValueAtTime(value, end.time);
 }
@@ -44,7 +44,7 @@ export class EffectPath {
   /** Lets a long tail die away after the send has closed. */
   release?: (now: number) => void;
 
-  constructor(private readonly context: AudioContext, input: GainNode, output: GainNode,
+  constructor(private readonly context: AudioContext, private readonly input: GainNode, output: GainNode,
     build: (path: EffectPath) => EffectPath['update']) {
     this.send = this.keep(context.createGain());
     this.wet = this.keep(context.createGain());
@@ -109,6 +109,7 @@ export class EffectPath {
   }
 
   dispose(): void {
+    this.input.disconnect(this.send);
     this.processor?.port.postMessage(null);
     for (const source of this.sources) source.stop();
     for (const node of this.nodes) node.disconnect();

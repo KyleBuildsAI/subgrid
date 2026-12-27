@@ -18,12 +18,19 @@ const SESSION = {
 };
 
 describe('sanitizeState', () => {
+  it('restores each overlay independently and rejects non-boolean values', () => {
+    expect(sanitizeState({ infoOnStage: false, infoInOutput: true })).toMatchObject({ infoOnStage: false, infoInOutput: true });
+    expect(sanitizeState({ infoOnStage: 0, infoInOutput: 'true' })).toMatchObject({ infoOnStage: true, infoInOutput: false });
+  });
+
   it('keeps the deck and visual from beta.3, drops the old fields and starts the new AUTO unlocked', () => {
     const state = sanitizeState(BETA_3);
     expect(state).toEqual({
       ...SESSION,
       rateSongs: false,
       artistNames: true,
+      infoOnStage: true,
+      infoInOutput: false,
       folders: [null, null],
       hotCues: {},
       phonesDevice: null,

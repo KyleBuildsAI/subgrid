@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Hud } from '../src/ui/hud';
+import { Hud, wireOutputBar } from '../src/ui/hud';
 
 /** The few element parts the overlay touches. */
 class Part {
@@ -22,6 +22,27 @@ class Part {
     return null;
   }
 }
+
+it('keeps the output bar asleep until movement and resets its two-second timer', () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+    const shell = new Part();
+    wireOutputBar(shell as unknown as HTMLElement);
+    expect(shell.classes.has('is-awake')).toBe(false);
+    window.dispatchEvent(new Event('mousemove'));
+    expect(shell.classes.has('is-awake')).toBe(true);
+    vi.advanceTimersByTime(1500);
+    window.dispatchEvent(new Event('mousemove'));
+    vi.advanceTimersByTime(1999);
+    expect(shell.classes.has('is-awake')).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(shell.classes.has('is-awake')).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('the LED row', () => {
   beforeEach(() => {
