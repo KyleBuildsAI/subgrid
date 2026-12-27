@@ -32,6 +32,7 @@ describe('sanitizeState', () => {
       infoOnStage: true,
       infoInOutput: false,
       folders: [null, null],
+      avOffsetsByDevice: {},
       hotCues: {},
       phonesDevice: null,
       dj: null,

@@ -6,6 +6,8 @@ import type { LiveSnippet } from './clock-check';
 export const MAX_ANALYSIS_SECONDS = 30 * 60;
 
 let worker: Worker | null = null;
+// The reference is queued before its lookup on the same worker port.
+let clockKey: string | undefined;
 let nextId = 1;
 const pending = new Map<number, { resolve: (result: never) => void; reject: (e: Error) => void }>();
 
@@ -25,6 +27,7 @@ function getWorker(): Worker {
     pending.clear();
     worker?.terminate();
     worker = null;
+    clockKey = undefined;
   };
   return worker;
 }
@@ -45,12 +48,24 @@ export async function decodeToMono(bytes: ArrayBuffer): Promise<Float32Array> {
   return mono;
 }
 
-export function analyseInWorker(mono: Float32Array, bpmHint: number | null): Promise<TrackAnalysis> {
-  return ask((id) => ({ id, mono, sampleRate: ANALYSIS_SAMPLE_RATE, bpmHint }), mono);
+export function analyseInWorker(mono: Float32Array, bpmHint: number | null, reference?: string): Promise<TrackAnalysis> {
+  const result = ask<TrackAnalysis>((id) => ({ id, mono, sampleRate: ANALYSIS_SAMPLE_RATE, bpmHint, keepClock: !!reference }), mono);
+  if (reference) clockKey = reference;
+  return result;
 }
 
-/** How far the media clock is ahead of what plays, found in the last analysed track; see findClockLead. */
-export function locateInWorker(snippet: LiveSnippet, searchSeconds: number): Promise<number | null> {
+/** Cache hits have the grid but no PCM. Restore the reference lazily, only when
+ * playback actually calls for clock correction. Never search a different song. */
+export async function locateInWorker(
+  key: string, snippet: LiveSnippet, searchSeconds: number,
+  restore: () => Promise<Float32Array | null>,
+): Promise<number | null> {
+  if (clockKey !== key) {
+    const clock = await restore();
+    if (!clock) return null;
+    getWorker().postMessage({ clock }, [clock.buffer]);
+    clockKey = key;
+  }
   return ask((id) => ({ id, snippet, searchSeconds }), snippet.samples);
 }
 

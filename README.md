@@ -7,10 +7,13 @@ Look and feel: acid lime on black, poster typography, glowing hardware knobs. Fo
 ## What it does
 
 - **Deck**: play/pause, previous/next, cue, seek on the waveform, 3-band DJ EQ (down to a kill), bipolar low-pass / high-pass filter, tempo-synced delay (1/4, 1/8, 1/8T, 1/16, 3/16), reverb, master volume with a safety limiter.
-- **Track analysis** (in a background worker, about half a second per track): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP, RESET goes back to the measured value, and the correction is remembered per file.
+- **Track loading.** The Windows player can start streaming local files before reading the whole song. It falls back to loading the file into memory if streaming fails. SUBGRID saves analysis and DJ loudness in the local app profile, keyed by file path and version. The cache contains no audio and can be rebuilt.
+- **Folder preload.** SUBGRID prepares queued files in the background, starting with your selection or the next row. The player keeps up to 256 MiB of local audio ready. DJ mode uses up to 320 MiB for decoded tracks and skips those already on a deck. Both modes keep up to 128 tracks and skip unknown durations, tracks over eight minutes, files over 64 MiB and estimated stereo buffers over 128 MiB. Double-click to play or use A/B to load a deck. You can start a track while the folder is still loading.
+- **Track analysis** (in a background worker): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP, RESET goes back to the measured value, and the correction is remembered per file.
 - **Waveform**: band-coloured overview with bar ticks, phrase numbers and DROP markers.
 - **Stage mode** (F or double-click the visuals): the visuals fullscreen with the `#001 ▷ Title ◁` overlay, bar and dots. P opens the list. **INFO ON STAGE** in the settings takes the overlay away.
 - **Output window**: a clean, frameless visuals window for a second screen, projector or OBS (use OBS *Window Capture* on "SUBGRID Output"). Double-click it for fullscreen on whichever screen it is on. It shows the picture alone until you switch on **INFO IN OUTPUT** in the settings.
+- **Snap Layouts**. In Windows 11, hover over Maximise on the player or the output window to choose a layout. Move the mouse over the output to show its bar first. Windows decides which layouts fit each window.
 - **Open with**: the installer registers SUBGRID for audio files, so you can right-click a track and choose *Open with → SUBGRID* (tick *Always use this app* if you want it as the default). Files dropped onto the window or the `.exe` are added too. The queue, volume, theme and visual are remembered between sessions.
 
 ## DJ deck
@@ -19,7 +22,7 @@ Press **D** or click **DJ DECK** beside FLOW. The current song moves to A at its
 
 - **Mix with one button.** Play a song on one deck, load the next one on the other and press **MIX**. SUBGRID matches the tempo, starts the new song on the next four-bar line, moves the crossfader, swaps the bass in the middle so that two basslines never fight, lets the old song leave in an echo and takes the new one to its own tempo. **½** and **×2** set the length from 4 to 32 bars. Press **MIX** again or move the crossfader to take over. Songs whose tempos are more than 16 percent apart, or without a beat grid, get a short fade with an echo.
 - **Mix by hand with help.** **SMART** starts on. It syncs the deck you have just loaded, and while two songs play it does the same bass swap, echo and tempo change as you move the crossfader. Turn it off for a plain mixer.
-- **Load a song.** Hover over a queue row or select it and click **A** or **B**. Lit letters show where the song is loaded. Double-click the row to load the other deck, or click a deck title to load the selected track. You can also drag a row or drop audio files from Explorer onto a deck. A file drop adds all the songs and loads the first. Tracks can be up to 20 minutes long. Repeat a load within three seconds to replace a live channel. The deck pulses and shows **LOADING** until the song is ready. Quiet and loud songs start out at a similar level.
+- **Load a song.** Hover over a queue row or select it and click **A** or **B**. Lit letters show where the song is loaded. Double-click the row to load the other deck, or click a deck title to load the selected track. You can also drag a row or drop audio files from Explorer onto a deck. A file drop adds all the songs and loads the first. Tracks can be up to 20 minutes long. Repeat a load within three seconds to replace a live channel. **LOADING** lasts until the audio and level are ready. You can play, cue and scratch while **ANALYSING** is visible. The waveform and grid will appear in place. MIX waits for a grid or the end of analysis. Quiet and loud songs start out at a similar level.
 - **Use the wheel.** Drag the dark face to scratch. Drag the outer lip for a soft bend that nudges the beat into place. The display in the middle does nothing, so a click there never disturbs the song. In the last 30 seconds of a playing song the ring of light and the overview flash, faster and faster towards the end. Click or drag the thin overview to seek, drag the moving waveform to scratch and scroll over either waveform to zoom both. **CUE** sets a return point while paused, jumps back and stops during playback, or previews while held at that point.
 - **Mark and repeat.** Pads **A** to **D** hold four hot cues per song. Click an empty pad to store a hot cue for that file. Click it again to jump, or hold it while paused to preview. Shift-click or right-click to clear. **IN** and **OUT** mark a loop. Click the beat count to loop by beats, halve or double its length, then use **EXIT** or **RELOOP**. **BEAT JUMP** moves by the selected number of beats.
 - **Match tempos.** Choose **MASTER** on one deck and **SYNC** on the other. **Q** snaps cues to beats and lines up a synced start. The tempo fader changes speed and the percentage button changes its range. **KEY** holds pitch, **SLIP** keeps the song moving underneath scratches and loops, and **REV** plays backwards. The decks use any beat grid you corrected in the regular player.
@@ -47,7 +50,7 @@ Clear both stars and note to remove the row. You can edit the file by hand. SUBG
 
 One list holds sixteen 3D scenes (MAGNETIC, ORBIT, GRID, PULSE, TUNNEL, LASERS, SWARM, CHROME, CITY, SINGULARITY, SHARDS, TEMPEST, STACKS, MONOLITH, FRACTAL and REACTOR), twenty-three built-in MilkDrop presets and the presets in your folder. Press **Right** for the visual named in **NEXT**, **Left** to go back, or **P** to search the list.
 
-**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for changes about every 25, 12 or 6 seconds. **MIX** draws from everything, MilkDrop or 3D scenes. **LOCK** holds the current picture until you release it.
+**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for a baseline of 25, 12 or 6 seconds. AUTO measures the energy over a bar. At 120 BPM, Flow aims for 16 seconds in a quiet passage, 12 at medium energy and 8 at high energy. Timing rounds to whole bars when a grid is available. Drops take priority. Without energy data, the selected pace uses its original phrase timing. **MIX** draws from everything, MilkDrop or 3D scenes. **LOCK** holds the current picture until you release it.
 
 The next visual warms up out of sight. Transitions follow the energy of the music, from slow dissolves to shock waves. The arrows whip between visuals. Picking from the list zooms into your choice.
 
@@ -95,11 +98,11 @@ Left and Right work in stage mode and the output window too. Text fields and ran
 
 Drag a knob up or down (Shift for fine control), turn the mouse wheel, or press Up or Down while focused. Double-click to reset.
 
-The visuals wait for the delay that Windows reports for the audio device. Bluetooth headphones add more than that, often 100 to 300 ms. If hits look early, raise **Visual sync** in the **COLOR** menu (up to 400 ms). **RESET** puts it back to 0 ms.
+The visuals wait for the delay that Windows reports for the audio device. Bluetooth headphones add more than that, often 100 to 300 ms. If hits look early, raise **Visual sync** in the **COLOR** menu (up to 400 ms). SUBGRID saves this offset for the current Windows playback device. **RESET** returns only that device to 0 ms. New devices start at 0 ms. An old shared setting moves to the first identifiable output after upgrading. Hover over the slider to see which device is active. If the device cannot be identified, adjustments are temporary. The DJ headphone cue has its own routing.
 
 ## Develop
 
-Requires Node.js 22 or newer on Windows.
+Use 64-bit Node.js 22.18 or newer on Windows. For the native Snap Layouts helper, install Python and Visual Studio 2022 Build Tools with Desktop development with C++ and a Windows SDK. The first dev, start or build command compiles the helper with node-gyp. A packaged player includes the binary.
 
 ```bash
 npm install
@@ -109,6 +112,11 @@ npm run typecheck
 npm run build          # production renderer into dist/
 npm run dist           # icon + build + Windows installer and portable exe into release/
 npm run test-audio     # writes synthetic test tracks to test-audio/
+node scripts/track-load.mjs --restart # synthetic WAV benchmark after build and test-audio
+node scripts/track-load.mjs --mp3 --restart # longer MP3 benchmark, requires ffmpeg
+node scripts/app-check.mjs snap       # Windows hit tests on both windows after build
+node scripts/app-check.mjs settings   # includes VISUAL SYNC save, restart and reset
+node scripts/app-check.mjs shortcuts  # filters and key routing across views
 npm run smoke          # end-to-end run of the built app, muted: every scene, stage, output window
 npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
 ```

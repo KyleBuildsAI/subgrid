@@ -32,6 +32,41 @@ async function tabTo(driver: Driver, selector: string) {
   await until('Tab to ' + selector, () => driver.read((query) => document.activeElement?.matches(query), selector), Boolean);
 }
 
+async function visualSync(driver: Driver, restart: boolean) {
+  await driver.step(restart ? 'VISUAL SYNC recall and reset' : 'VISUAL SYNC per output', async () => {
+    const slider = '[aria-label="Visual sync offset"]';
+    await driver.click('.topbar button', '^color$');
+    await driver.visible(slider);
+    const id = await driver.read(async () => {
+      const outputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput');
+      const group = outputs.find((d) => d.deviceId === 'default')?.groupId;
+      const physical = outputs.filter((d) => group && d.groupId === group && d.deviceId && !['default', 'communications'].includes(d.deviceId));
+      return physical.length === 1 ? physical[0].deviceId : null;
+    });
+    assert(id, 'This check requires an identifiable default audio output');
+    const displayed = (ms: number) => until(`VISUAL SYNC ${ms} ms`, () => driver.read((selector, value) => {
+      const input = document.querySelector<HTMLInputElement>(selector);
+      return input?.valueAsNumber === value && input.closest('label')?.querySelector('output')?.textContent === value + ' ms';
+    }, slider, ms), Boolean);
+    await displayed(restart ? -100 : 0);
+    if (restart) await driver.click('.menu.is-open button', '^reset$');
+    else {
+      await driver.click(slider);
+      driver.key('Home');
+    }
+    const expected = restart ? 0 : -100;
+    await displayed(expected);
+    const file = path.join(driver.out, 'profile', 'state.json');
+    await until('physical output calibration on disk', async () => {
+      const state = JSON.parse(await readFile(file, 'utf8'));
+      return state.avOffsetMs === 0 && state.avOffsetsByDevice?.[id] === expected && Object.keys(state.avOffsetsByDevice).length === 1;
+    }, Boolean);
+    await driver.click('.queue-head');
+    await driver.visible(slider, false);
+    return restart ? 'restored -100 ms, reset to 0 ms on disk' : 'new output 0 ms, saved -100 ms by physical device ID';
+  });
+}
+
 export async function settings(driver: Driver, restart: boolean) {
   await driver.step(restart ? 'Restored settings' : 'Mouse opens settings', async () => {
     await menu(driver, false);
@@ -39,7 +74,7 @@ export async function settings(driver: Driver, restart: boolean) {
     await menu(driver, true);
     return (await switches(driver, restart, !restart)) + ', ' + await driver.capture(restart ? 'restart' : 'defaults');
   });
-  if (restart) return;
+  if (restart) return visualSync(driver, true);
 
   await driver.step('Update button', async () => {
     const locations = await driver.read(() => Array.from(document.querySelectorAll('.topbar button'))
@@ -80,6 +115,7 @@ export async function settings(driver: Driver, restart: boolean) {
     await until('saved switches', async () => JSON.parse(await readFile(saved, 'utf8')), (state) => state.rateSongs === true && state.artistNames === false);
     return `menu closed, ${measured}, ${await driver.capture('hidden-artists')}`;
   });
+  await visualSync(driver, false);
 }
 
 function star(row: string, count: number) {

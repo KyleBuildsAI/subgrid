@@ -1,4 +1,4 @@
-// node scripts/app-check.mjs settings|ratings|dj [--real-output]
+// node scripts/app-check.mjs settings|ratings|dj|snap|shortcuts [--real-output]
 // The sound is muted. With --real-output it goes to the speakers at volume 0, to test the real audio device.
 // Requires dist/ from vite build and the WAVs from scripts/make-test-audio.mjs.
 import { spawn } from 'node:child_process';
@@ -14,8 +14,8 @@ const limitSeconds = 150;
 async function run() {
   const part = process.argv[2];
   const realOutput = process.argv[3] === '--real-output';
-  if (!['settings', 'ratings', 'dj'].includes(part) || process.argv.length !== (realOutput ? 4 : 3)) {
-    throw new Error('Usage: node scripts/app-check.mjs settings|ratings|dj [--real-output]');
+  if (!['settings', 'ratings', 'dj', 'snap', 'shortcuts'].includes(part) || process.argv.length !== (realOutput ? 4 : 3)) {
+    throw new Error('Usage: node scripts/app-check.mjs settings|ratings|dj|snap|shortcuts [--real-output]');
   }
   await access(path.join(root, 'dist', 'index.html'));
   // Requiring Electron under Node can start a download when the binary is missing.

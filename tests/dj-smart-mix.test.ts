@@ -23,7 +23,7 @@ function session(first: number | null = 126, second: number | null = 130, delaye
     }
     return {
       id, state: player.state,
-      setSync: vi.fn((on: boolean) => send(() => player.setSync(on))),
+      setSync: vi.fn((on: boolean, gradual?: boolean) => send(() => player.setSync(on, gradual))),
       setMaster: vi.fn(() => send(() => player.setMaster())),
       setTempo: vi.fn((value: number) => send(() => player.setTempo(value))),
       easeTempo: vi.fn((value: number, seconds: number) => send(() => player.easeTempo(value, seconds))),
@@ -110,6 +110,45 @@ describe('Transition choices', () => {
 });
 
 describe('SmartMix with two real platters', () => {
+  it('locks a late grid without jumping either live platter', () => {
+    const { old, incoming, tick } = session(126, null);
+    old.play();
+    tick();
+    incoming.play();
+    tick(200);
+    incoming.setGrid({ bpm: 130, offset: 0.23, downbeat: 2 });
+    tick();
+    expect(incoming.state.synced).toBe(true);
+    const before = incoming.state.position;
+    for (let i = 1; i <= 40; i++) {
+      tick();
+      const elapsed = incoming.state.position - before;
+      expect(elapsed).toBeGreaterThan(0.0018 * i);
+      expect(elapsed).toBeLessThan(0.0022 * i);
+    }
+    for (let i = 0; i < 3500; i++) tick();
+    const beats = (old.state.position - old.state.gridOrigin) * 126 / 60 -
+      (incoming.state.position - incoming.state.gridOrigin) * 130 / 60;
+    expect(beats).toBeCloseTo(Math.round(beats), 3);
+  });
+
+  it('respects manual tempo while waiting for a grid and resets on an equal length replacement', () => {
+    const { old, incoming, tick, load } = session(126, null);
+    old.play();
+    tick();
+    incoming.play();
+    tick();
+    incoming.setTempo(0.03);
+    tick();
+    incoming.setGrid({ bpm: 130, offset: 0.23, downbeat: 2 });
+    tick();
+    expect(incoming.state).toMatchObject({ synced: false, tempo: 0.03 });
+    load('b', 130);
+    tick();
+    tick();
+    expect(incoming.state.synced).toBe(true);
+  });
+
   it.each([[126, 130], [140, 126], [130, 140]])('lines up bars and glides for four bars at %i into %i', (first, second) => {
     const { smart, old, incoming, tick, blend, move } = session(first, second);
     old.play();

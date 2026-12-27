@@ -552,6 +552,52 @@ describe('DJ console', () => {
     expect(find('dj-hub-load', 1).lastElementChild?.textContent).toBe('LOAD');
   });
 
+  it('permits PLAY while analysing and preserves a held CUE as MIX becomes ready', () => {
+    const { assistant, engine, view, find } = setup();
+    view.setLoading('a', 'Track');
+    view.setTrack('a', { ...track, analysing: true });
+    view.setLoading('a', null);
+    const deck = find('dj-deck');
+    expect(deck.getAttribute('aria-busy')).toBe('false');
+    expect(deck.getAttribute('data-analysis')).toBe('pending');
+    expect(find('dj-title').children[1].textContent).toBe('ANALYSING');
+    find('play').send('click');
+    engine.update(40);
+    view.update(40);
+    expect(engine.decks.a.state.playing).toBe(true);
+    find('dj-mix-button').send('click');
+    expect(assistant.press).not.toHaveBeenCalled();
+    engine.decks.a.pause();
+    engine.decks.a.seek(0);
+    engine.update(60);
+    const cue = find('dj-round');
+    cue.send('pointerdown');
+    engine.update(80);
+    expect(engine.decks.a.state.previewing).toBe(true);
+    view.setTrack('a', { ...track, grid }, true);
+    engine.update(100);
+    expect(engine.decks.a.state.previewing).toBe(true);
+    cue.send('pointerup');
+    engine.update(120);
+    expect(engine.decks.a.state.previewing).toBe(false);
+    find('dj-mix-button').send('click');
+    expect(assistant.press).toHaveBeenCalledOnce();
+  });
+
+  it('enables the MIX fallback after analysis without beats and allows saved grids immediately', () => {
+    const { assistant, view, find } = setup();
+    view.setTrack('b', { ...track, analysing: true });
+    const mix = find('dj-mix-button');
+    mix.send('click');
+    expect(assistant.press).not.toHaveBeenCalled();
+    view.setTrack('b', { ...track, analysing: false }, true);
+    mix.send('click');
+    expect(assistant.press).toHaveBeenCalledOnce();
+    view.setTrack('b', { ...track, grid, analysing: true });
+    mix.send('click');
+    expect(assistant.press).toHaveBeenCalledTimes(2);
+  });
+
   it('never mixes into the old song of a deck that is getting a new one', () => {
     const { assistant, find, view, notify, engine } = setup();
     const mix = find('dj-mix-button');

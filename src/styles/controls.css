@@ -35,6 +35,7 @@
   --skirt-4: #11130f;
   --skirt-5: #090a07;
   --skirt: linear-gradient(180deg, var(--skirt-0) 0%, var(--skirt-1) 7%, var(--skirt-2) 20%, var(--skirt-3) 50%, var(--skirt-4) 80%, var(--skirt-5) 100%);
+  --small-skirt: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.07) 8%, transparent 32%), var(--skirt);
   /* Face: dished, so darker at the top, the reverse of the skirt. Its edge catches a hairline of light. */
   --face-0: #1a1c17;
   --face-1: #262820;
@@ -314,6 +315,25 @@ svg.art { overflow: visible; }
 .knob.is-dragging .k-tick { stroke: var(--acid-hot); }
 .knob.is-dragging .knob-label { color: var(--ink); }
 
+/* ---------- Small controls ---------- */
+
+/* A small cap has only two or three pixels of exposed skirt. Give its face a clearer edge and
+   a tighter shadow. Keep the knob's finish and the lit colours independent of this treatment. */
+.pill-btn,
+button.pill.small,
+.mini,
+.led {
+  --legend: var(--ink);
+  --legend-off: var(--ink-label);
+  --face-edge: rgba(255, 255, 255, 0.13);
+  --cap-shade: rgba(0, 0, 0, 0.78);
+}
+
+.led-eye .k-capshadow,
+.mini .k-capshadow { filter: blur(0.8px); }
+.led .b-skirt,
+.mini .b-skirt { stroke: rgba(255, 255, 255, 0.15); stroke-width: 0.75px; }
+
 /* ---------- LED toggle button ---------- */
 
 .led {
@@ -324,7 +344,7 @@ svg.art { overflow: visible; }
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.1em;
-  color: var(--ink-label);
+  color: var(--ink-val);
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
@@ -348,7 +368,6 @@ svg.art { overflow: visible; }
 }
 
 .led-eye svg { position: absolute; inset: 0; }
-.led-eye .k-capshadow { filter: blur(1px); }
 /* The ring switches with the class, at once: a fade would be a layer of its own for its duration. */
 .led .l-on { opacity: 0; }
 .led.is-on .l-on { opacity: 1; }
@@ -401,27 +420,26 @@ svg.art { overflow: visible; }
 .mini > svg.art { position: absolute; inset: 0; }
 .round > svg.ico { position: relative; width: 16px; height: 16px; }
 .mini > svg.ico { position: relative; width: 11px; height: 11px; stroke-width: 2.6; stroke-linejoin: round; }
-.mini .k-capshadow { filter: blur(1.1px); }
 
 .round .l-on { opacity: 0; }
 .round.is-on .l-on { opacity: 1; }
 /* Under the pointer the symbol brightens and the cap catches more light. */
 .round:hover,
-.mini:hover { color: var(--legend-hover); }
+.mini:is(:hover, .is-native-hover) { color: var(--legend-hover); }
 .round:hover .b-rim,
-.mini:hover .b-rim { opacity: var(--rim-lift); }
+.mini:is(:hover, .is-native-hover) .b-rim { opacity: var(--rim-lift); }
 .round:hover .b-lift,
-.mini:hover .b-lift { opacity: var(--face-lift); }
+.mini:is(:hover, .is-native-hover) .b-lift { opacity: var(--face-lift); }
 .round.is-on { color: var(--acid-hot); }
 .round.is-on:hover { color: var(--legend-hover); }
 .round.is-on:hover .l-halo { opacity: var(--pipe-halo-hot); }
 /* Pressed: the cap sinks into its seat, so its cast shadow goes and the light falls on its lower half. */
 .round:active .b-in,
-.mini:active .b-in { visibility: visible; }
+.mini:is(:active, .is-native-pressed) .b-in { visibility: visible; }
 .round:active > svg.ico,
-.mini:active > svg.ico { top: 0.75px; }
+.mini:is(:active, .is-native-pressed) > svg.ico { top: 0.75px; }
 .round:active::before,
-.mini:active::before { box-shadow: none; }
+.mini:is(:active, .is-native-pressed)::before { box-shadow: none; }
 .round:focus-visible,
 .mini:focus-visible { outline: 1px solid var(--focus); outline-offset: 3px; }
 .round.is-on:focus-visible { outline-color: var(--focus-lit); }
@@ -641,6 +659,12 @@ button.pill-btn.is-on:active { box-shadow: var(--ring); }
 
 /* ---------- Pills ---------- */
 
+.pill-btn,
+button.pill.small {
+  --skirt: var(--small-skirt);
+  --cap-blur: 0.95px;
+}
+
 /* Raised action pill: TAP, half, double, and the options of the menus. */
 .pill-btn {
   --bz: 1.75px;
@@ -716,21 +740,21 @@ button.pill-well.is-open > svg { color: var(--acid); }
 
 /* A control that has nothing to act on (preset buttons outside the preset scene, RESET without a chosen folder):
    the part stays solid in its seat; its legend goes dark and the cap loses its contrast. */
-.led.is-disabled,
-.mini.is-disabled,
+.led:is(.is-disabled, :disabled),
+.mini:is(.is-disabled, :disabled),
 .round.is-disabled,
-.pill-btn.is-disabled,
+.pill-btn:is(.is-disabled, :disabled),
 .pill-well.is-disabled,
 button.pill:disabled { pointer-events: none; color: var(--legend-off); text-shadow: none; }
-.pill-btn.is-disabled,
+.pill-btn:is(.is-disabled, :disabled),
 button.pill:not([aria-haspopup]):disabled { background: var(--skirt-off); box-shadow: var(--seat), 0 3px 5px calc(var(--bz) - 1px) var(--cast-near); }
-.pill-btn.is-disabled::before,
+.pill-btn:is(.is-disabled, :disabled)::before,
 button.pill:not([aria-haspopup]):disabled::before { background: var(--face-off); box-shadow: inset 0 0 0 0.25px var(--face-edge), 0 0.75px 2px rgba(0, 0, 0, 0.4); }
-.led.is-disabled .b-skirt,
-.mini.is-disabled .b-skirt,
+.led:is(.is-disabled, :disabled) .b-skirt,
+.mini:is(.is-disabled, :disabled) .b-skirt,
 .round.is-disabled .b-skirt { opacity: 0.45; }
-.led.is-disabled .led-eye::before,
-.mini.is-disabled::before,
+.led:is(.is-disabled, :disabled) .led-eye::before,
+.mini:is(.is-disabled, :disabled)::before,
 .round.is-disabled::before { box-shadow: 0 3px 5px -1px var(--cast-near); }
 .pill-well.is-disabled > svg,
 button.pill[aria-haspopup]:disabled > svg { color: var(--legend-off); }
@@ -1271,7 +1295,7 @@ span.pill { --bz: 1.75px; --reach: 8px; box-shadow: var(--well-shade), var(--sea
   .swatch i { --bz: 3px; --ring-a: 0.75px; --ring-b: 2.25px; --sink: 1px; }
   .scene-dots i { --dot-bz: 2px; --dot-tint: 1px; }
   .round:active > svg.ico,
-  .mini:active > svg.ico { top: 1px; }
+  .mini:is(:active, .is-native-pressed) > svg.ico { top: 1px; }
   .led .l-core,
   .round .l-core,
   .win-btn .l-core { stroke-width: 1.5px; }

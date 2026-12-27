@@ -15,7 +15,7 @@ export interface PlatterState extends DeckState {
 export function emptyDeck(): PlatterState {
   return {
     gridOrigin: 0, loopTurns: 0,
-    loaded: false, duration: 0, position: 0, audiblePosition: 0,
+    loaded: false, loadId: 0, duration: 0, position: 0, audiblePosition: 0,
     playing: false, previewing: false, scratching: false, pushing: false, speed: 0,
     tempo: 0, tempoRange: 0.1, trackBpm: null, bpm: null, keyLock: false,
     quantize: false, slip: false, reverse: false, synced: false, master: false,
@@ -60,6 +60,8 @@ class Platter implements Omit<DjDeck, 'load'> {
   private phaseOffset = 0;
   private ratio = 1;
   private correction = 0;
+  private gradualSync = false;
+  private initialCuePending = false;
 
   private readonly ring: Hand;
   private readonly lip: Hand;
@@ -108,10 +110,11 @@ class Platter implements Omit<DjDeck, 'load'> {
     this.left = left;
     this.right = right;
     this.state.loaded = true;
+    this.state.loadId++;
+    this.initialCuePending = true;
     this.state.duration = left.length / this.rate;
     this.move(startAt * this.rate);
     this.setGrid(grid);
-    if (this.beat) this.state.cue = clamp(this.origin - Math.floor(this.origin / this.beat) * this.beat, 0, left.length) / this.rate;
     if (!this.other.state.master) this.setMaster();
   }
 
@@ -124,8 +127,8 @@ class Platter implements Omit<DjDeck, 'load'> {
     this.pause();
     this.setSync(false);
     this.other.waitingForPlay = false;
-    const { tempo, tempoRange, keyLock, quantize } = this.state;
-    Object.assign(this.state, emptyDeck(), { tempo, tempoRange, keyLock, quantize });
+    const { loadId, tempo, tempoRange, keyLock, quantize } = this.state;
+    Object.assign(this.state, emptyDeck(), { loadId, tempo, tempoRange, keyLock, quantize });
     this.left = this.right = SILENCE;
     this.head = this.beat = this.bend = this.ramp = this.release = 0;
     this.loopStart = this.loopEnd = 0;
@@ -153,6 +156,10 @@ class Platter implements Omit<DjDeck, 'load'> {
     this.state.trackBpm = this.grid?.bpm ?? null;
     this.state.gridOrigin = this.grid ? this.grid.offset + this.grid.downbeat * this.beat / this.rate : 0;
     this.updateBpm();
+    if (this.beat && this.initialCuePending) {
+      this.initialCuePending = false;
+      this.state.cue = clamp(this.origin - Math.floor(this.origin / this.beat) * this.beat, 0, this.left.length) / this.rate;
+    }
     if (!this.grid) {
       this.setSync(false);
       this.other.setSync(false);
@@ -183,6 +190,10 @@ class Platter implements Omit<DjDeck, 'load'> {
       frame = this.origin + (beat + ((1 - phase) * this.beat < 0.5 ? 0 : phase)) * this.beat;
     }
     this.jump(frame);
+  }
+
+  seekBy(seconds: number): void {
+    if (this.state.loaded) this.jump(this.head + seconds * this.rate);
   }
 
   beatJump(beats: number): void {
@@ -234,6 +245,7 @@ class Platter implements Omit<DjDeck, 'load'> {
 
   cueDown(): void {
     if (!this.state.loaded) return;
+    this.initialCuePending = false;
     if (this.state.playing) {
       this.pause();
       this.jump(this.state.cue * this.rate);
@@ -477,7 +489,8 @@ class Platter implements Omit<DjDeck, 'load'> {
     this.setSync(false);
   }
 
-  setSync(on: boolean): void {
+  setSync(on: boolean, gradual = false): void {
+    this.gradualSync = on && gradual;
     this.waitingForPlay = false;
     this.phaseOffset = this.correction = 0;
     this.keepPhase = false;
@@ -542,7 +555,8 @@ class Platter implements Omit<DjDeck, 'load'> {
       this.matchTempo();
       if (this.state.playing && !this.state.previewing && this.other.canLeadPhase && !this.keepPhase && !this.pushing && !this.slipping && !this.release) {
         const error = this.phaseError(1);
-        if (Math.abs(error) > 0.05) {
+        if (Math.abs(error) < 0.001) this.gradualSync = false;
+        if (Math.abs(error) > 0.05 && !this.gradualSync) {
           // Use the adjacent beat if the nearest one would run off the record.
           let frame = this.head + error * this.beat;
           if (frame < 0) frame += this.beat;
@@ -550,7 +564,9 @@ class Platter implements Omit<DjDeck, 'load'> {
           if (frame >= 0 && frame < this.left.length) this.jump(frame);
         } else if (Math.abs(error) > 1e-8) {
           const pull = error * this.beat * this.other.state.bpm! / (9 * this.rate);
-          this.correction = clamp(pull, -this.baseSpeed * 0.85, this.baseSpeed * 0.85);
+          // A grid can arrive after PLAY. Limit the pull to a normal nudge until in phase.
+          const limit = this.baseSpeed * (this.gradualSync ? 0.04 : 0.85);
+          this.correction = clamp(pull, -limit, limit);
         }
       }
     }

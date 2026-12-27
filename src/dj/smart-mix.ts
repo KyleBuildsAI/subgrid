@@ -105,7 +105,7 @@ interface Move {
 
 interface Help {
   loaded: boolean;
-  duration: number;
+  loadId: number;
   bpm: number | null;
   tempo: number;
   synced: boolean;
@@ -120,12 +120,12 @@ interface Help {
 }
 
 function initialHelp(): Help {
-  return { loaded: false, duration: 0, bpm: null, tempo: 0, synced: false, idle: false, handsOff: false,
+  return { loaded: false, loadId: 0, bpm: null, tempo: 0, synced: false, idle: false, handsOff: false,
     requested: -Infinity, owned: false, leaving: -Infinity };
 }
 
 export function changedSong(previous: Help, state: Readonly<DeckState>): boolean {
-  return previous.loaded !== state.loaded || previous.duration !== state.duration || previous.bpm !== state.trackBpm;
+  return previous.loaded !== state.loaded || previous.loadId !== state.loadId;
 }
 
 export class SmartMix implements DjAssistant {
@@ -156,7 +156,7 @@ export class SmartMix implements DjAssistant {
     this.bars = bars;
   }
 
-  private observe(id: DeckId): boolean {
+  private observe(id: DeckId, waitingForGrid: boolean): boolean {
     const { state } = this.engine.decks[id];
     let help = this.help[id];
     const changed = changedSong(help, state);
@@ -170,16 +170,17 @@ export class SmartMix implements DjAssistant {
       if (index < 0) help.handsOff = true;
       else this.glide.pending.splice(0, index + 1);
     } else if (state.loaded && !state.synced && !state.master && this.glide?.to !== id &&
-        ((help.synced && this.clock() >= help.leaving) || (idle && help.idle && help.tempo !== state.tempo))) {
+        ((help.synced && this.clock() >= help.leaving) ||
+         (help.tempo !== state.tempo && ((idle && help.idle) || waitingForGrid)))) {
       help.handsOff = true;
       help.owned = false;
     }
-    Object.assign(help, { loaded: state.loaded, duration: state.duration, bpm: state.trackBpm,
+    Object.assign(help, { loaded: state.loaded, loadId: state.loadId, bpm: state.trackBpm,
       synced: state.synced, tempo: state.tempo, idle });
     return changed;
   }
 
-  private prepare(from: DeckId, to: DeckId): void {
+  private prepare(from: DeckId, to: DeckId, gradual = false): void {
     const deck = this.engine.decks[to];
     const help = this.help[to];
     const now = this.clock();
@@ -189,7 +190,8 @@ export class SmartMix implements DjAssistant {
         !canMatch(this.engine.decks[from].state.bpm, deck.state.trackBpm)) return;
     help.requested = now;
     help.owned = true;
-    deck.setSync(true);
+    if (gradual) deck.setSync(true, true);
+    else deck.setSync(true);
   }
 
   private unsync(id: DeckId, always = false): void {
@@ -223,7 +225,7 @@ export class SmartMix implements DjAssistant {
     for (const id of DECK_IDS) this.unsync(id);
   }
 
-  private handover(from: DeckId, to: DeckId, share: number): void {
+  private handover(from: DeckId, to: DeckId, share: number, gradual: boolean): void {
     const old = this.engine.decks[from];
     const incoming = this.engine.decks[to];
     if (this.help[to].handsOff || this.help[from].handsOff) return;
@@ -233,7 +235,7 @@ export class SmartMix implements DjAssistant {
       this.glide = { to, tempo, last: incoming.state.tempo, pending: [tempo], before: old.state.tempo };
       if (!incoming.state.master) incoming.setMaster();
       this.disown(to);
-      if (!old.state.synced) old.setSync(true);
+      if (!old.state.synced) old.setSync(true, gradual);
       Object.assign(this.help[from], { owned: true, requested: this.clock() });
     }
     const tempo = share === 1 ? 0 : this.glide.tempo * (1 - share);
@@ -244,7 +246,7 @@ export class SmartMix implements DjAssistant {
     }
   }
 
-  private assist(from: DeckId, match: boolean): void {
+  private assist(from: DeckId, match: boolean, gradual = false): void {
     const to = other(from);
     const progress = progressFrom(from, this.cross);
     const shape = blendAt(progress);
@@ -256,7 +258,7 @@ export class SmartMix implements DjAssistant {
     this.blend(from, shape.lowFrom, shape.echo);
     this.blend(to, shape.lowTo, 0);
     // In the exact middle nobody has decided yet: the running song keeps the lead.
-    if (match && (progress > 0.5 || this.glide)) this.handover(from, to, shape.tempo);
+    if (match && (progress > 0.5 || this.glide)) this.handover(from, to, shape.tempo, gradual);
     if (!this.move && progress === 0 && this.glide) {
       if (!this.help[from].handsOff && !this.help[to].handsOff) {
         this.engine.decks[from].setMaster();
@@ -423,8 +425,9 @@ export class SmartMix implements DjAssistant {
   }
 
   update(): void {
-    const firstChanged = this.observe('a');
-    const secondChanged = this.observe('b');
+    const waitingForGrid = this.help.a.loaded && this.help.b.loaded && (!this.help.a.bpm || !this.help.b.bpm);
+    const firstChanged = this.observe('a', waitingForGrid);
+    const secondChanged = this.observe('b', waitingForGrid);
     const { a: first, b: second } = this.engine.decks;
     if (this.stopping) {
       if (this.engine.decks[this.stopping].state.playing && this.clock() < this.stopDeadline) return;
@@ -440,10 +443,10 @@ export class SmartMix implements DjAssistant {
       this.finished = null;
       const from = this.from ??= this.engine.leading ?? 'a';
       const to = other(from);
-      // The owner has just started this one. After a mix nobody has synced it yet.
-      if (!this.together) this.prepare(from, to);
+      const gridArrived = waitingForGrid && !!first.state.trackBpm && !!second.state.trackBpm;
+      if (!this.together || gridArrived) this.prepare(from, to, gridArrived);
       this.together = true;
-      this.assist(from, canMatch(this.engine.decks[from].state.bpm, this.engine.decks[to].state.trackBpm));
+      this.assist(from, canMatch(this.engine.decks[from].state.bpm, this.engine.decks[to].state.trackBpm), gridArrived);
     } else if (this.together) {
       this.recover();
     } else {

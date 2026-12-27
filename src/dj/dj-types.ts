@@ -32,6 +32,8 @@ export interface DeckLoop {
 /** One object per deck, updated in place. Read it once per frame, never keep a copy. */
 export interface DeckState {
   loaded: boolean;
+  /** Increments on replacement, even when duration and BPM are unchanged. */
+  loadId: number;
   duration: number;
   /** Where the platter is, extrapolated to now. */
   position: number;
@@ -80,6 +82,8 @@ export interface DjDeck {
   cueUp(): void;
   /** Moves without a click in the sound. With quantize the beat goes on. */
   seek(seconds: number): void;
+  /** Shift arrows move by track seconds from the live head, even with quantize on. */
+  seekBy(seconds: number): void;
   beatJump(beats: number): void;
   /** Bends the speed for a moment, -1 to 1; 0 lets go. */
   nudge(amount: number): void;
@@ -99,7 +103,8 @@ export interface DjDeck {
   setQuantize(on: boolean): void;
   setSlip(on: boolean): void;
   setReverse(on: boolean): void;
-  setSync(on: boolean): void;
+  /** A late automatic match must ease into phase without jumping live audio. */
+  setSync(on: boolean, gradual?: boolean): void;
   /** This deck gives the tempo. */
   setMaster(): void;
   loopIn(): void;

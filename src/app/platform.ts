@@ -21,6 +21,9 @@ export interface TrackMeta {
 
 export type TrackSource = ({ kind: 'path' } & ExpandedTrack) | { kind: 'url'; url: string } | { kind: 'file'; file: File };
 
+export interface TrackVersion { key: string; size: number }
+export interface AudioStream { url: string; release(): void }
+
 export interface LaunchInfo<Source = TrackSource> {
   files: Source[];
   /** The page before this one crashed. Do not open its track again. */
@@ -58,6 +61,9 @@ interface DesktopBridge {
   onRatingsFlush(callback: () => Promise<void>): void;
   pathForFile(file: File): string;
   readFile(path: string): Promise<Uint8Array>;
+  trackVersion(path: string): Promise<TrackVersion | null>;
+  audioStream(path: string): Promise<string | null>;
+  releaseAudio(url: string): void;
   readMeta(path: string): Promise<TrackMeta | null>;
   loadState(): Promise<unknown>;
   saveState(state: unknown): Promise<void>;
@@ -110,6 +116,10 @@ export interface Platform {
   writeRating(folder: string, track: string, changes: RatingChanges): Promise<Rating>;
   onRatingsFlush?(callback: () => Promise<void>): void;
   readBytes(source: TrackSource): Promise<ArrayBuffer>;
+  /** Null when the source has no stable local file identity. */
+  trackVersion?(source: TrackSource): Promise<TrackVersion | null>;
+  /** Keep until the media element releases the track. Seeking can need a fresh byte range. */
+  audioStream?(source: TrackSource): Promise<AudioStream | null>;
   readMeta(source: TrackSource): Promise<TrackMeta | null>;
   loadState(): Promise<unknown>;
   saveState(state: unknown): void;
@@ -229,6 +239,12 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.slice().buffer as ArrayBuffer;
 }
 
+function fileStream(source: TrackSource): AudioStream | null {
+  if (source.kind !== 'file') return null;
+  const url = URL.createObjectURL(source.file);
+  return { url, release: () => URL.revokeObjectURL(url) };
+}
+
 function desktopPlatform(bridge: DesktopBridge): Platform {
   const fromTracks = (tracks: ExpandedTrack[]): TrackSource[] => tracks.map((track) => ({ kind: 'path', ...track }));
   return {
@@ -249,6 +265,17 @@ function desktopPlatform(bridge: DesktopBridge): Platform {
     readRatings: (folder) => bridge.readRatings(folder),
     writeRating: (folder, track, changes) => bridge.writeRating(folder, track, changes),
     onRatingsFlush: (callback) => bridge.onRatingsFlush(callback),
+    trackVersion: async (source) => source.kind === 'path' ? bridge.trackVersion(source.path) : null,
+    async audioStream(source) {
+      if (source.kind !== 'path') return fileStream(source);
+      const url = await bridge.audioStream(source.path);
+      if (!url) return null;
+      let released = false;
+      return { url, release() {
+        if (!released) bridge.releaseAudio(url);
+        released = true;
+      } };
+    },
     async readBytes(source) {
       if (source.kind === 'path') return toArrayBuffer(await bridge.readFile(source.path));
       if (source.kind === 'file') return source.file.arrayBuffer();
@@ -351,6 +378,7 @@ function browserPlatform(): Platform {
         .filter((file) => isAudioName(file.name))
         .map((file) => ({ kind: 'file', file })),
     sourcesFromPaths: async () => [],
+    audioStream: async (source) => fileStream(source),
     readRatings: async () => ({}),
     writeRating: async () => { throw new Error('Saving ratings needs the desktop app.'); },
     async readBytes(source) {

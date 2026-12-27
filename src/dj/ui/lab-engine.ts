@@ -47,6 +47,7 @@ export function labTrack(id: DeckId) {
 class LabDeck implements DjDeck {
   readonly state = emptyDeck();
   private offset = 0;
+  private initialCuePending = false;
   private bend = 0;
   private previewPoint = 0;
   private previewPad: number | null = null;
@@ -60,17 +61,18 @@ class LabDeck implements DjDeck {
   load(audio: Pick<AudioBuffer, 'duration'>, grid: GridOverride | null, startAt = 0): void {
     this.unload();
     this.state.loaded = true;
+    this.state.loadId++;
+    this.initialCuePending = true;
     this.state.duration = audio.duration;
     this.setGrid(grid);
-    this.state.cue = this.beat ? this.offset - Math.floor(this.offset / this.beat) * this.beat : 0;
     if (!this.other.state.master) this.setMaster();
     this.seek(startAt);
   }
 
   unload(): void {
     this.setSync(false);
-    const { keyLock, quantize, tempoRange, tempo } = this.state;
-    Object.assign(this.state, emptyDeck(), { keyLock, quantize, tempoRange, tempo });
+    const { loadId, keyLock, quantize, tempoRange, tempo } = this.state;
+    Object.assign(this.state, emptyDeck(), { loadId, keyLock, quantize, tempoRange, tempo });
     if (this.other.state.loaded) this.other.setMaster();
     this.bend = 0;
   }
@@ -82,6 +84,10 @@ class LabDeck implements DjDeck {
       if (this.other.state.synced) this.other.setSync(false);
     }
     this.offset = grid?.offset ?? 0;
+    if (this.beat && this.initialCuePending) {
+      this.initialCuePending = false;
+      this.state.cue = this.offset - Math.floor(this.offset / this.beat) * this.beat;
+    }
     this.applyTempo(this.state.tempo);
   }
 
@@ -99,6 +105,7 @@ class LabDeck implements DjDeck {
   cueDown(): void {
     const state = this.state;
     if (!state.loaded) return;
+    this.initialCuePending = false;
     if (state.playing) {
       this.pause();
       this.seek(state.cue);
@@ -147,6 +154,7 @@ class LabDeck implements DjDeck {
     this.state.position = this.state.audiblePosition = Math.min(this.state.duration, Math.max(0, seconds));
   }
 
+  seekBy(seconds: number): void { if (this.state.loaded) this.seek(this.state.position + seconds); }
   beatJump(beats: number): void { if (this.beat) this.seek(this.state.position + beats * this.beat); }
   nudge(amount: number): void { this.bend = Math.max(-1, Math.min(1, amount)) * 0.04; }
   scratchStart(): void {
@@ -338,6 +346,7 @@ function delayedDeck(player: LabDeck, send: (command: () => void) => void): Omit
     cueDown: () => send(() => player.cueDown()),
     cueUp: () => send(() => player.cueUp()),
     seek: (seconds) => send(() => player.seek(seconds)),
+    seekBy: (seconds) => send(() => player.seekBy(seconds)),
     beatJump: (beats) => send(() => player.beatJump(beats)),
     nudge: (amount) => send(() => player.nudge(amount)),
     scratchStart: () => send(() => player.scratchStart()),

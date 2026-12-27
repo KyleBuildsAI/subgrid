@@ -1,7 +1,7 @@
 {
   "name": "subgrid",
   "productName": "SUBGRID",
-  "version": "0.2.0-beta.13",
+  "version": "0.2.0-beta.14",
   "description": "Bass-music player for Windows with beat-reactive 3D visuals and a clean stage output.",
   "author": "KyleBuildsAI",
   "license": "MIT",
@@ -9,6 +9,9 @@
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
+    "predev": "node scripts/build-snap.mjs",
+    "prestart": "node scripts/build-snap.mjs",
+    "prebuild": "node scripts/build-snap.mjs",
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
@@ -42,6 +45,7 @@
     "@types/three": "0.184.1",
     "electron": "45.3.3",
     "electron-builder": "26.18.0",
+    "node-gyp": "12.4.0",
     "three": "0.184.0",
     "typescript": "~5.9.3",
     "vite": "8.3.8",

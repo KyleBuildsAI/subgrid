@@ -12,6 +12,40 @@ ipcRenderer.on('window:maximized-changed', (_event, state) => {
 });
 ipcRenderer.send('window:maximized-query');
 
+// Track the actual cap in both pages, including replacement by a startup error page.
+// The output hides its bar with display:none. Its zero-sized button must stop intercepting input.
+if (process.platform === 'win32') {
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.getElementById('root');
+    if (!root) return;
+    let button;
+    const report = () => {
+      const rect = button?.getBoundingClientRect();
+      const edges = rect?.width && rect.height
+        ? [innerWidth - rect.left, rect.top, innerWidth - rect.right, rect.bottom]
+          .map(edge => Math.round(edge * devicePixelRatio))
+        : null;
+      ipcRenderer.send('window:caption-bounds', edges);
+    };
+    const size = new ResizeObserver(report);
+    const attach = () => {
+      const next = root.querySelector('.win-btn.is-maximise');
+      if (next === button) return;
+      size.disconnect();
+      button = next;
+      if (button) size.observe(button, { box: 'device-pixel-content-box' });
+      report();
+    };
+    new MutationObserver(attach).observe(root, { childList: true });
+    attach();
+    window.addEventListener('resize', report);
+    ipcRenderer.on('window:caption-state', (_event, state) => {
+      button?.classList.toggle('is-native-hover', state === 1 || state === 2);
+      button?.classList.toggle('is-native-pressed', state === 2);
+    });
+  });
+}
+
 // Files opened from Explorer can arrive before the page listens; they wait here until it does.
 let filesOpenedCallback = null;
 let waitingFiles = [];
@@ -48,6 +82,9 @@ contextBridge.exposeInMainWorld('subgrid', {
   writeRating: (folder, track, rating) => requestRatings('ratings:write', folder, track, rating),
   pathForFile: (file) => webUtils.getPathForFile(file),
   readFile: (filePath) => ipcRenderer.invoke('file:read', filePath),
+  trackVersion: (filePath) => ipcRenderer.invoke('audio:version', filePath),
+  audioStream: (filePath) => ipcRenderer.invoke('audio:open', filePath),
+  releaseAudio: (url) => ipcRenderer.send('audio:release', url),
   readMeta: (filePath) => ipcRenderer.invoke('meta:read', filePath),
   loadState: () => ipcRenderer.invoke('state:load'),
   saveState: (state) => ipcRenderer.invoke('state:save', state),

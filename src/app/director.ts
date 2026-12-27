@@ -17,6 +17,7 @@ type Timeline = Pick<TrackAnalysis, 'bpm' | 'beatOffset' | 'downbeat' | 'duratio
 const PACE_SECONDS: Record<ShowPace, number> = { calm: 25, flow: 12, wild: 6 };
 const BEATS_PER_BAR = 4; // Same metre as FeatureExtractor.
 const DEFAULT_BEAT = 0.5; // Seconds at 120 BPM for effects without a tempo.
+const MIN_HOLD = 4; // Seconds for a transition tail, preset warm-up and the next lead-in.
 const BUILD_BARS = 4; // Leave the last four bars of the build alone, even at calm pace.
 const GRID_EPSILON = 0.0001; // Seconds of rounding in Float32 drop timestamps.
 const SEEK_GAP = 0.25; // Seconds of disagreement with the frame clock, even at 1 Hz.
@@ -171,6 +172,17 @@ export class Director {
     while (this.dropIndex < drops.length && (drops[this.dropIndex] < this.time || drops[this.dropIndex] <= this.spentDrop)) this.dropIndex++;
   }
 
+  /** Average the bar starting at the last landing. One transient should not set the pace. */
+  private sectionEnergy(bar: number): number | null {
+    const values = this.track?.intensity;
+    const from = Math.round(this.origin * INTENSITY_RATE);
+    const to = Math.round((this.origin + bar) * INTENSITY_RATE);
+    if (!values || from < 0 || to <= from || to > values.length) return null;
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += values[i];
+    return Number.isFinite(sum) ? sum / (to - from) : null;
+  }
+
   private schedule(retry?: number): void {
     this.delivered = false;
     this.pending = null;
@@ -178,16 +190,27 @@ export class Director {
     if (!this.enabled || !this.initialized || this.time >= end) return;
     const grid = this.grid;
     const bar = this.beat * BEATS_PER_BAR;
-    const target = PACE_SECONDS[this.pace];
-    const pace = grid ? bar * 2 ** Math.max(0, Math.round(Math.log2(target / bar))) : target;
+    // Match the transition bands. FLOW aims for 16, 12 or 8 seconds.
+    const section = this.sectionEnergy(bar);
+    const scale = section === null ? 1 : section < 1 / 3 ? 4 / 3 : section < 2 / 3 ? 1 : 2 / 3;
+    const target = PACE_SECONDS[this.pace] * scale;
+    // Keep the original phrase grid without analysis. With energy, round to whole
+    // bars and leave at least two bars for the transition and the next cue.
+    const bars = section === null
+      ? 2 ** Math.max(0, Math.round(Math.log2(target / bar)))
+      : Math.max(2, Math.ceil(MIN_HOLD / bar), Math.round(target / bar));
+    const pace = grid ? bar * bars : target;
     const drops = this.track?.drops;
     const drop = drops?.[this.dropIndex] ?? Infinity;
     let moment = this.origin + pace;
     if (grid) {
       // Invert the features' floor((beat - downbeat) / 4) on the corrected beat grid.
       const first = grid.offset + grid.downbeat * this.beat;
-      const anchor = this.dropIndex && drops ? drops[this.dropIndex - 1] : 0;
-      const anchorBar = this.dropIndex ? Math.round((anchor - first) / bar) : Math.ceil(-first / bar);
+      // A variable number of bars counts from the previous landing, even when
+      // its spacing was different. Fixed phrases stay anchored to the last drop.
+      const previousDrop = this.dropIndex && drops ? drops[this.dropIndex - 1] : null;
+      const anchor = section !== null && this.origin > 0 ? this.origin : previousDrop;
+      const anchorBar = anchor === null ? Math.ceil(-first / bar) : Math.round((anchor - first) / bar);
       const base = first + anchorBar * bar;
       const earliest = Math.max(this.time, this.origin + pace / 2);
       moment = base + Math.ceil((earliest - base - GRID_EPSILON) / pace) * pace;
@@ -210,7 +233,8 @@ export class Director {
     if (!values?.length) return 0.5;
     const x = Math.max(0, Math.min(values.length - 1, moment * INTENSITY_RATE));
     const i = Math.floor(x);
-    return values[i] + ((values[i + 1] ?? values[i]) - values[i]) * (x - i);
+    const value = values[i] + ((values[i + 1] ?? values[i]) - values[i]) * (x - i);
+    return Number.isFinite(value) ? value : 0.5;
   }
 
   private transition(drop: boolean, energy: number): Transition {

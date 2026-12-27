@@ -4,6 +4,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AUDIO_EXTENSIONS, expandPaths, expandTracks, isAudioPath, ratingsFolder, validateRating } from './file-scan.mjs';
+import { AudioStreams } from './audio-stream.mjs';
 import { registerMilkIpc } from './milk/ipc.mjs';
 import { MilkLibrary } from './milk/library.mjs';
 import { readRatings, waitForRatings, writeRating } from './ratings.mjs';
@@ -40,9 +41,10 @@ app.commandLine.appendSwitch('force_high_performance_gpu');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } },
 ]);
 
+const audio = new AudioStreams();
 let mainWindow = null;
 let outputWindow = null;
 /** Files to open that the page has not asked for yet; null once it has, from then on they are sent. */
@@ -210,6 +212,11 @@ function createMainWindow() {
     webPreferences: webPreferences(),
   });
   trackConsole(mainWindow, 'main');
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) audio.clear();
+  });
+  mainWindow.webContents.on('render-process-gone', () => audio.clear());
+  mainWindow.webContents.once('destroyed', () => audio.clear());
   recoverFromCrash(mainWindow);
   sendFullscreen(mainWindow);
   reportMaximized(mainWindow);
@@ -310,8 +317,16 @@ function ratingsHandler(action) {
 }
 
 function registerIpc() {
+  const operator = (event) => event.sender === mainWindow?.webContents &&
+    event.senderFrame === event.sender.mainFrame && event.senderFrame?.url === viewUrl('');
+  ipcMain.handle('audio:version', (event, file) => operator(event) ? audio.version(file) : null);
+  // The Vite development page is on a different origin and keeps its Blob fallback.
+  ipcMain.handle('audio:open', (event, file) => !DEV_URL && operator(event) ? audio.issue(file) : null);
+  ipcMain.on('audio:release', (event, url) => {
+    if (operator(event)) audio.release(url);
+  });
   ipcMain.handle('app:launch-info', () => {
-    const files = launchFiles ?? [];
+    const files = audio.allow(launchFiles ?? []);
     launchFiles = null;
     return { files, crashed: Date.now() - crashedAt < CRASH_WINDOW_MS, smoke: smokeDir ? { outDir: smokeDir } : null, version: app.getVersion() };
   });
@@ -321,15 +336,15 @@ function registerIpc() {
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'Audio', extensions: AUDIO_EXTENSIONS }],
     });
-    return result.canceled ? [] : result.filePaths;
+    return result.canceled ? [] : audio.allow(result.filePaths);
   });
   ipcMain.handle('dialog:open-folder', async () => {
     const result = await dialog.showOpenDialog(mainWindow, { title: 'Add a folder of tracks', properties: ['openDirectory'] });
-    return result.canceled ? [] : expandTracks(result.filePaths);
+    return result.canceled ? [] : audio.allow(await expandTracks(result.filePaths));
   });
   const filePaths = (paths) => Array.isArray(paths) ? paths.filter((item) => typeof item === 'string') : [];
   ipcMain.handle('fs:expand', (_event, paths) => expandPaths(filePaths(paths)));
-  ipcMain.handle('fs:expand-tracks', (_event, paths) => expandTracks(filePaths(paths)));
+  ipcMain.handle('fs:expand-tracks', async (event, paths) => operator(event) ? audio.allow(await expandTracks(filePaths(paths))) : []);
   ipcMain.handle('ratings:read', ratingsHandler(readRatings));
   ipcMain.handle('ratings:write', ratingsHandler((folder, requested, changes) => {
     const { track, rating } = validateRating(folder, requested, changes);
@@ -355,7 +370,11 @@ function registerIpc() {
       bitsPerSample: meta.format.bitsPerSample ?? null,
     };
   });
-  ipcMain.handle('state:load', () => stateStore.load());
+  ipcMain.handle('state:load', async (event) => {
+    const state = await stateStore.load();
+    if (operator(event)) audio.allow(state?.queue);
+    return state;
+  });
   ipcMain.handle('state:save', (_event, state) => stateStore.save(state));
   ipcMain.handle('window:set-fullscreen', (event, on) => {
     // The check exercises the page's stage mode without taking over the desktop.
@@ -418,7 +437,7 @@ async function start() {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
-    if (files.length && !launchFiles) mainWindow.webContents.send('app:files-opened', files);
+    if (files.length && !launchFiles) mainWindow.webContents.send('app:files-opened', audio.allow(files));
   });
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -440,7 +459,9 @@ async function start() {
   await app.whenReady();
   Menu.setApplicationMenu(null);
   protocol.handle('app', (request) => {
-    const { pathname } = new URL(request.url);
+    const { hostname, pathname } = new URL(request.url);
+    if (hostname !== 'subgrid') return new Response(null, { status: 404 });
+    if (pathname.startsWith('/audio/')) return audio.respond(request);
     const relative = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
     const filePath = path.normalize(path.join(DIST_DIR, relative));
     if (!filePath.startsWith(DIST_DIR)) return new Response('Not found', { status: 404 });

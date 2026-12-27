@@ -16,10 +16,23 @@ const TRACKS = [
 ];
 type Track = (typeof TRACKS)[number];
 
+// Bar counts for each tempo at low, medium and high section energy.
+const SECTION_BARS: Record<number, Record<ShowPace, [number, number, number]>> = {
+  60: { calm: [8, 6, 4], flow: [4, 3, 2], wild: [2, 2, 2] },
+  126: { calm: [18, 13, 9], flow: [8, 6, 4], wild: [4, 3, 3] },
+  174: { calm: [24, 18, 12], flow: [12, 9, 6], wild: [6, 4, 3] },
+  200: { calm: [28, 21, 14], flow: [13, 10, 7], wild: [7, 5, 4] },
+};
+
 // These count changes only. The initial cut is outside the measured intervals.
 const MEASUREMENTS: Record<number, Record<ShowPace, [number, number]>> = {
   126: { calm: [9, 30.95], flow: [19, 15.45], wild: [38, 7.72] },
   174: { calm: [13, 22.30], flow: [26, 11.14], wild: [53, 5.57] },
+};
+
+const ADAPTIVE_MEASUREMENTS: typeof MEASUREMENTS = {
+  126: { calm: [13, 20.63], flow: [27, 10.70], wild: [46, 6.39] },
+  174: { calm: [13, 21.15], flow: [22, 13.07], wild: [47, 6.30] },
 };
 
 function music({ bpm, drops }: Track): TrackAnalysis {
@@ -133,13 +146,24 @@ async function play(track: TrackAnalysis, pace: ShowPace, hz: number, seed: numb
 function checkTiming(track: Track, analysis: TrackAnalysis, pace: ShowPace, hits: Hit[]): void {
   const beat = 60 / track.bpm;
   const bar = beat * 4;
-  const spacing = track.bars[pace];
-  const guard = Math.min(4, spacing / 2);
+  const adaptive = analysis.intensity.length > 0;
   // Enumerate the legal bars independently of the frame loop, including omissions before drops.
   const expected: number[] = [];
   let origin = 0;
   for (const drop of [...track.drops, Infinity]) {
-    for (let line = origin + spacing; line < drop - guard && line * bar < DURATION; line += spacing) expected.push(line);
+    while (origin * bar < DURATION) {
+      let spacing = track.bars[pace];
+      if (adaptive) {
+        const samples = analysis.intensity.subarray(Math.round(origin * bar * INTENSITY_RATE), Math.round((origin + 1) * bar * INTENSITY_RATE));
+        const level = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+        spacing = SECTION_BARS[track.bpm][pace][level < 1 / 3 ? 0 : level < 2 / 3 ? 1 : 2];
+      }
+      const line = origin + spacing;
+      const guard = Math.min(4, spacing / 2);
+      if (line >= drop - guard || line * bar >= DURATION) break;
+      expected.push(line);
+      origin = line;
+    }
     if (Number.isFinite(drop)) expected.push(drop);
     origin = drop;
   }
@@ -149,7 +173,7 @@ function checkTiming(track: Track, analysis: TrackAnalysis, pace: ShowPace, hits
     const line = expected[index];
     const drop = track.drops.indexOf(line);
     const target = drop < 0 ? line * bar : analysis.drops[drop];
-    const energy = analysis.intensity[Math.round(target * INTENSITY_RATE)];
+    const energy = analysis.intensity[Math.round(target * INTENSITY_RATE)] ?? 0.5;
     const high = energy >= 2 / 3;
     const low = energy < 1 / 3;
     const styles = high ? ['shock', 'zoom', 'slice', 'swirl'] : low ? ['melt', 'luma'] : ['zoom', 'luma', 'swirl', 'melt'];
@@ -165,20 +189,21 @@ function checkTiming(track: Track, analysis: TrackAnalysis, pace: ShowPace, hits
     expect(hit.start + seconds * landing).toBeCloseTo(Math.max(hit.start, target), 6);
     expect(Math.abs(hit.start + seconds * landing - target)).toBeLessThanOrEqual(hit.start - hit.previous + 1e-9);
   }
-  const measurement = MEASUREMENTS[track.bpm]?.[pace];
+  const measurement = (adaptive ? ADAPTIVE_MEASUREMENTS : MEASUREMENTS)[track.bpm]?.[pace];
   if (measurement) {
     expect(hits.length).toBe(measurement[0]);
     expect((hits.at(-1)!.moment - hits[0].moment) / (hits.length - 1)).toBeCloseTo(measurement[1], 2);
   }
 }
 
-it('lands the same show at 60 and 240 Hz through whole tracks, with a separate shuffle for each family', async () => {
+it.each([false, true])('lands the same show at 60 and 240 Hz with a separate shuffle for each family (energy curve %s)', async (adaptive) => {
   const counts: Record<VisualFamily, number> = { scene: 0, builtin: 0, library: 0 };
   const sizes: Record<VisualFamily, number> = { scene: 0, builtin: 0, library: 0 };
   for (const entry of list.entries) sizes[entry.family]++;
   let changes = 0;
   for (const track of TRACKS) {
     const analysis = music(track);
+    if (!adaptive) analysis.intensity = new Float32Array();
     for (const pace of SHOW_PACES) {
       const seed = track.bpm * 1000 + track.bars[pace];
       const slow = await play(analysis, pace, 60, seed);
@@ -199,7 +224,7 @@ it('lands the same show at 60 and 240 Hz through whole tracks, with a separate s
     }
   }
   // Count one run per seed. A tolerance of ten percentage points covers sampling variation.
-  expect(changes).toBe(327);
+  expect(changes).toBe(adaptive ? 329 : 327);
   expect(Math.abs(counts.scene / changes - 0.3)).toBeLessThan(0.1);
   expect(Math.abs(counts.builtin / changes - 0.3)).toBeLessThan(0.1);
   expect(Math.abs(counts.library / changes - 0.4)).toBeLessThan(0.1);

@@ -1,11 +1,9 @@
 import type { TrackAnalysis } from '../audio/analysis-core';
-import { analyseInWorker, decodeToMono } from '../audio/analyze-track';
 import type { AudioEngine } from '../audio/engine';
 import type { GridOverride } from '../audio/features';
 import { analysedGrid } from '../audio/tempo';
 import type { DjPlayer } from '../dj/dj-engine';
 import { DECK_IDS, type DeckId } from '../dj/dj-types';
-import { songGain } from '../dj/loudness';
 import type { DjConsole } from '../dj/ui/dj-console';
 import { sanitizeDjSettings } from '../dj/ui/dj-settings';
 import type { DjWaves } from '../dj/ui/dj-waves';
@@ -14,19 +12,24 @@ import { Knob } from '../ui/knob';
 import { QUEUE_DRAG, type LoadedTracks } from '../ui/queue';
 import type { Track } from './operator';
 import type { OperatorRefs } from './operator-dom';
-import { mimeFor, sourceFileName, trackNames, type Platform, type TrackSource } from './platform';
+import { trackNames, type Platform, type TrackSource } from './platform';
+import { TrackLoader } from './track-loader';
 import { ShowKeys, type ShowKey } from './visual-keys';
 import { MAX_DJ_SECONDS, rememberHotCues, type PersistedState } from './state';
 
 export interface DjSong {
   track: Track;
   analysis: TrackAnalysis | null;
+  analysing?: boolean;
   grid: GridOverride | null;
 }
 
 export interface DjHost {
   audio: AudioEngine;
   platform: Platform;
+  loads?: TrackLoader;
+  openPlayback?(track: Track): Promise<{ url: string; bytes?: ArrayBuffer }>;
+  preload?(track: Track): void;
   state: PersistedState;
   refs: OperatorRefs;
   find(id: number): Track | undefined;
@@ -43,6 +46,13 @@ export interface DjHost {
   volume(value: number): void;
   save(): void;
   notify(message: string, isError?: boolean): void;
+}
+
+interface Prepared {
+  buffer: AudioBuffer;
+  gain: number;
+  song: DjSong;
+  ready: Promise<TrackAnalysis | null>;
 }
 
 interface Session {
@@ -94,7 +104,11 @@ export class DjMode {
   readonly loaded: LoadedTracks = { a: null, b: null };
   bpm = 0;
 
-  constructor(private readonly host: DjHost) {}
+  private readonly loads: TrackLoader;
+
+  constructor(private readonly host: DjHost) {
+    this.loads = host.loads ?? new TrackLoader(host.platform);
+  }
 
   get active(): boolean { return this.session !== null; }
   get engine(): DjPlayer | undefined { return this.session?.engine; }
@@ -232,7 +246,7 @@ export class DjMode {
   }
 
   private async leave(session: Session): Promise<void> {
-    const { audio, platform } = this.host;
+    const { audio } = this.host;
     const { engine } = session;
     for (const id of DECK_IDS) {
       this.slots[id].request++;
@@ -244,11 +258,11 @@ export class DjMode {
     const song = this.slots[id].song;
     let bytes: ArrayBuffer | undefined;
     if (song) {
-      const source = song.track.source;
-      bytes = await platform.readBytes(source);
-      const url = URL.createObjectURL(new Blob([bytes], { type: mimeFor(sourceFileName(source)) }));
       try {
-        await audio.load(url);
+        const playback = this.host.openPlayback
+          ? await this.host.openPlayback(song.track)
+          : await this.loads.openPlayback(song.track, audio);
+        bytes = playback.bytes;
         await engine.snapshot();
         engine.update();
         if (song !== this.slots[id].song || id !== this.leader()) throw new Error('The leading deck changed. Try again.');
@@ -260,6 +274,7 @@ export class DjMode {
           await crossfade(audio, false);
         }
       } catch (error) {
+        this.loads.releasePlayback();
         audio.pause();
         audio.element.volume = 1;
         audio.djInput.gain.value = 1;
@@ -291,36 +306,24 @@ export class DjMode {
     this.host.audio.djInput.gain.value = 1;
   }
 
-  private async prepare(track: Track, current: () => boolean, analysis: TrackAnalysis | null = null) {
+  private savedGrid(track: Track): GridOverride | null {
+    return track.source.kind === 'path' ? this.host.state.grids[track.source.path] ?? null : null;
+  }
+
+  private async prepare(track: Track, current: () => boolean, analysis: TrackAnalysis | null = null): Promise<Prepared | undefined> {
     checkDuration(track.duration ?? track.meta?.duration ?? null);
-    const bytes = await this.host.platform.readBytes(track.source);
-    if (!current()) return;
-    // decodeAudioData takes ownership. The analysis decoder needs the original bytes at its own rate. Both run on
-    // threads of their own, so the song is ready sooner when neither waits for the other.
-    const [buffer, analysed] = await Promise.all([
-      this.host.audio.ctx.decodeAudioData(analysis ? bytes : bytes.slice(0)),
-      analysis ?? this.analyse(track, bytes, current),
-    ]);
-    if (!current()) return;
+    const prepared = await this.loads.prepare(track, this.host.audio.ctx, current, analysis);
+    if (!prepared || !current()) return;
+    const { buffer, gain, ready, analysis: known } = prepared;
     checkDuration(buffer.duration);
-    const saved = track.source.kind === 'path' ? this.host.state.grids[track.source.path] : null;
-    const gain = songGain(buffer.getChannelData(0), buffer.getChannelData(Math.min(1, buffer.numberOfChannels - 1)), buffer.sampleRate);
-    return { buffer, gain, song: { track, analysis: analysed, grid: saved ?? analysedGrid(analysed) } };
+    return { buffer, gain, ready, song: { track, analysis: known, grid: null, analysing: !known } };
   }
 
-  private async analyse(track: Track, bytes: ArrayBuffer, current: () => boolean): Promise<TrackAnalysis | null> {
-    try {
-      const mono = await decodeToMono(bytes);
-      return current() ? await analyseInWorker(mono, track.meta?.bpm ?? null) : null;
-    } catch (error) {
-      if (current()) this.host.notify('Track analysis failed. ' + reason(error), true);
-      return null;
-    }
-  }
-
-  private install(session: Session, id: DeckId, prepared: { buffer: AudioBuffer; gain: number; song: DjSong }, start = 0, playing = false): void {
+  private install(session: Session, id: DeckId, prepared: Prepared, start = 0, playing = false): void {
     const { buffer, gain, song } = prepared;
-    const { track, grid } = song;
+    const { track } = song;
+    // The player can still receive a correction while the worklet starts.
+    const grid = song.grid = this.savedGrid(track) ?? analysedGrid(song.analysis);
     const deck = session.engine.decks[id];
     track.duration = buffer.duration;
     track.bpm = grid?.bpm ?? track.meta?.bpm ?? null;
@@ -335,20 +338,43 @@ export class DjMode {
     const info = this.info(song);
     session.panel.setTrack(id, info);
     session.waves.setTrack(id, info);
+    if (song.analysing) void prepared.ready.then(result => this.finishAnalysis(session, id, song, result));
+    this.host.preload?.(track);
   }
 
-  private info({ track, grid, analysis }: DjSong) {
-    return { ...trackNames(track.name, track.meta, this.host.state.artistNames), grid, analysis };
+  private finishAnalysis(session: Session, id: DeckId, song: DjSong, result: TrackAnalysis | null): void {
+    // A rejected replacement can invalidate a request while the original record is still playing.
+    // Only an actual replacement, removal or close detaches this song from its deck.
+    if (this.slots[id].song !== song) return;
+    song.analysing = false;
+    song.analysis = result;
+    const grid = this.savedGrid(song.track) ?? analysedGrid(result);
+    if (grid !== song.grid) {
+      song.grid = grid;
+      song.track.bpm = grid?.bpm ?? song.track.meta?.bpm ?? null;
+      session.engine.decks[id].setGrid(grid);
+    }
+    const info = this.info(song);
+    session.panel.setTrack(id, info, true);
+    session.waves.setTrack(id, info, true);
+    if (!result) this.host.notify(song.track.name + ': Track analysis failed. Playback is available.', true);
+    if (session !== this.session) return; // Entry publishes the prepared deck only after the handoff.
+    if (this.following === song && this.leader() === id) this.host.follow(song);
+    this.host.refresh();
+  }
+
+  private info({ track, grid, analysis, analysing }: DjSong) {
+    return { ...trackNames(track.name, track.meta, this.host.state.artistNames), grid, analysis, analysing };
   }
 
   refreshNames(trackId?: number): void {
     for (const id of DECK_IDS) {
       const song = this.slots[id].song;
-      if (song && (trackId === undefined || song.track.id === trackId)) this.session?.panel.setTrack(id, this.info(song));
+      if (song && (trackId === undefined || song.track.id === trackId)) this.session?.panel.setTrack(id, this.info(song), true);
     }
   }
 
-  /** Decoding and analysing a song takes seconds. Its deck says so for as long. */
+  /** The loading lamp goes out as soon as PLAY is safe, even when the grid is still pending. */
   private setPending(id: DeckId, track: Track | null): void {
     this.slots[id].pending = track?.id ?? null;
     this.session?.panel.setLoading(id, track && trackNames(track.name, track.meta, this.host.state.artistNames).title);
@@ -495,7 +521,7 @@ export class DjMode {
 
   seek(delta: number): void {
     const deck = this.engine?.decks[this.engine.leading ?? 'a'];
-    if (deck) deck.seek(deck.state.position + delta);
+    deck?.seekBy(delta);
   }
 
   update(): void {

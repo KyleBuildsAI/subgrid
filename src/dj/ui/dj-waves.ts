@@ -64,8 +64,8 @@ class Strip {
     this.bind();
   }
 
-  setTrack(info: DjTrackInfo | null, heardSeconds: number): void {
-    this.release?.();
+  setTrack(info: DjTrackInfo | null, heardSeconds: number, sameSong: boolean): void {
+    if (!sameSong) this.release?.();
     this.info = info;
     this.markDirty(heardSeconds);
   }
@@ -275,8 +275,8 @@ export class DjWaves {
     this.el = h('div', { class: 'dj-waves' }, this.strips.a.el, this.strips.b.el);
   }
 
-  setTrack(id: DeckId, info: DjTrackInfo | null): void {
-    this.strips[id].setTrack(info, ZOOM_SECONDS[this.zoomIndex]);
+  setTrack(id: DeckId, info: DjTrackInfo | null, sameSong = false): void {
+    this.strips[id].setTrack(info, ZOOM_SECONDS[this.zoomIndex], sameSong);
   }
 
   markDirty(): void {

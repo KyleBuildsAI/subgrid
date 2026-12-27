@@ -28,6 +28,7 @@ export interface DjTrackInfo {
   title: string;
   artist: string;
   analysis: TrackAnalysis | null;
+  analysing?: boolean;
   grid: GridOverride | null;
 }
 
@@ -329,9 +330,14 @@ class DeckPanel {
     this.mixer.releaseFaders(this.deck.id);
   }
 
-  setTrack(info: DjTrackInfo | null): void {
-    this.release();
+  get waitingForMix(): boolean {
+    return this.loading !== null || (!!this.info?.analysing && !this.info.grid);
+  }
+
+  setTrack(info: DjTrackInfo | null, sameSong = false): void {
+    if (!sameSong) this.release();
     this.info = info;
+    this.el.setAttribute('data-analysis', info?.analysing ? 'pending' : info?.analysis ? 'ready' : 'unavailable');
     this.showTitle();
   }
 
@@ -344,7 +350,8 @@ class DeckPanel {
 
   private showTitle(): void {
     showText(this.title, this.loading ?? this.info?.title ?? 'NO TRACK');
-    showText(this.artist, this.loading !== null ? 'LOADING' : this.info?.artist ?? 'Drop a track or click to load');
+    const subtitle = this.info?.analysing ? 'ANALYSING' : this.info?.artist ?? 'Drop a track or click to load';
+    showText(this.artist, this.loading !== null ? 'LOADING' : subtitle);
   }
 
   settings(): DeckSettings {
@@ -448,13 +455,18 @@ export class DjConsole {
     this.mixer.applySettings(mixer);
   }
 
-  setTrack(id: DeckId, info: DjTrackInfo | null): void {
-    this.panels[id].setTrack(info);
+  setTrack(id: DeckId, info: DjTrackInfo | null, sameSong = false): void {
+    this.panels[id].setTrack(info, sameSong);
+    this.updateMixLoading();
   }
 
   setLoading(id: DeckId, title: string | null): void {
     this.panels[id].setLoading(title);
-    this.mixer.setLoading(DECK_IDS.find((deck) => this.panels[deck].loading !== null) ?? null);
+    this.updateMixLoading();
+  }
+
+  private updateMixLoading(): void {
+    this.mixer.setLoading(DECK_IDS.find((deck) => this.panels[deck].waitingForMix) ?? null);
   }
 
   setPhones(devices: { id: string; label: string }[], selected: string | null): void {

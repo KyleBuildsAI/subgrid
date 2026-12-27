@@ -215,6 +215,7 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
       check(buttons[1], 'Missing deck B load button on the second test track.');
       buttons[1].click();
       await until(() => first.state.playing && second.state.loaded, STARTUP_MS);
+      await until(() => !!dj.grid('a') && !!dj.grid('b') && !!first.state.trackBpm && !!second.state.trackBpm, STARTUP_MS);
       const gridA = dj.grid('a');
       const gridB = dj.grid('b');
       check(gridA && gridB, 'Both DJ tracks need grids.');

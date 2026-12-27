@@ -8,6 +8,9 @@ files:
   - dist/**
   - electron/**
   - package.json
+extraResources:
+  - from: native/build/Release/snap.node
+    to: snap.node
 extraFiles:
   - LICENSE
   - THIRD-PARTY-NOTICES.md

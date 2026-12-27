@@ -19,6 +19,30 @@ function rig(seconds = 8) {
 }
 
 describe('Platter', () => {
+  it('applies a late first grid once without moving playback or replacing a hand-set cue', () => {
+    const { deckB, samples, run } = rig();
+    deckB.load(samples, samples, null, 1.25);
+    deckB.hotCueDown(2);
+    deckB.play();
+    run(0.1);
+    const { position } = deckB.state;
+    deckB.setGrid(grid(120, 0.19));
+    expect(deckB.state).toMatchObject({ position, playing: true, cue: 0.19, trackBpm: 120 });
+    expect(deckB.state.hotCues[2]).toBe(1.25);
+    deckB.setGrid(grid(130, 0.22));
+    expect(deckB.state.cue).toBe(0.19);
+
+    deckB.load(samples, samples, null, 1.25);
+    deckB.cueDown();
+    deckB.setGrid(grid(120, 0.19));
+    expect(deckB.state.cue).toBe(1.25);
+    deckB.load(samples, samples, null);
+    deckB.cueDown(); // A preview must still return to the cue originally pressed.
+    deckB.setGrid(grid(120, 0.19));
+    deckB.cueUp();
+    expect(deckB.state.position).toBe(0);
+  });
+
   it('holds speed to the sample over a minute, including reverse', () => {
     const { deckA, run } = rig(70);
     deckA.setTempo(0.073);
@@ -290,6 +314,27 @@ describe('Platter', () => {
     deckA.scratchBy(-0.15, 0.01);
     run(0.3);
     expect(deckB.state.position - start).toBeCloseTo(0.3, 8);
+  });
+
+  it('seeks by exact track seconds from the playing head without changing quantize', () => {
+    const { deckA, run } = rig(20);
+    deckA.setGrid(grid(128, 0.08));
+    deckA.setQuantize(true);
+    deckA.play();
+    run(0.4);
+    const start = deckA.state.position;
+    deckA.seekBy(5);
+    expect(deckA.state.position).toBeCloseTo(start + 5, 8);
+    deckA.seekBy(-5);
+    expect(deckA.state.position).toBeCloseTo(start, 8);
+    expect(deckA.state.quantize).toBe(true);
+    // An ordinary waveform seek still preserves the current phase.
+    deckA.seek(start + 5);
+    expect(deckA.state.position).toBeCloseTo(start + 11 * 60 / 128, 8);
+    deckA.seekBy(-10);
+    expect(deckA.state.position).toBe(0);
+    deckA.seekBy(30);
+    expect(deckA.state.position).toBe(20);
   });
 
   it('preserves the playing position at a quantized jump right on a beat', () => {

@@ -1,5 +1,5 @@
 import type { TrackAnalysis } from '../audio/analysis-core';
-import { analyseInWorker, decodeToMono, locateInWorker, MAX_ANALYSIS_SECONDS } from '../audio/analyze-track';
+import { MAX_ANALYSIS_SECONDS } from '../audio/analyze-track';
 import { ClockCheck } from '../audio/clock-check';
 import { AudioEngine, DELAY_DIVISIONS, eqKnobToDb, type EqBand } from '../audio/engine';
 import { FeatureExtractor, type GridOverride } from '../audio/features';
@@ -26,7 +26,7 @@ import { Director } from './director';
 import { onLinkPort, type LinkMessage, type LinkReply, type OutputStats } from './link';
 import { OutputStage } from './output-stage';
 import { buildOperatorDom, type OperatorRefs } from './operator-dom';
-import { mimeFor, sourceFileName, sourceName, trackNames, type Platform, type TrackMeta, type TrackSource } from './platform';
+import { sourceFileName, sourceName, trackNames, type Platform, type TrackMeta, type TrackSource } from './platform';
 import { Ratings } from './ratings';
 import { sceneShortcut } from './scene-order';
 import { Show, type Showing } from './show';
@@ -36,6 +36,8 @@ import type { ShowSettings } from './visual';
 import { runShowKey, ShowKeys, type ShowKey } from './visual-keys';
 import { VisualList } from './visual-list';
 import { loadVisual, restoreVisual } from './visual-loader';
+import { TrackLoader } from './track-loader';
+import { VisualSync } from './visual-sync';
 import { wireWindowButtons } from './window-buttons';
 
 export interface Track {
@@ -146,8 +148,9 @@ export class OperatorApp {
     this.sendFrame(this.sampleFrame(now), now);
     this.stage?.warmHidden(now, (nowMs) => this.readPcm(nowMs));
   });
-  /** The worker holds the analysed track, so there is nothing to compare with before that. */
-  private readonly clockCheck = new ClockCheck(this.engine, async (snippet, searchSeconds) => (this.analysis ? locateInWorker(snippet, searchSeconds) : null));
+  private readonly loads: TrackLoader;
+  private readonly clockCheck = new ClockCheck(this.engine, async (snippet, searchSeconds) =>
+    this.analysis && !this.dj.active ? this.loads.locate(snippet, searchSeconds) : null);
   /** Samples for the MilkDrop engines of both windows, refilled from the audio tap at most once per frame. */
   private readonly pcm: MilkPcm = createMilkPcm();
   private pcmStamp = Number.NaN;
@@ -166,14 +169,22 @@ export class OperatorApp {
   private reverbOn = false;
   private delayOn = false;
   private volumeKnob: Knob | null = null;
+  private readonly visualSync: VisualSync;
 
   private constructor(
     root: HTMLElement,
     private readonly platform: Platform,
     private readonly state: PersistedState,
   ) {
+    this.loads = new TrackLoader(platform);
     this.features = new FeatureExtractor(this.engine);
     this.refs = buildOperatorDom(root, platform.isDesktop, platform.hasWindowButtons);
+    this.visualSync = new VisualSync(
+      state,
+      async () => navigator.mediaDevices?.enumerateDevices() ?? [],
+      (ms, label) => this.applySync(ms, label),
+      () => this.persist(),
+    );
     // Wired before the GPU starts: the window has no frame, so these are its only buttons from the first moment on.
     if (this.refs.windowButtons) wireWindowButtons(this.refs.windowButtons, platform);
     this.library = new PresetLibrary({
@@ -212,7 +223,13 @@ export class OperatorApp {
       selected: () => this.tracks.find((track) => track.id === this.selectedId) ?? this.tracks[0],
       analysis: () => this.analysis,
       add: (sources) => this.addSources(sources, false),
-      begin: () => this.resetTransport(),
+      loads: this.loads,
+      begin: () => {
+        this.resetTransport();
+        this.loads.releasePlayback();
+      },
+      openPlayback: (track) => this.loads.openPlayback(track, this.engine),
+      preload: (track) => this.preloadNext(track, true),
       follow: (song) => this.followTrack(song),
       restore: (song, bytes) => this.restorePlayer(song, bytes),
       sharedKey: (key, shift) => this.sharedKey(key, shift),
@@ -228,6 +245,7 @@ export class OperatorApp {
       onSelect: (id) => {
         this.selectedId = id;
         this.renderQueue();
+        this.preloadNext(this.current(), this.dj.active, this.tracks.find(t => t.id === id));
       },
       onRemove: (id) => this.removeTrack(id),
       onRate: (id, changes) => {
@@ -278,7 +296,7 @@ export class OperatorApp {
     this.library.start().catch(() => this.toast('Could not read the preset folder.', true));
     void this.library.ready.then(() => { this.presetsRead = true; });
     void restoreVisual(this.state.visual, this.library.ready, () => !!this.target, (id) => this.show.start(id));
-    this.setSync(this.state.avOffsetMs);
+    void this.visualSync.refresh();
     this.refs.hud.setFx(false, false);
     this.renderQueue();
 
@@ -428,8 +446,12 @@ export class OperatorApp {
       this.persist();
     });
     for (const swatch of r.swatches) swatch.addEventListener('click', () => this.applyPalette(swatch.dataset.palette ?? 'acid'));
-    r.syncInput.addEventListener('input', () => this.setSync(Number(r.syncInput.value)));
-    r.syncReset.addEventListener('click', () => this.setSync(DEFAULT_STATE.avOffsetMs));
+    r.syncInput.addEventListener('input', () => this.visualSync.set(Number(r.syncInput.value)));
+    r.syncInput.addEventListener('change', () => this.persist(true));
+    r.syncReset.addEventListener('click', () => {
+      this.visualSync.set(DEFAULT_STATE.avOffsetMs);
+      this.persist(true);
+    });
     r.stage.addEventListener('dblclick', () => this.setStage(!this.stageOn));
     this.waveform.onSeek = (seconds) => this.engine.seek(seconds);
     window.addEventListener('mousemove', () => this.wake());
@@ -537,7 +559,13 @@ export class OperatorApp {
       this.outputFeed.stop();
     });
     onLinkPort((port) => this.attachPort(port));
-    window.addEventListener('focus', () => void this.loadRatings(this.tracks, true));
+    const outputChanged = () => void this.visualSync.refresh(true);
+    navigator.mediaDevices?.addEventListener('devicechange', outputChanged);
+    this.engine.ctx.addEventListener('sinkchange', outputChanged);
+    window.addEventListener('focus', () => {
+      void this.visualSync.refresh();
+      void this.loadRatings(this.tracks, true);
+    });
     const settings = this.refs.settings;
     if (settings.updateButton) {
       wireUpdateButton(settings.updateButton, {
@@ -565,9 +593,16 @@ export class OperatorApp {
     this.tracks.push(...added);
     this.renderQueue();
     this.persist();
-    void this.loadMetas(added);
+    void this.loadMetas(added).then(() => {
+      if (added.length && this.tracks.includes(added[0]) && (this.current() || this.dj.active || playFirst)) {
+        this.preloadNext(this.current(), this.dj.active, added[0]);
+      }
+    });
     void this.loadRatings(added);
     if (playFirst && added.length && !this.dj.active) void this.playTrack(added[0].id, true);
+    else if (added.length && this.currentId === this.tracks[this.tracks.length - added.length - 1]?.id) {
+      this.preloadNext(this.current(), this.dj.active);
+    }
     return added;
   }
 
@@ -634,11 +669,13 @@ export class OperatorApp {
     if (this.selectedId === id) this.selectedId = this.tracks[Math.min(index, this.tracks.length - 1)]?.id ?? null;
     if (this.dj.active) this.dj.remove(id);
     else if (this.currentId === id) this.stopCurrent();
+    this.preloadNext(this.current(), this.dj.active);
     this.renderQueue();
     this.persist();
   }
 
   private clearQueue(): void {
+    this.loads.cancelPreload();
     this.tracks = [];
     this.selectedId = null;
     if (this.dj.active) this.dj.remove();
@@ -650,6 +687,8 @@ export class OperatorApp {
   private stopCurrent(): void {
     this.resetTransport();
     this.engine.unload();
+    this.loads.releasePlayback();
+    this.loads.cancelPreload();
     this.waveform.clear();
     this.followTrack(null);
   }
@@ -681,8 +720,16 @@ export class OperatorApp {
     return this.tracks.find((t) => t.id === this.currentId);
   }
 
+  private preloadNext(track: Track | undefined, dj = false, priority?: Track): void {
+    const start = priority ? this.tracks.indexOf(priority) : track ? this.tracks.indexOf(track) + 1 : 0;
+    const queue = this.tracks.slice(start).concat(this.tracks.slice(0, start));
+    this.loads.preload(dj ? queue.filter(t => t.id !== this.dj.loaded.a && t.id !== this.dj.loaded.b) : queue,
+      dj ? this.engine.ctx : undefined);
+  }
+
   private resetTransport(): number {
     this.clockCheck.stop();
+    this.loads.resetClock();
     this.endTaps();
     this.cuePoint = null;
     this.waveform.setCue(null);
@@ -691,11 +738,12 @@ export class OperatorApp {
   }
 
   private restorePlayer(song: DjSong | null, bytes?: ArrayBuffer): void {
-    if (!song || !bytes) return this.stopCurrent();
+    if (!song) return this.stopCurrent();
     this.followTrack(song);
+    // The regular clock was hidden while the DJ decks were playing.
+    this.updateTime();
     if (song.analysis) this.waveform.setAnalysis(song.analysis, this.engine.duration, song.grid);
-    else this.waveform.setLive(this.engine.duration, 'LIVE ANALYSIS');
-    // ClockCheck searches the worker's last track, which may have been on the other deck.
+    else this.waveform.setLoading(this.engine.duration);
     void this.analyse(song.track, bytes, ++this.loadToken);
   }
 
@@ -728,12 +776,9 @@ export class OperatorApp {
     this.waveform.setGrid(grid);
     this.followTrack({ track, analysis: null, grid });
 
-    let bytes: ArrayBuffer;
+    let bytes: ArrayBuffer | undefined;
     try {
-      bytes = await this.platform.readBytes(track.source);
-      if (token !== this.loadToken) return;
-      const url = URL.createObjectURL(new Blob([bytes], { type: mimeFor(sourceFileName(track.source)) }));
-      await this.engine.load(url);
+      ({ bytes } = await this.loads.openPlayback(track, this.engine));
     } catch (error) {
       if (token === this.loadToken) this.failTrack(track, error);
       return;
@@ -745,7 +790,7 @@ export class OperatorApp {
     this.renderQueue();
     this.persist();
     if (autoplay) await this.play();
-    await this.analyse(track, bytes, token);
+    if (token === this.loadToken) await this.analyse(track, bytes, token);
   }
 
   private failTrack(track: Track, error: unknown): void {
@@ -756,19 +801,18 @@ export class OperatorApp {
     this.toast(`${track.name}: ${errorText(error)}`, true);
   }
 
-  private async analyse(track: Track, bytes: ArrayBuffer, token: number): Promise<void> {
+  private async analyse(track: Track, bytes: ArrayBuffer | undefined, token: number): Promise<void> {
     const duration = this.engine.duration;
     // 0 means the file does not say how long it is. Decoding hours of audio at once would exhaust the memory.
     if (duration <= 0 || duration > MAX_ANALYSIS_SECONDS) {
       this.waveform.setLive(duration, duration > 0 ? 'LONG MIX · LIVE ANALYSIS' : 'LIVE ANALYSIS');
+      this.preloadNext(track);
       return;
     }
     const started = performance.now();
     try {
-      const mono = await decodeToMono(bytes);
-      if (token !== this.loadToken) return;
-      const analysis = await analyseInWorker(mono, track.meta?.bpm ?? null);
-      if (token !== this.loadToken) return;
+      const analysis = await this.loads.regular(track, () => token === this.loadToken, bytes);
+      if (!analysis || token !== this.loadToken) return;
       this.analysisMs = performance.now() - started;
       this.analysis = analysis;
       this.features.setAnalysis(analysis);
@@ -783,6 +827,8 @@ export class OperatorApp {
       console.error('[subgrid] analysis failed', error);
       this.toast('Track analysis failed, using live beat detection', true);
       this.waveform.setLive(duration, 'LIVE ANALYSIS');
+    } finally {
+      if (token === this.loadToken) this.preloadNext(track);
     }
   }
 
@@ -1029,13 +1075,12 @@ export class OperatorApp {
   }
 
   /** How long the visuals wait for the speakers. */
-  private setSync(ms: number): void {
-    this.state.avOffsetMs = ms;
+  private applySync(ms: number, label: string | null): void {
     this.engine.avOffset = ms / 1000;
     this.refs.syncInput.value = String(ms);
     this.refs.syncOutput.textContent = `${ms} ms`;
+    this.refs.syncInput.title = label === null ? 'Output unidentified. Adjustment lasts for this session.' : `Visual sync for ${label || 'this output'}`;
     this.syncTap();
-    this.persist();
   }
 
   private setFx(reverb: boolean, delay: boolean): void {
@@ -1275,11 +1320,11 @@ export class OperatorApp {
     this.toastTimer = window.setTimeout(() => el.classList.remove('is-visible'), isError ? 4500 : 2200);
   }
 
-  private persist(): void {
+  private persist(immediate = false): void {
     // A slow launch message must never let the initial control values erase the saved queue.
     if (!this.queueRestored) return;
     window.clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => {
+    const save = () => {
       const queue: string[] = [];
       const folders: (string | null)[] = [];
       this.state.current = -1;
@@ -1292,6 +1337,8 @@ export class OperatorApp {
       this.state.queue = queue;
       this.state.folders = folders;
       this.platform.saveState(this.state);
-    }, 400);
+    };
+    if (immediate) save();
+    else this.saveTimer = window.setTimeout(save, 400);
   }
 }

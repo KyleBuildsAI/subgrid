@@ -758,6 +758,42 @@ describe('Stages, settings and AUTO', () => {
     expect(played.has('builtin:acid-lattice')).toBe(true);
   });
 
+  it('runs AUTO from fresh defaults through both filters and back to mixed visuals', async () => {
+    let ticket = 0;
+    const { show, list, start, errors } = setup(DEFAULT_SHOW_SETTINGS.mix, () => ticket);
+    expect(show.settings).toMatchObject({ auto: true, mix: 'all', locked: false });
+    await start();
+    show.frame(0, 0, true);
+    // Force each family at both ends of the switch. A filtered draw must
+    // exclude an already warm visual too, even when the ticket favours it.
+    const steps = [
+      ['all', 'scene', 0.45],
+      ['all', 'builtin', 0.95],
+      ['scenes', 'scene', 0.95],
+      ['scenes', 'scene', 0],
+      ['milkdrop', 'builtin', 0.95],
+      ['milkdrop', 'library', 0],
+      ['all', 'builtin', 0],
+      ['all', 'scene', 0.95],
+      ['all', 'library', 0],
+    ] as const;
+    for (const [index, [mix, family, nextTicket]] of steps.entries()) {
+      show.setSettings({ mix });
+      await settle();
+      const cue = show.upcoming!;
+      expect(cue.ready).toBe(true);
+      expect(list.entry(cue.id)?.family).toBe(family);
+      const time = (index + 1) * 12;
+      show.frame(time, time, true);
+      await settle();
+      expect(show.current).toMatchObject({ id: cue.id, automatic: true });
+      ticket = nextTicket;
+      show.frame(time + 2, time + 2, true);
+      await settle();
+    }
+    expect(errors).toEqual([]);
+  });
+
   it('renormalizes family shares with a missing family and never draws excluded groups', async () => {
     for (const [ticket, family] of [[0.42, 'builtin'], [0.43, 'library']] as const) {
       const { show, start, list } = setup('milkdrop', () => ticket);

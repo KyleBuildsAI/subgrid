@@ -39,6 +39,7 @@ function fail(error) {
   send({ line: 'FAIL ' + message.replace(/\s+/g, ' '), failed: true }, () => app.exit(1));
 }
 
+let operatorCreated = false;
 app.on('browser-window-created', (_event, win) => {
   // The shell calls show() on ready-to-show. Substitute only for this window, without activating it.
   const edge = Math.max(...screen.getAllDisplays().map(({ bounds }) => bounds.x + bounds.width));
@@ -49,12 +50,17 @@ app.on('browser-window-created', (_event, win) => {
   win.webContents.on('render-process-gone', (_event, details) => fail('Renderer stopped: ' + details.reason));
   win.webContents.on('preload-error', (_event, _file, error) => fail(error));
   win.webContents.once('did-fail-load', (_event, code, description) => fail(`Load failed ${code} ${description}`));
+  // A pass that opens the output drives that window itself.
+  if (operatorCreated) return;
+  operatorCreated = true;
   win.once('ready-to-show', () => {
     const driver = new Driver(win, out, realOutput);
     async function run() {
       await driver.start(edge);
-      if (pass !== 'restart') await driver.openFolder();
-      if (pass === 'dj') await dj(driver);
+      if (pass !== 'restart' && pass !== 'snap') await driver.openFolder();
+      if (pass === 'snap') await (await import('./snap.ts')).snap(driver);
+      else if (pass === 'shortcuts') await (await import('./shortcuts.ts')).shortcuts(driver);
+      else if (pass === 'dj') await dj(driver);
       else if (pass === 'ratings') await ratings(driver);
       else await settings(driver, pass === 'restart');
       send({ finished: true }, () => app.exit(0));

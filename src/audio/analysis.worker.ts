@@ -1,4 +1,4 @@
-import { analyseMono, transferablesOf, type TrackAnalysis } from './analysis-core';
+import { ANALYSIS_SAMPLE_RATE, analyseMono, transferablesOf, type TrackAnalysis } from './analysis-core';
 import { findClockLead, type LiveSnippet } from './clock-check';
 
 interface AnalyseRequest {
@@ -6,6 +6,7 @@ interface AnalyseRequest {
   mono: Float32Array;
   sampleRate: number;
   bpmHint: number | null;
+  keepClock: boolean;
 }
 
 interface LocateRequest {
@@ -14,7 +15,7 @@ interface LocateRequest {
   searchSeconds: number;
 }
 
-export type WorkerRequest = AnalyseRequest | LocateRequest;
+export type WorkerRequest = AnalyseRequest | LocateRequest | { clock: Float32Array };
 export type WorkerResponse = { id: number; ok: true; result: TrackAnalysis | number | null } | { id: number; ok: false; error: string };
 
 interface WorkerScope {
@@ -23,10 +24,14 @@ interface WorkerScope {
 }
 
 const scope = self as unknown as WorkerScope;
-/** The last analysed track, kept to look up what is playing: 5 MB a minute. */
+/** Keep only the regular player reference. A speculative or DJ analysis must never replace it. */
 let track: { mono: Float32Array; sampleRate: number } | null = null;
 
 scope.onmessage = (event) => {
+  if ('clock' in event.data) {
+    track = { mono: event.data.clock, sampleRate: ANALYSIS_SAMPLE_RATE };
+    return;
+  }
   const { id } = event.data;
   try {
     if ('snippet' in event.data) {
@@ -34,7 +39,7 @@ scope.onmessage = (event) => {
       return;
     }
     const { mono, sampleRate, bpmHint } = event.data;
-    track = { mono, sampleRate };
+    if (event.data.keepClock) track = { mono, sampleRate };
     const analysis = analyseMono(mono, sampleRate, { bpmHint });
     scope.postMessage({ id, ok: true, result: analysis }, transferablesOf(analysis));
   } catch (error) {

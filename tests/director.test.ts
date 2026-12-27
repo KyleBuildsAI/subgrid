@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Director, type PlannedChange } from '../src/app/director';
 import { CUT, SHOW_PACES } from '../src/app/visual';
-import { INTENSITY_RATE } from '../src/audio/analysis-core';
+import { INTENSITY_RATE, intensityCurve } from '../src/audio/analysis-core';
 
 function track(bpm: number | null, drops: number[] = [], duration = 180) {
   return { bpm, beatOffset: 0, downbeat: 0, drops: Float32Array.from(drops), duration, intensity: new Float32Array() };
@@ -102,6 +102,100 @@ describe('Phrase grid', () => {
         expect(director.plan?.time).toBe(32);
       }
     }
+  });
+});
+
+describe('Section energy', () => {
+  function section(level: number) {
+    return new Float32Array(180 * INTENSITY_RATE).fill(level);
+  }
+
+  it.each([
+    [0.15, 34, 16, 8],
+    [0.5, 26, 12, 6],
+    [0.9, 16, 8, 4],
+  ])('scales every pace on the same 120 BPM grid at intensity %f', (level, calm, flow, wild) => {
+    const director = new Director(() => 0);
+    director.setTrack({ ...track(120), intensity: section(level) });
+    director.frame(0, 0, true);
+    for (const pace of SHOW_PACES) {
+      director.setPace(pace);
+      expect(director.plan).toMatchObject({ kind: 'phrase', time: { calm, flow, wild }[pace] });
+    }
+  });
+
+  it('uses the analyzer output across a quiet and loud section of one track', () => {
+    const rate = 1000;
+    const samples = new Float32Array(rate * 48).fill(0.05);
+    samples.fill(0.8, rate * 14);
+    const director = new Director(() => 0);
+    director.setTrack({ ...track(120, [], 48), intensity: intensityCurve(samples, rate) });
+    director.frame(0, 0, true);
+    expect(director.plan?.time).toBe(16);
+    const first = director.frame(16, 16, true)!;
+    expect(first.energy).toBeGreaterThan(2 / 3);
+    director.changed(first.transition.style);
+    expect(director.plan?.time).toBe(24);
+  });
+
+  it('averages a bar, keeps a committed target, then measures again from the landing', () => {
+    const director = new Director(() => 0);
+    const intensity = section(0.2);
+    intensity[0] = 1;
+    intensity.fill(0.9, 4 * INTENSITY_RATE);
+    intensity.fill(0.5, 24 * INTENSITY_RATE);
+    director.setTrack({ ...track(120), intensity });
+    director.frame(0, 0, true);
+    expect(director.plan?.time).toBe(16);
+    director.frame(12, 12, true);
+    expect(director.progress).toBe(0.75);
+    const loud = director.frame(16, 16, true)!;
+    expect(loud.transition.style).toBe('shock');
+    director.changed(loud.transition.style);
+    expect(director.plan?.time).toBe(24);
+    const groove = director.frame(23, 23, true)!;
+    director.changed(groove.transition.style);
+    expect(director.plan?.time).toBe(36);
+  });
+
+  it('honours corrected downbeats and protects a drop even at the short end of FLOW', () => {
+    const director = new Director(() => 0);
+    director.setTrack({ ...track(120, [12.25]), beatOffset: 0.25, intensity: section(0.85) });
+    director.frame(0, 0, true);
+    expect(director.plan).toMatchObject({ kind: 'drop', time: 12.25 });
+    director.changed(director.frame(11.75, 11.75, true)!.transition.style);
+    expect(director.plan?.time).toBe(20.25);
+    director.setGrid({ bpm: 150, offset: 0.1, downbeat: 3 });
+    expect(director.plan?.time).toBeCloseTo(20.5);
+  });
+
+  it('uses the local section after a seek or LOCK and never catches up on skipped drops', () => {
+    const director = new Director(() => 0);
+    const intensity = section(0.15);
+    intensity.fill(0.9, 30 * INTENSITY_RATE, 50 * INTENSITY_RATE);
+    director.setTrack({ ...track(120, [25, 52]), intensity });
+    director.frame(0, 0, true);
+    expect(director.plan?.time).toBe(16);
+    expect(director.frame(32, 0.1, true)).toBeNull();
+    expect(director.plan?.time).toBe(40);
+    director.setEnabled(false);
+    expect(director.frame(52, 20.1, true)).toBeNull();
+    director.setEnabled(true);
+    expect(director.frame(54, 22.1, true)).toBeNull();
+    expect(director.plan?.time).toBe(70);
+  });
+
+  it('adapts a timer after analysis arrives and restores the baseline for incomplete data', () => {
+    const director = new Director(() => 0);
+    director.frame(0, 0, true);
+    director.frame(3, 3, true);
+    for (const [level, time] of [[0.9, 8], [0.1, 16], [NaN, 12]]) {
+      director.setAnalysis({ ...track(null), intensity: section(level) });
+      expect(director.plan).toMatchObject({ kind: 'timer', time });
+      expect(Number.isFinite(director.plan!.energy)).toBe(true);
+    }
+    director.setAnalysis({ ...track(120), intensity: Float32Array.of(1) });
+    expect(director.plan?.time).toBe(16);
   });
 });
 

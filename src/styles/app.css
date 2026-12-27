@@ -693,7 +693,8 @@ svg { display: block; }
   z-index: 5;
 }
 
-.output:not(.is-awake) .output-bar { display: none; }
+/* A native caption hover stops DOM mousemove. Keep the picker target until the pointer leaves. */
+.output:not(.is-awake) .output-bar:not(:has(.is-native-hover)) { display: none; }
 .output-bar span { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.2em; color: var(--ink-2); }
 .output-bar .actions { display: flex; align-items: center; gap: 12px; -webkit-app-region: no-drag; }
 

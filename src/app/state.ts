@@ -34,7 +34,9 @@ export interface PersistedState {
   lastPreset: VisualId;
   show: ShowSettings;
   division: DelayDivision;
+  /** Previous single calibration, consumed once when the playback endpoint is known. */
   avOffsetMs: number;
+  avOffsetsByDevice: Record<string, number>;
   /** Manual BPM / grid corrections, keyed by file path. */
   grids: Record<string, GridOverride>;
   hotCues: Record<string, (number | null)[]>;
@@ -57,10 +59,10 @@ const LEGACY_SCENES = ['scene:magnetic', 'scene:orbit', 'scene:grid', 'scene:pul
 /** Preset ids are short ('lib:' plus 16 hex digits); longer strings did not come from the app. */
 const MAX_PRESET_ID_LENGTH = 200;
 
-/** Fresh sessions start with AUTO on and the first native scene already in view. */
 /** Enough for slow Bluetooth headphones. */
 export const SYNC_MAX_MS = 400;
 
+/** Fresh sessions start with AUTO on and the first native scene already in view. */
 export const DEFAULT_STATE: PersistedState = {
   version: 1,
   queue: [],
@@ -77,6 +79,7 @@ export const DEFAULT_STATE: PersistedState = {
   show: DEFAULT_SHOW_SETTINGS,
   division: '1/8T',
   avOffsetMs: 0,
+  avOffsetsByDevice: {},
   grids: {},
   hotCues: {},
   phonesDevice: null,
@@ -131,6 +134,20 @@ function sanitizeCues(raw: unknown): PersistedState['hotCues'] {
 
 function num(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
+
+/** The two system aliases can point to different equipment from one moment to the next. */
+export function isPlaybackDeviceId(id: string): boolean {
+  return !!id.trim() && id.length <= 512 && id !== 'default' && id !== 'communications' && !(id in Object.prototype);
+}
+
+function sanitizeOffsets(raw: unknown): Record<string, number> {
+  const offsets: Record<string, number> = {};
+  if (Array.isArray(raw)) return offsets;
+  for (const [id, ms] of Object.entries(record(raw))) {
+    if (isPlaybackDeviceId(id) && typeof ms === 'number' && Number.isFinite(ms)) offsets[id] = num(ms, 0, -100, SYNC_MAX_MS);
+  }
+  return offsets;
 }
 
 /** `value` when it is one of `allowed`, else `fallback`. */
@@ -212,6 +229,7 @@ export function sanitizeState(raw: unknown): PersistedState {
   if (r.grids && typeof r.grids === 'object') {
     for (const [key, value] of Object.entries(r.grids as Record<string, unknown>)) if (isGrid(value)) grids[key] = value;
   }
+  const avOffsetsByDevice = sanitizeOffsets(r.avOffsetsByDevice);
   return {
     version: 1,
     queue,
@@ -227,7 +245,8 @@ export function sanitizeState(raw: unknown): PersistedState {
     lastPreset: presetId(r.lastPreset === undefined ? r.milkPreset : r.lastPreset, DEFAULT_MILK_PRESET),
     show: sanitizeShow(r.show),
     division: DELAY_DIVISIONS.includes(r.division as DelayDivision) ? (r.division as DelayDivision) : d.division,
-    avOffsetMs: num(r.avOffsetMs, d.avOffsetMs, -100, SYNC_MAX_MS),
+    avOffsetMs: Object.keys(avOffsetsByDevice).length ? 0 : num(r.avOffsetMs, d.avOffsetMs, -100, SYNC_MAX_MS),
+    avOffsetsByDevice,
     grids,
     hotCues: sanitizeCues(r.hotCues),
     phonesDevice: typeof r.phonesDevice === 'string' && r.phonesDevice.trim() && r.phonesDevice.length <= 512 ? r.phonesDevice : null,
