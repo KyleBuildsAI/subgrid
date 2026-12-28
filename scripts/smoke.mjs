@@ -242,7 +242,11 @@ async function runSmoke() {
   }
   console.log(`[smoke] ${path.basename(command)} -> ${outDir}`);
   let step = 'starting Electron';
-  const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+  // Finder and the self-extracting Windows launcher start a second process.
+  // They cannot forward Node's IPC handle. Use the on-disk report and wait for exit.
+  const wrapper = finder || (process.platform === 'win32' && exe && /-portable\.exe$/i.test(exe));
+  const stdio = wrapper ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'ipc'];
+  const child = spawn(command, args, { cwd: root, stdio, windowsHide: true });
   child.stdout.pipe(process.stdout);
   child.stderr.pipe(process.stderr);
   const guard = setTimeout(() => {

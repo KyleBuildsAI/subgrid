@@ -259,6 +259,17 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       enter('the displayed playheads and sync indicators');
       await until(() => first.state.position > startA && second.state.position > startB
         && first.state.playing && second.state.playing && second.state.synced, 2000);
+      // The audio may already be playing while the compositor still shows LOADING.
+      // Verify the visible controls, then allow two complete frames before capture.
+      const ready = '.dj-deck[aria-busy="false"]';
+      await until(() => refs.app.querySelectorAll(ready + ' .play.is-playing').length === 2
+        && !!refs.app.querySelector(ready + '[data-deck="b"] [title="Sync to the master deck"][aria-pressed="true"]'), 2000);
+      let presented = 0;
+      const nextFrame = () => {
+        if (++presented < 3) requestAnimationFrame(nextFrame);
+      };
+      requestAnimationFrame(nextFrame);
+      await until(() => presented === 3, STARTUP_MS);
       await capture('17-dj-deck');
       app.setStage(true);
       try {
