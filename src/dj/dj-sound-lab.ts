@@ -1,4 +1,5 @@
 import { AudioEngine } from '../audio/engine';
+import { scheduleHandoff, selectInputs } from '../audio/transport-fade';
 import type { DjMixerGraph } from './dj-mixer';
 import { createDjEngine } from './dj-engine';
 import { BEAT_FX, COLOR_FX, type DjDeck } from './dj-types';
@@ -731,6 +732,48 @@ const slowWheel = measure(2.18, async ({ decks }, render, rate) => {
   };
 });
 
+/** Feed the two transport gains to separate channels and check every automation sample. */
+async function handoff(): Promise<Result> {
+  const readings: string[] = [];
+  let pass = true;
+  for (const rate of [44100, 48000]) {
+    for (const target of ['dj', 'player'] as const) {
+      const frames = Math.round(0.04 * rate);
+      const lead = 256;
+      const ctx = new OfflineAudioContext(2, lead + frames + 384, rate);
+      const source = ctx.createConstantSource();
+      const player = ctx.createGain();
+      const djInput = ctx.createGain();
+      const inputs = { ctx, playerGain: player.gain, djInput };
+      const channels = ctx.createChannelMerger(2);
+      source.connect(player).connect(channels, 0, 0);
+      source.connect(djInput).connect(channels, 0, 1);
+      channels.connect(ctx.destination);
+      selectInputs(inputs, target === 'dj' ? 'player' : 'dj');
+      const end = scheduleHandoff(inputs, target);
+      const settled = ctx.suspend((lead + frames + 128) / rate);
+      source.start();
+      const rendering = ctx.startRendering();
+      await settled;
+      // Keep both sources running through teardown. Even a single leaked sample must fail.
+      selectInputs(inputs, target);
+      await ctx.resume();
+      const buffer = await rendering;
+      const incoming = buffer.getChannelData(target === 'dj' ? 1 : 0);
+      const outgoing = buffer.getChannelData(target === 'dj' ? 0 : 1);
+      let error = 0;
+      for (let i = 0; i < buffer.length; i++) {
+        const progress = Math.max(0, Math.min(1, (i - lead) / frames));
+        error = Math.max(error, Math.abs(incoming[i] - progress), Math.abs(outgoing[i] - (1 - progress)));
+      }
+      const step = Math.max(slope(incoming), slope(outgoing));
+      if (!(Math.round(end * rate) === lead + frames && error < 1e-5 && step < 1.01 / frames)) pass = false;
+      readings.push(`${rate} Hz to ${target} ${frames} frames, peak step=${step.toFixed(6)}, error=${error.toExponential(1)}`);
+    }
+  }
+  return { pass, measurements: readings.join(' | ') };
+}
+
 // Only --live uses the device clock. A missed deadline here says nothing about offline sound.
 async function live(name: 'cpu' | 'dispose'): Promise<Result> {
   const audio = new AudioEngine();
@@ -835,7 +878,7 @@ async function live(name: 'cpu' | 'dispose'): Promise<Result> {
 }
 
 const sound = {
-  load, playback, sync, keyLock, loop, eq, blend, echoTail, autoGain, effects, crossfader, scratch, slowWheel,
+  load, playback, sync, keyLock, loop, eq, blend, echoTail, autoGain, effects, crossfader, handoff, scratch, slowWheel,
   cpu: () => live('cpu'), dispose: () => live('dispose'),
 };
 

@@ -2,6 +2,7 @@ import type { TrackAnalysis } from '../audio/analysis-core';
 import type { AudioEngine } from '../audio/engine';
 import type { GridOverride } from '../audio/features';
 import { analysedGrid } from '../audio/tempo';
+import { crossfade, selectInputs } from '../audio/transport-fade';
 import type { DjPlayer } from '../dj/dj-engine';
 import { DECK_IDS, type DeckAudio, type DeckId, type Recycle } from '../dj/dj-types';
 import type { DjConsole } from '../dj/ui/dj-console';
@@ -79,20 +80,6 @@ function checkDuration(seconds: number | null): void {
 
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Both paths meet before the program volume. Keep that control untouched during the handoff. */
-async function crossfade(audio: AudioEngine, entering: boolean): Promise<void> {
-  const started = performance.now();
-  const duration = 40;
-  for (;;) {
-    const progress = Math.min(1, (performance.now() - started) / duration);
-    const mix = entering ? progress : 1 - progress;
-    audio.djInput.gain.value = mix;
-    audio.element.volume = 1 - mix;
-    if (progress >= 1) return;
-    await new Promise((resolve) => setTimeout(resolve, 4));
-  }
 }
 
 export class DjMode {
@@ -185,7 +172,7 @@ export class DjMode {
       if (track !== this.host.current()) {
         throw new Error('The playing track changed. Try again.');
       }
-      audio.djInput.gain.value = 0;
+      selectInputs(audio, 'player');
       if (prepared) {
         const playing = audio.playing;
         const position = Math.max(0, audio.position - (playing ? audio.clockLead : 0));
@@ -199,15 +186,15 @@ export class DjMode {
             engine.decks.a.seek(target);
             await engine.snapshot();
           }
-          await crossfade(audio, true);
+          await crossfade(audio, 'dj');
         }
         if (track !== this.host.current()) throw new Error('The playing track changed. Try again.');
       }
       this.host.begin();
       audio.pause();
       audio.unload();
-      audio.element.volume = 1;
-      audio.djInput.gain.value = 1;
+      // The other transport may still deliver a render block while starting or stopping.
+      selectInputs(audio, 'dj');
       this.session = session;
       refs.wave.after(waves.el);
       refs.deck.append(panel.el);
@@ -218,7 +205,6 @@ export class DjMode {
       this.host.refresh();
       void this.listDevices(session);
     } catch (error) {
-      audio.element.volume = 1;
       this.close(engine);
       throw error;
     }
@@ -271,15 +257,14 @@ export class DjMode {
         const { position, playing } = engine.decks[id].state;
         audio.element.currentTime = position;
         if (playing) {
-          audio.element.volume = 0;
+          selectInputs(audio, 'dj');
           await audio.play();
-          await crossfade(audio, false);
+          await crossfade(audio, 'player');
         }
       } catch (error) {
         this.loads.releasePlayback();
         audio.pause();
-        audio.element.volume = 1;
-        audio.djInput.gain.value = 1;
+        selectInputs(audio, 'dj');
         throw error;
       }
     } else audio.unload();
@@ -305,7 +290,7 @@ export class DjMode {
     }
     engine.dispose();
     this.host.audio.setStandIn(null);
-    this.host.audio.djInput.gain.value = 1;
+    selectInputs(this.host.audio, 'player');
   }
 
   private savedGrid(track: Track): GridOverride | null {

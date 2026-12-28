@@ -78,6 +78,7 @@ export interface PlaybackClock {
 
 export class AudioEngine implements CheckedEngine {
   readonly djInput: GainNode;
+  readonly playerGain: AudioParam;
   private standIn: PlaybackClock | null = null;
   private mediaLead = 0;
   readonly ctx: AudioContext;
@@ -87,7 +88,6 @@ export class AudioEngine implements CheckedEngine {
   readonly outputReady: Promise<void>;
   private readonly liveDelay: DelayNode;
   private readonly recorder: AnalyserNode;
-  private readonly trim: GainNode;
   private readonly eq: Record<EqBand, BiquadFilterNode>;
   private readonly highpass: BiquadFilterNode;
   private readonly lowpass: BiquadFilterNode;
@@ -137,7 +137,8 @@ export class AudioEngine implements CheckedEngine {
 
     const ctx = this.ctx;
     const source = ctx.createMediaElementSource(this.element);
-    this.trim = ctx.createGain();
+    const trim = ctx.createGain();
+    this.playerGain = trim.gain;
 
     const low = ctx.createBiquadFilter();
     low.type = 'lowshelf';
@@ -177,13 +178,13 @@ export class AudioEngine implements CheckedEngine {
     this.liveDelay = ctx.createDelay(MAX_TAP_DELAY_SECONDS);
     this.recorder = ctx.createAnalyser();
     this.recorder.fftSize = SNIPPET_SAMPLES;
-    this.trim.connect(this.recorder);
+    trim.connect(this.recorder);
 
     const fxBus = ctx.createGain();
     // The DJ mixer has its own tone controls and sends. Share only the program output.
     this.djInput = ctx.createGain();
     this.djInput.connect(fxBus);
-    source.connect(this.trim).connect(low).connect(mid).connect(high).connect(this.highpass).connect(this.lowpass);
+    source.connect(trim).connect(low).connect(mid).connect(high).connect(this.highpass).connect(this.lowpass);
     this.lowpass.connect(fxBus);
 
     this.delaySend = ctx.createGain();

@@ -7,7 +7,7 @@ if (flag('unit')) {
   await suite.close();
 } else {
   const live = flag('live');
-  const checks = ['load', 'playback', 'sync', 'keyLock', 'loop', 'eq', 'blend', 'echoTail', 'autoGain', 'effects', 'crossfader', 'scratch', 'slowWheel'];
+  const checks = ['load', 'playback', 'sync', 'keyLock', 'loop', 'eq', 'blend', 'echoTail', 'autoGain', 'effects', 'crossfader', 'handoff', 'scratch', 'slowWheel'];
   if (live) checks.push('cpu', 'dispose');
 
   await runLab(import.meta.url, {

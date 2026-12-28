@@ -80,10 +80,21 @@ function setup(current = false, playing = false) {
   createEngine.mockResolvedValue(engine);
   const readBytes = vi.fn(async () => new ArrayBuffer(4));
   const decode = vi.fn(async () => buffer());
-  const element = { volume: 1, currentTime: 0, paused: !playing };
+  let mediaVolume = 1;
+  const element = {
+    get volume() { return mediaVolume; }, set volume(value: number) { mediaVolume = value; },
+    currentTime: 0, paused: !playing,
+  };
+  const gain = () => ({
+    value: 1, cancelScheduledValues: vi.fn(),
+    setValueAtTime: vi.fn((_value: number, _time: number) => {}),
+    linearRampToValueAtTime: vi.fn((_value: number, _time: number) => {}),
+  });
+  const playerGain = gain();
+  const deckGain = gain();
   const audio = {
-    ctx: { decodeAudioData: decode, state: 'running', currentTime: 1, resume: vi.fn() },
-    djInput: { gain: { value: 1 } }, element, playing, position: 4, clockLead: 0, hasTrack: current,
+    ctx: { decodeAudioData: decode, sampleRate: 48000, state: 'running', get currentTime() { return performance.now() / 1000; }, resume: vi.fn() },
+    playerGain, djInput: { gain: deckGain }, element, playing, position: 4, clockLead: 0, hasTrack: current,
     pause: vi.fn(), play: vi.fn(), load: vi.fn(), unload: vi.fn(), setStandIn: vi.fn(), seek: vi.fn(),
   };
   const notify = vi.fn();
@@ -322,6 +333,89 @@ describe('DJ mode', () => {
     expect(audio.element.currentTime).toBe(13);
     expect(audio.play).toHaveBeenCalledOnce();
     expect(engine.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('fades the player and deck on the audio clock without stepping the media volume', async () => {
+    const { mode, audio } = setup(true, true);
+    const volume = vi.spyOn(audio.element, 'volume', 'set');
+    await mode.toggle();
+    expect(mode.active).toBe(true);
+    expect(audio.playerGain.value).toBe(0);
+    expect(audio.djInput.gain.value).toBe(1);
+    expect(audio.playerGain.setValueAtTime).toHaveBeenCalledWith(1, expect.any(Number));
+    expect(audio.djInput.gain.setValueAtTime).toHaveBeenCalledWith(0, expect.any(Number));
+    expect(audio.playerGain.linearRampToValueAtTime).toHaveBeenCalledWith(0, expect.any(Number));
+    expect(audio.djInput.gain.linearRampToValueAtTime).toHaveBeenCalledWith(1, expect.any(Number));
+    const start = audio.playerGain.setValueAtTime.mock.calls[0][1];
+    const end = audio.playerGain.linearRampToValueAtTime.mock.calls[0][1];
+    expect(end - start).toBeCloseTo(0.04, 8);
+    expect(audio.djInput.gain.setValueAtTime.mock.calls[0][1]).toBe(start);
+    expect(audio.djInput.gain.linearRampToValueAtTime.mock.calls[0][1]).toBe(end);
+    expect(audio.ctx.currentTime).toBeGreaterThanOrEqual(end);
+    await mode.toggle();
+    expect(mode.active).toBe(false);
+    expect(audio.playerGain.linearRampToValueAtTime).toHaveBeenLastCalledWith(1, expect.any(Number));
+    expect(audio.djInput.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, expect.any(Number));
+    expect(volume).not.toHaveBeenCalled();
+    expect(audio.playerGain.value).toBe(1);
+    expect(audio.djInput.gain.value).toBe(0);
+  });
+
+  it('keeps only the selected transport audible when toggling a paused track', async () => {
+    const { mode, audio } = setup(true, false);
+    for (let i = 0; i < 3; i++) {
+      await mode.toggle();
+      expect(mode.active).toBe(true);
+      expect(audio.playerGain.value).toBe(0);
+      expect(audio.djInput.gain.value).toBe(1);
+      await mode.toggle();
+      expect(mode.active).toBe(false);
+      expect(audio.playerGain.value).toBe(1);
+      expect(audio.djInput.gain.value).toBe(0);
+    }
+    expect(audio.play).not.toHaveBeenCalled();
+    expect(audio.playerGain.linearRampToValueAtTime).not.toHaveBeenCalled();
+    expect(audio.djInput.gain.linearRampToValueAtTime).not.toHaveBeenCalled();
+  });
+
+  it('keeps only the deck audible when starting the regular player fails', async () => {
+    const { mode, audio, decks, notify } = setup(true, true);
+    await mode.toggle();
+    audio.play.mockImplementationOnce(async () => {
+      expect(audio.playerGain.value).toBe(0);
+      expect(audio.djInput.gain.value).toBe(1);
+      throw new Error('Endpoint unavailable');
+    });
+    await mode.toggle();
+    expect(mode.active).toBe(true);
+    expect(decks.a.state.playing).toBe(true);
+    expect(audio.playerGain.value).toBe(0);
+    expect(audio.djInput.gain.value).toBe(1);
+    expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('Endpoint unavailable'), true);
+  });
+
+  it('keeps the original source when the audio clock stops during either handoff', async () => {
+    const { mode, audio, decks, notify } = setup(true, true);
+    const clock = vi.spyOn(audio.ctx, 'currentTime', 'get').mockReturnValue(1);
+    await mode.toggle();
+    expect(mode.active).toBe(false);
+    expect(audio.pause).not.toHaveBeenCalled();
+    expect(audio.unload).not.toHaveBeenCalled();
+    expect(audio.playerGain.value).toBe(1);
+    expect(audio.djInput.gain.value).toBe(0);
+    expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('audio clock stopped'), true);
+    clock.mockRestore();
+    await mode.toggle();
+    expect(mode.active).toBe(true);
+    vi.spyOn(audio.ctx, 'currentTime', 'get').mockReturnValue(2);
+    await mode.toggle();
+    expect(mode.active).toBe(true);
+    expect(decks.a.state.playing).toBe(true);
+    expect(audio.playerGain.value).toBe(0);
+    expect(audio.djInput.gain.value).toBe(1);
+    expect(audio.playerGain.cancelScheduledValues).toHaveBeenLastCalledWith(0);
+    expect(audio.djInput.gain.cancelScheduledValues).toHaveBeenLastCalledWith(0);
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it('puts the saved console settings back and saves what the owner changes', async () => {
