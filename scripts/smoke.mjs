@@ -228,8 +228,14 @@ async function runSmoke() {
   // Hosted runners have no physical GPU. Keep this driver choice outside the shipped app.
   if (software) {
     if (!desktop) throw new Error('Software rendering is for the isolated desktop fixture only.');
-    args.push('--use-gl=angle', '--use-angle=swiftshader', '--smoke-webgl', '--enable-unsafe-swiftshader',
-      '--force-device-scale-factor=0.6');
+    args.push('--use-gl=angle', '--smoke-webgl', '--enable-unsafe-swiftshader');
+    if (process.platform === 'darwin') {
+      // On a virtual Mac, use SwiftShader only for WebGL. A second software GPU
+      // pass for compositing the desktop can stall playback and pixel readback.
+      args.push('--use-angle=swiftshader-webgl', '--disable-gpu-compositing', '--force-device-scale-factor=0.5');
+    } else {
+      args.push('--use-angle=swiftshader', '--force-device-scale-factor=0.6');
+    }
   }
   // Linux launchers can pass file: URLs and paths together. Exercise both in one request.
   if (finder) {
