@@ -99,23 +99,39 @@ function installMenu() {
 }
 
 function viewUrl(query) {
-  return DEV_URL ? new URL(query, DEV_URL).toString() : `${APP_URL}${query}`;
+  const url = new URL(query || '', DEV_URL || APP_URL);
+  if (smokeDir && cliArgs.includes('--smoke-webgl')) url.searchParams.set('renderer', 'webgl');
+  return url.href;
 }
 
 function loadView(win, query) {
   win.loadURL(viewUrl(query)).catch((error) => console.error('[subgrid] failed to load window', error));
 }
 
+// Keep the original renderer error. A fatal startup page cannot start the smoke suite.
+async function failSmoke(message) {
+  if (!smokeDir) return;
+  consoleLog.push({ window: 'shell', step: smokeStep, level: 'error', message });
+  try {
+    await mkdir(smokeDir, { recursive: true });
+    await writeFile(path.join(smokeDir, 'report.json'), JSON.stringify({ error: message }));
+    await writeFile(path.join(smokeDir, 'console.json'), JSON.stringify(consoleLog, null, 2));
+  } finally {
+    app.exit(2);
+  }
+}
+
 function trackConsole(win, name) {
   if (!smokeDir) return;
   win.webContents.on('console-message', (details) => {
     consoleLog.push({ window: name, step: smokeStep, level: details.level, message: details.message, source: details.sourceId, line: details.lineNumber });
+    if (details.message.startsWith('[subgrid] failed to start')) void failSmoke(name + ' could not start');
   });
   win.webContents.on('preload-error', (_event, preloadPath, error) => {
-    consoleLog.push({ window: name, level: 'error', message: `preload ${preloadPath}: ${error.message}` });
+    void failSmoke(`${name} preload ${preloadPath}: ${error.message}`);
   });
   win.webContents.on('render-process-gone', (_event, details) => {
-    consoleLog.push({ window: name, level: 'error', message: `renderer gone: ${details.reason}` });
+    if (details.reason !== 'clean-exit') void failSmoke(`${name} renderer gone: ${details.reason}`);
   });
 }
 
@@ -473,11 +489,7 @@ async function start() {
 
   if (smokeDir) {
     await mkdir(smokeDir, { recursive: true });
-    setTimeout(async () => {
-      consoleLog.push({ window: 'shell', level: 'error', message: 'timed out waiting for ' + smokeStep });
-      await writeFile(path.join(smokeDir, 'console.json'), JSON.stringify(consoleLog, null, 2));
-      app.exit(2);
-    }, SMOKE_TIMEOUT_MS);
+    setTimeout(() => void failSmoke('timed out waiting for ' + smokeStep), SMOKE_TIMEOUT_MS);
   }
 }
 

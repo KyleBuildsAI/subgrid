@@ -19,7 +19,8 @@ interface Image {
 }
 
 const script = new URL('../scripts/smoke.mjs', import.meta.url).href;
-const { checkLibrary, decodePng, litShare } = (await import(/* @vite-ignore */ script)) as {
+const { checkDesktop, checkLibrary, decodePng, litShare } = (await import(/* @vite-ignore */ script)) as {
+  checkDesktop(report: unknown): string[];
   checkLibrary(report: unknown): string[];
   decodePng(data: Buffer): Image;
   litShare(image: Image, region: { x: number; y: number; width: number; height: number }): number;
@@ -31,6 +32,19 @@ afterEach(() => {
 });
 
 describe('desktop check without a GPU', () => {
+  it('requires the sandbox, playback analysis and matching scenes in both package windows', () => {
+    const report = {
+      desktop: true, sandboxed: true, bpm: 174, duration: 10, drops: [3], scenes: 100,
+      visuals: { shots: [{ scene: 'a', window: 'main' }, { scene: 'a', window: 'output' }] },
+    };
+    expect(checkDesktop(report)).toEqual([]);
+    expect(checkDesktop({ ...report, sandboxed: false })).toContain('renderer sandbox unavailable');
+    expect(checkDesktop({ ...report, drops: [] })).toContain('missing audio or beat grid');
+    expect(checkDesktop({ ...report, scenes: 99 })).toContain('unexpected scene count');
+    report.visuals.shots[1].scene = 'b';
+    expect(checkDesktop(report)).toContain('operator and output must display the same scene');
+  });
+
   it('counts lit pixels only inside the photographed stage', () => {
     const chunk = (name: string, bytes: Buffer) => {
       const header = Buffer.alloc(8);

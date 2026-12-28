@@ -132,13 +132,19 @@ export class Visualizer {
   }
 
   static async create(host: HTMLElement, options: VisualizerOptions): Promise<Visualizer> {
-    const webgpu = await hasWebGpu();
+    const forceGL = new URLSearchParams(location.search).get('renderer') === 'webgl';
+    const webgpu = !forceGL && await hasWebGpu();
     const renderer = new THREE.WebGPURenderer({ alpha: false, antialias: false, forceWebGL: !webgpu });
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.domElement.classList.add('viz-canvas');
     host.prepend(renderer.domElement);
-    await renderer.init();
+    try {
+      await renderer.init();
+    } catch (cause) {
+      renderer.domElement.remove();
+      throw new Error('SUBGRID could not start 3D graphics. Check that your display driver supports WebGPU or WebGL 2 and that hardware acceleration is available.', { cause });
+    }
     const viz = new Visualizer(host, renderer, options);
     const report = renderer.onDeviceLost;
     renderer.onDeviceLost = (info) => {

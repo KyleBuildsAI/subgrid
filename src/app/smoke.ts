@@ -234,8 +234,14 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       let phaseMs = 0;
       let peak = 0;
       // Both positions come from the same audio block and the same extrapolation.
+      let previousA = startA;
+      let previousB = startB;
       for (let sample = 0; sample < 10; sample++) {
-        await wait(POLL_MS);
+        // On a software GPU a single frame can take longer than all ten timer ticks.
+        // Measure ten distinct positions and fail if either deck stops reporting.
+        await until(() => first.state.position !== previousA && second.state.position !== previousB, 3000);
+        previousA = first.state.position;
+        previousB = second.state.position;
         check(first.state.playing && second.state.playing && second.state.synced && first.state.bpm, 'DJ playback or sync stopped.');
         phaseMs = Math.max(phaseMs, beatErrorMs(first.state.position, gridA, second.state.position, gridB, first.state.bpm));
         peak = Math.max(peak, player.mixer.masterLevel());
@@ -322,6 +328,9 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       const update = await bridge.updateStatus();
       check(bridge.sandboxed, 'Expected a sandboxed renderer.');
       check(refs.queueList.querySelectorAll('.track').length === 2, 'Expected both launch tracks exactly once.');
+      // Sample the same section of the generated track on slow and fast machines.
+      await seek(dropAt + PHRASE_LEAD);
+      await engine.play();
       await wait(SETTLE_MS);
       await captureScene('desktop-operator');
       const dj = app.dj && await checkDj(app.dj);
@@ -329,6 +338,8 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       await app.toggleOutput();
       linked = true;
       await until(() => both(first), STARTUP_MS);
+      await seek(dropAt + PHRASE_LEAD);
+      await engine.play();
       await wait(SETTLE_MS);
       await captureScene('desktop-output', 'output');
       await bridge.smokeFinish({

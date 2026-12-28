@@ -42,7 +42,7 @@ function checkBundle(directory) {
 }
 function launch(exe) {
   const mode = exe.endsWith('.AppImage') ? 'install' : 'manual';
-  const args = [process.execPath, 'scripts/smoke.mjs', '--desktop', '--exe', exe, '--update=' + mode];
+  const args = [process.execPath, 'scripts/smoke.mjs', '--desktop', '--software', '--exe', exe, '--update=' + mode];
   if (platform === 'linux') {
     run('xvfb-run', ['-a', '-s', '-screen 0 1920x1080x24', ...args], {
       env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', LIBGL_ALWAYS_SOFTWARE: '1' },

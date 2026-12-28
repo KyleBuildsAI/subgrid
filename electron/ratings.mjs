@@ -1,6 +1,7 @@
 // Only the rated song belongs to SUBGRID. Keep the owner's other lines, columns and line ends intact.
 import { randomUUID } from 'node:crypto';
-import { lstat, open, readFile, rename, unlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 const FILE = 'SUBGRID ratings.md';
@@ -196,6 +197,9 @@ async function replaceFile(file, text) {
     });
     if (info) {
       if (!info.isFile() || !(info.mode & 0o222)) throw new Error('The ratings file is write-protected.');
+      await access(file, constants.W_OK).catch(cause => {
+        throw new Error('The ratings file is write-protected.', { cause });
+      });
       mode = info.mode & 0o777;
     }
   }

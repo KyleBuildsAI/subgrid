@@ -183,7 +183,7 @@ describe('the update button', () => {
     };
     const notify = vi.fn();
     wireUpdateButton(button as unknown as HTMLButtonElement, { source, isPlaying: () => playing, notify });
-    const show = (phase: UpdateStatus['phase'], percent = 0) => push({ phase, version: '0.2.0-beta.8', installed: '0.2.0-beta.7', percent, portable: false });
+    const show = (phase: UpdateStatus['phase'], percent = 0, portable = false) => push({ phase, version: '0.2.0-beta.8', installed: '0.2.0-beta.7', percent, portable });
     return { button, lit, source, show, notify, click: () => button.dispatchEvent(new Event('click')) };
   }
 
@@ -225,6 +225,16 @@ describe('the update button', () => {
     expect(source.updateCheck).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith('Could not check for updates. Check the connection and try again.', true);
+  });
+
+  it('labels manual updates as a download page and never starts an installer', () => {
+    const { button, source, show, click } = wire(false);
+    show('available', 0, true);
+    expect(button.textContent).toBe('Get 0.2.0-beta.8');
+    expect(button.title).toContain('Opens the download page');
+    click();
+    expect(source.updateDownload).toHaveBeenCalledTimes(1);
+    expect(source.updateInstall).not.toHaveBeenCalled();
   });
 
   it('keeps the update on the button when one is found, and goes from one click to the restart', () => {

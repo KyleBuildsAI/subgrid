@@ -15,6 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const desktop = args.includes('--desktop');
 const finder = args.includes('--finder');
+const software = args.includes('--software');
 const expectedUpdate = args.find(arg => arg.startsWith('--update='))?.slice('--update='.length);
 const exeIndex = args.indexOf('--exe');
 const exe = exeIndex >= 0 ? path.resolve(args[exeIndex + 1]) : null;
@@ -222,6 +223,12 @@ async function runSmoke() {
   let command = exe ?? (await import('electron')).default;
   const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`];
   if (desktop) args.push('--smoke-desktop');
+  // Hosted runners have no physical GPU. Keep this driver choice outside the shipped app.
+  if (software) {
+    if (!desktop) throw new Error('Software rendering is for the isolated desktop fixture only.');
+    args.push('--use-gl=angle', '--use-angle=swiftshader', '--smoke-webgl', '--enable-unsafe-swiftshader',
+      '--force-device-scale-factor=0.6');
+  }
   // Linux launchers can pass file: URLs and paths together. Exercise both in one request.
   if (finder) {
     if (!desktop || !exe || process.platform !== 'darwin') throw new Error('Finder requires a desktop check of a Mac bundle.');
