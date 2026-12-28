@@ -148,6 +148,10 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
   const trace = new SmokeTrace();
   const originalShow = stage.show;
   const originalFrame = stage.onFrame;
+  // A single cold frame can stop both screens and still be hidden by the 95th percentile.
+  let lastFrameMs = 0;
+  let openingPanel = false;
+  let panelGapMs = 0;
   let simulateFailure: string | null = null;
   stage.show = (visual, transition) => {
     if (simulateFailure === visual.id) return Promise.reject(new Error('Simulated GPU failure'));
@@ -155,6 +159,8 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     return originalShow.call(stage, visual, transition);
   };
   stage.onFrame = (frame, now) => {
+    if (openingPanel && lastFrameMs > 0) panelGapMs = Math.max(panelGapMs, now - lastFrameMs);
+    lastFrameMs = now;
     trace.frame(stage.showing?.id, stage.transitioning, now, frame.time);
     originalFrame?.(frame, now);
   };
@@ -410,15 +416,37 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     };
     const closed = await panelRates('closed');
     enter('the list and ORIGINALS group');
+    openingPanel = true;
     refs.presetWell.click();
     key('Home');
     await until(() => presetPanel.isOpen && [...presetPanel.el.querySelectorAll('.pp-row.is-head:not([hidden]) .pp-name')].some((row) => row.textContent === 'ORIGINALS'));
     // The rows are virtual. Count the full list using its footer instead of the small pool of DOM nodes.
     const rows = Number(presetPanel.el.querySelector('.pp-totals b')?.textContent);
     const open = await panelRates('open');
+    openingPanel = false;
     await capture('16-operator-scene-list');
+    enter('Fast, Calm, All and number search without changing the live scene');
+    const checkGroup = (name: string, count: number) => {
+      const chip = presetPanel.el.querySelector<HTMLButtonElement>(`.pp-chip[title="${name}"]`);
+      check(chip, 'Missing visual group ' + name);
+      chip.click();
+      const shown = presetPanel.el.querySelector('.pp-count')?.textContent;
+      const visible = [...presetPanel.el.querySelectorAll<HTMLElement>('.pp-row[data-speed]:not([hidden])')];
+      check(chip.getAttribute('aria-pressed') === 'true' && shown === count + ' visuals', name + ' list shows ' + shown);
+      check(visible.length && visible.every(row => name === 'All' || row.dataset.speed === name.toUpperCase()), 'Wrong visual speed in ' + name);
+    };
+    checkGroup('Fast', 56);
+    checkGroup('Calm', 21);
+    checkGroup('All', rows);
+    const search = presetPanel.el.querySelector<HTMLInputElement>('.pp-input');
+    check(search && search === document.activeElement, 'Scene search lost keyboard focus');
+    search.value = String(rows);
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    const hit = presetPanel.el.querySelector('.pp-row.is-highlight:not([hidden]) .pp-name');
+    check(presetPanel.el.querySelector('.pp-count')?.textContent === '1 match' && hit?.textContent === featured.name, 'Number search failed');
+    check(both(featured.id), 'Filtering or searching changed the live scene');
     refs.presetWell.click();
-    const panel = { open: true, rows, closed: !presetPanel.isOpen, fps: { closed, open, closedAgain: await panelRates('closed again') } };
+    const panel = { open: true, rows, panelGapMs, closed: !presetPanel.isOpen, fps: { closed, open, closedAgain: await panelRates('closed again') } };
 
     const last = featured;
     const broken = list.entries[0];

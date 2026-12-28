@@ -167,6 +167,9 @@ export function checkLibrary(report) {
   expect(list?.scenes === 100 && list?.total === list?.scenes, 'wrong total number of visuals');
   expect(panel?.open === true && panel?.rows === list?.total, `the visual list did not open with all visuals (open ${panel?.open}, ${panel?.rows} rows)`);
   expect(panel?.closed === true, 'the scene list did not close again');
+  // A single stall can disappear in an average. A quarter second is visible even at 24 fps.
+  const gap = Math.max(panel?.panelGapMs, panel?.fps?.open?.outputP95Ms);
+  expect(Number.isFinite(gap) && gap > 0 && gap < 250, 'the first visual list opening stalled for ' + Math.round(gap) + ' ms');
   for (const value of [60, 120, 0]) {
     const cap = caps?.find((item) => item.requested === value);
     expect(cap && cap.main === value && cap.output === value, 'FPS cap not applied to both windows: ' + value);
@@ -244,6 +247,11 @@ async function runSmoke() {
   const sceneProblems = report && !report.error ? await checkSceneShots(report, outDir) : [];
   for (const problem of sceneProblems) console.error(`[smoke] 3D: ${problem}`);
   const libraryProblems = report && !report.error ? checkLibrary(report) : [];
+  const panel = report?.visuals?.panel;
+  if (panel?.fps?.open) {
+    console.log('[smoke] First scene list opening, longest main frame ' + Math.round(panel.panelGapMs) +
+      ' ms, audience ' + panel.fps.open.output.toFixed(1) + ' fps, p95 ' + panel.fps.open.outputP95Ms.toFixed(1) + ' ms');
+  }
   for (const problem of libraryProblems) console.error(`[smoke] visuals: ${problem}`);
   const dj = report?.dj;
   const djOk = dj?.advancedA > 0 && dj.advancedB > 0 && dj.peak > 0 && Number.isFinite(dj.phaseMs) && dj.phaseMs < 5

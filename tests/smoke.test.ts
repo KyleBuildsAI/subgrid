@@ -116,6 +116,7 @@ describe('desktop check without a GPU', () => {
 
     const send = (key: ShowKey, shift = false) => runShowKey(key, shift, show, (delta) => engine.seek(engine.position + delta), vi.fn());
     vi.stubGlobal('document', { querySelectorAll: () => [], activeElement: { dispatchEvent({ key, shiftKey }: KeyboardEvent) {
+      if (key === undefined) return;
       if (/^\d$/.test(key) && Number(key) <= SCENE_KEYS) show.pick(list.entries[Number(key) - 1].id);
       else if (key === '.' || key === ',') show.step(key === '.' ? 1 : -1);
       else if (key !== 'Home') send(key as ShowKey, shiftKey);
@@ -128,7 +129,24 @@ describe('desktop check without a GPU', () => {
     const outputKey = vi.fn(send);
     const capture = vi.fn(async (name: string) => name);
     vi.stubGlobal('window', { subgrid: { smokeFinish: finish, smokeStep: vi.fn(), smokeOutputKey: outputKey, smokeCapture: capture } });
-    const panel = { isOpen: false, el: { querySelectorAll: () => [{ textContent: 'ORIGINALS' }], querySelector: () => ({ textContent: String(list.entries.length) }) } };
+    let selected = 'All';
+    const counts = new Map([['All', list.entries.length], ['Fast', 56], ['Calm', 21]]);
+    const search = Object.assign(document.activeElement!, { value: '' });
+    const panel = { isOpen: false, el: {
+      querySelectorAll(selector: string) {
+        return selector.includes('data-speed')
+          ? [{ dataset: { speed: selected === 'All' ? 'FLOW' : selected.toUpperCase() } }]
+          : [{ textContent: 'ORIGINALS' }];
+      },
+      querySelector(selector: string) {
+        if (selector === '.pp-input') return search;
+        if (selector === '.pp-count') return { textContent: search.value ? '1 match' : counts.get(selected) + ' visuals' };
+        if (selector.includes('is-highlight')) return { textContent: list.entries.at(-1)?.name };
+        const name = selector.match(/title="(\w+)"/)?.[1];
+        if (name && counts.has(name)) return { click() { selected = name; }, getAttribute: () => String(selected === name) };
+        return { textContent: String(list.entries.length) };
+      },
+    } };
     let stageInfo = true;
     let outputInfo = false;
     const refs = {
@@ -169,6 +187,11 @@ describe('desktop check without a GPU', () => {
     const report = finish.mock.calls[0][0];
     expect(report.error).toBeUndefined();
     expect(checkLibrary(report)).toEqual([]);
+    expect(report.visuals.panel.panelGapMs).toBe(16);
+    expect(search.value).toBe('100');
+    const stalled = { ...report.visuals.panel, panelGapMs: 450 };
+    const frozen = { ...report, visuals: { ...report.visuals, panel: stalled } };
+    expect(checkLibrary(frozen)).toEqual(['the first visual list opening stalled for 450 ms']);
     expect(report.overlays).toEqual({ stageTitle: 'Song', stageClear: true, outputClear: true, outputTitle: 'Song' });
     expect(outputKey.mock.calls.map(([key]) => key)).toEqual(['ArrowRight', 'ArrowLeft']);
     expect(report.shots).toHaveLength(NATIVE_SCENES.length + 12);
