@@ -1,9 +1,10 @@
 // SUBGRID desktop shell: windows, file access, Open-with, output window wiring.
 import { app, BrowserWindow, dialog, ipcMain, Menu, MessageChannelMain, net, protocol, screen, shell } from 'electron';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AUDIO_EXTENSIONS, expandPaths, expandTracks, isAudioPath, ratingsFolder, validateRating } from './file-scan.mjs';
+import { OpenRequests, manualUpdate } from './desktop.mjs';
 import { AudioStreams } from './audio-stream.mjs';
 import { readRatings, waitForRatings, writeRating } from './ratings.mjs';
 import { StateStore } from './state-store.mjs';
@@ -42,8 +43,9 @@ protocol.registerSchemesAsPrivileged([
 const audio = new AudioStreams();
 let mainWindow = null;
 let outputWindow = null;
-/** Files to open that the page has not asked for yet; null once it has, from then on they are sent. */
-let launchFiles = [];
+const requests = new OpenRequests([path.resolve(app.getAppPath()), path.resolve(process.execPath)], files => {
+  mainWindow?.webContents.send('app:files-opened', audio.allow(files));
+});
 let stateStore = null;
 let updater = null;
 /** When the main page last crashed. A second time within the window ends the program instead of looping. */
@@ -53,27 +55,44 @@ const CRASH_WINDOW_MS = 60000;
 const UPDATE_CHECK_DELAY_MS = 4000;
 const consoleLog = [];
 
-/** Audio files and folders passed on the command line (Open with, drag onto the exe, shortcuts). */
-async function filesFromArgv(argv, workingDirectory = process.cwd()) {
-  const appPath = path.resolve(app.getAppPath());
-  const exe = path.resolve(process.execPath);
-  const candidates = [];
-  for (const arg of argv) {
-    if (!arg || arg.startsWith('-')) continue;
-    const resolved = path.resolve(workingDirectory, arg);
-    if (resolved === appPath || resolved === exe) continue;
-    if (isAudioPath(resolved)) {
-      candidates.push(resolved);
-      continue;
-    }
-    try {
-      if ((await stat(resolved)).isDirectory()) candidates.push(resolved);
-    } catch (error) {
-      // Arguments that are not paths (switch values and the like) are expected; report anything else.
-      if (error.code !== 'ENOENT' && error.code !== 'EINVAL') console.warn(`[subgrid] could not read argument ${arg}: ${error.message}`);
-    }
+function focusOperator() {
+  if (!mainWindow || mainWindow.isDestroyed() || smokeDir) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// Finder can deliver this before ready and before a renderer exists.
+if (process.platform === 'darwin') {
+  app.on('open-file', (event, file) => {
+    event.preventDefault();
+    if (smokeDir) return;
+    void requests.add([file], process.cwd());
+    focusOperator();
+  });
+  app.on('activate', focusOperator);
+}
+
+function installMenu() {
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+    return;
   }
-  return expandTracks(candidates);
+  const pick = (folder) => {
+    focusOperator();
+    mainWindow?.webContents.send('app:pick', folder);
+  };
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { label: 'File', submenu: [
+      { label: 'Add Tracks…', accelerator: 'Command+O', click: () => pick(false) },
+      { label: 'Add Folder…', accelerator: 'Command+Shift+O', click: () => pick(true) },
+      { type: 'separator' },
+      { role: 'close' },
+    ] },
+    { role: 'editMenu' },
+    { role: 'windowMenu' },
+  ]));
 }
 
 function viewUrl(query) {
@@ -113,7 +132,7 @@ function recoverFromCrash(win) {
       return;
     }
     crashedAt = Date.now();
-    launchFiles = [];
+    requests.reset();
     outputWindow?.close();
     win.webContents.reload();
   });
@@ -191,6 +210,7 @@ function prepareToQuit() {
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
+    ...(process.platform === 'linux' ? { icon: path.join(here, '../assets/logo.png') } : {}),
     width: 1600,
     height: 960,
     minWidth: 1280,
@@ -202,7 +222,7 @@ function createMainWindow() {
     // the thick frame style keeps what belongs to a normal window: resize borders, snapping when the
     // bar is dragged to a screen edge, double-click on the bar, Win+Arrow keys and the animations.
     frame: false,
-    thickFrame: true,
+    ...(process.platform === 'win32' ? { thickFrame: true } : {}),
     webPreferences: webPreferences(),
   });
   trackConsole(mainWindow, 'main');
@@ -239,7 +259,7 @@ function createOutputWindow() {
     minHeight: 180,
     title: 'SUBGRID Output',
     frame: false,
-    thickFrame: true,
+    ...(process.platform === 'win32' ? { thickFrame: true } : {}),
     backgroundColor: '#030402',
     show: false,
     webPreferences: webPreferences(),
@@ -268,7 +288,7 @@ function createUpdater() {
   return new Updater({
     load: async () => (await import('electron-updater')).default.autoUpdater,
     installed: app.getVersion(),
-    portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+    portable: manualUpdate(process.platform, process.env),
     openPage: (url) => shell.openExternal(url),
     onChange: (status) => {
       if (status.phase === 'failed') {
@@ -304,10 +324,9 @@ function registerIpc() {
   ipcMain.on('audio:release', (event, url) => {
     if (operator(event)) audio.release(url);
   });
-  ipcMain.handle('app:launch-info', () => {
-    const files = audio.allow(launchFiles ?? []);
-    launchFiles = null;
-    return { files, crashed: Date.now() - crashedAt < CRASH_WINDOW_MS, smoke: smokeDir ? { outDir: smokeDir } : null, version: app.getVersion() };
+  ipcMain.handle('app:launch-info', async (event) => {
+    const files = operator(event) ? audio.allow(await requests.take()) : [];
+    return { files, crashed: Date.now() - crashedAt < CRASH_WINDOW_MS, smoke: smokeDir ? { outDir: smokeDir, desktop: cliArgs.includes('--smoke-desktop') } : null, version: app.getVersion() };
   });
   ipcMain.handle('dialog:open-files', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -403,14 +422,10 @@ async function start() {
     app.quit();
     return;
   }
-  app.on('second-instance', async (_event, argv, workingDirectory) => {
-    // Opening several files at once starts the program once per file, often before the page is ready.
-    const files = await filesFromArgv(argv.slice(1), workingDirectory);
-    launchFiles?.push(...files);
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-    if (files.length && !launchFiles) mainWindow.webContents.send('app:files-opened', audio.allow(files));
+  void requests.add(cliArgs, process.cwd());
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    void requests.add(argv.slice(1), workingDirectory);
+    focusOperator();
   });
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -429,7 +444,7 @@ async function start() {
   });
 
   await app.whenReady();
-  Menu.setApplicationMenu(null);
+  installMenu();
   protocol.handle('app', (request) => {
     const { hostname, pathname } = new URL(request.url);
     if (hostname !== 'subgrid') return new Response(null, { status: 404 });
@@ -439,7 +454,6 @@ async function start() {
     if (!filePath.startsWith(DIST_DIR)) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(filePath).toString());
   });
-  launchFiles.unshift(...(await filesFromArgv(cliArgs)));
   stateStore = new StateStore(path.join(app.getPath('userData'), 'state.json'));
   updater = createUpdater();
   registerIpc();

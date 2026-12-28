@@ -1,5 +1,5 @@
 import type { Rating, RatingChanges } from '../../electron/ratings.mjs';
-import type { Platform, TrackSource } from './platform';
+import { songKey, type Platform, type TrackSource } from './platform';
 
 export const SAVE_NOTE_EVENT = 'subgrid:save-note';
 
@@ -27,19 +27,16 @@ interface Folder {
 
 const UNRATED: Rating = { stars: 0, note: '', bpm: null };
 
-function key(path: string): string {
-  return path.replaceAll('\\', '/').toLowerCase();
-}
-
 /** Single files and old sessions have no recorded root. Keep the slash on a drive root. */
 function ratingPath(source: TrackSource) {
   if (source.kind !== 'path') return;
-  const last = Math.max(source.path.lastIndexOf('/'), source.path.lastIndexOf('\\'));
+  const last = source.path.startsWith('/') && !source.path.startsWith('//')
+    ? source.path.lastIndexOf('/') : Math.max(source.path.lastIndexOf('/'), source.path.lastIndexOf('\\'));
   if (last < 0) return;
   const isRoot = last === 0 || (last === 2 && source.path[1] === ':');
   const folder = source.folder || source.path.slice(0, isRoot ? last + 1 : last);
-  const root = key(folder).replace(/\/+$/, '') + '/';
-  const path = key(source.path);
+  const root = songKey(folder).replace(/\/+$/, '') + '/';
+  const path = songKey(source.path);
   if (!path.startsWith(root)) return;
   return { folder, root, track: path.slice(root.length) };
 }
@@ -75,7 +72,7 @@ export class Ratings {
   private async read(folder: string, cache: Folder): Promise<void> {
     try {
       const rows = await this.platform.readRatings(folder);
-      cache.rows = new Map(Object.entries(rows).map(([path, rating]) => [key(path), rating]));
+      cache.rows = new Map(Object.entries(rows).map(([path, rating]) => [songKey(path, folder), rating]));
       cache.readError = undefined;
     } catch (error) {
       const reason = message(error);

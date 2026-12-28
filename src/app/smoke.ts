@@ -136,7 +136,7 @@ export function beatErrorMs(positionA: number, gridA: GridOverride, positionB: n
 }
 
 /** The desktop check exercises the running show and the real MessagePort with both windows hidden. */
-export async function runSmoke(app: SmokeApp): Promise<void> {
+export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
   const { stage, show, director, list, engine, features, refs, presetPanel } = app;
   const bridge = window.subgrid;
   if (!bridge) throw new Error('The desktop check requires the SUBGRID window.');
@@ -315,6 +315,27 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     check(analysis && analysis.drops.length && grid, 'The test track needs both a beat grid and a drop.');
     const dropAt = analysis.drops[0];
     const featured = list.entries.at(-1)!;
+
+    // Native package check for machines without a discrete GPU. The full visual and timing
+    // suite still runs by default. Exercise the same analysis, playback and pixel assertions.
+    if (desktop) {
+      check(refs.queueList.querySelectorAll('.track').length === 2, 'Expected both launch tracks exactly once.');
+      await wait(SETTLE_MS);
+      await captureScene('desktop-operator');
+      const dj = app.dj && await checkDj(app.dj);
+      enter('the second window and the same 3D scene');
+      await app.toggleOutput();
+      linked = true;
+      await until(() => both(first), STARTUP_MS);
+      await wait(SETTLE_MS);
+      await captureScene('desktop-output', 'output');
+      await bridge.smokeFinish({
+        desktop: true, backend: stage.backend, bpm: grid.bpm, duration: engine.duration,
+        drops: Array.from(analysis.drops), scenes: list.entries.length, dj, shots, captureRetries,
+        visuals: { shots: sceneShots },
+      });
+      return;
+    }
 
     enter('the operator frame rate on ' + first);
     const windowed = await mainFrames(FPS_MS);

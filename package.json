@@ -1,9 +1,11 @@
 {
   "name": "subgrid",
   "productName": "SUBGRID",
-  "version": "0.2.0-beta.16",
-  "description": "Bass-music player for Windows with beat-reactive 3D visuals and a clean stage output.",
+  "version": "0.2.0-beta.17",
+  "description": "DJ player for Windows, macOS and Linux with beat-reactive 3D visuals and a separate stage output.",
   "author": "KyleBuildsAI",
+  "homepage": "https://github.com/KyleBuildsAI/subgrid",
+  "desktopName": "subgrid.desktop",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -25,13 +27,14 @@
     "stage:blocks": "node scripts/stage-blocks.mjs",
     "scene:shots": "node scripts/scene-shots.mjs",
     "notices": "node scripts/third-party-notices.mjs",
-    "dist": "npm run icon && npm run notices && npm run build && electron-builder --win --publish never"
+    "dist": "npm run icon && npm run notices && npm run build && electron-builder --publish never"
   },
   "dependencies": {
     "electron-updater": "6.8.11",
     "music-metadata": "12.5.0"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@fontsource-variable/tektur": "5.3.0",
     "@fontsource/barlow": "5.3.0",
     "@fontsource/barlow-semi-condensed": "5.3.0",
@@ -39,6 +42,7 @@
     "@types/three": "0.184.1",
     "electron": "45.3.3",
     "electron-builder": "26.18.0",
+    "js-yaml": "4.3.2",
     "node-gyp": "12.4.0",
     "three": "0.184.0",
     "typescript": "~5.9.3",

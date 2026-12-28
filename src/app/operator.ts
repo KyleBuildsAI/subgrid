@@ -23,7 +23,7 @@ import { Director } from './director';
 import { onLinkPort, type LinkMessage, type LinkReply, type OutputStats } from './link';
 import { OutputStage } from './output-stage';
 import { buildOperatorDom, type OperatorRefs } from './operator-dom';
-import { sourceFileName, sourceName, trackNames, type Platform, type TrackMeta, type TrackSource } from './platform';
+import { songKey, sourceFileName, sourceName, trackNames, type Platform, type TrackMeta, type TrackSource } from './platform';
 import { Ratings } from './ratings';
 import { sceneShortcut } from './scene-order';
 import { Show, type Showing } from './show';
@@ -318,7 +318,7 @@ export class OperatorApp {
         setStage: (on) => this.setStage(on),
         toggleOutput: () => this.toggleOutput(),
         applyPalette: () => this.applyPalette('magma'),
-      });
+      }, launch.smoke.desktop);
     }
   }
 
@@ -473,9 +473,9 @@ export class OperatorApp {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (shared.handle(event)) return;
-      if (event.ctrlKey && key.toLowerCase() === 'o') {
+      if (event.ctrlKey && !event.altKey && !event.metaKey && key.toLowerCase() === 'o') {
         event.preventDefault();
-        void this.pick(false);
+        if (!event.repeat) void this.pick(event.shiftKey);
         return;
       }
       if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
@@ -491,7 +491,7 @@ export class OperatorApp {
         if (!event.repeat) this.tap();
       } else if (key === 'PageUp') void this.previous();
       else if (key === 'PageDown') void this.next(false);
-      else if (key === 'Delete' && this.selectedId !== null) this.removeTrack(this.selectedId);
+      else if ((key === 'Delete' || (window.subgrid?.isMac && key === 'Backspace')) && this.selectedId !== null) this.removeTrack(this.selectedId);
       else return;
       event.preventDefault();
     });
@@ -530,6 +530,7 @@ export class OperatorApp {
   }
 
   private bindPlatform(): void {
+    this.platform.onPick?.((folder) => void this.pick(folder));
     this.platform.onFilesOpened((sources) => this.addSources(sources, true));
     this.platform.onFullscreenChanged((on) => {
       if (!on && this.stageOn) this.setStage(false);
@@ -608,7 +609,7 @@ export class OperatorApp {
   private refreshRatings(changed?: TrackSource): void {
     if (!this.state.rateSongs) return;
     for (const { id, source } of this.tracks) {
-      if (source.kind !== 'path' || (changed?.kind === 'path' && source.path.toLowerCase() !== changed.path.toLowerCase())) continue;
+      if (source.kind !== 'path' || (changed?.kind === 'path' && songKey(source.path) !== songKey(changed.path))) continue;
       const rating = this.ratings.get(source);
       if (rating) this.queueView.updateRating(id, rating);
     }

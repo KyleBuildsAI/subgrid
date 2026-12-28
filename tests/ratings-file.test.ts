@@ -157,19 +157,19 @@ describe('the ratings file', () => {
   beforeEach(async () => { folder = await mkdtemp(path.resolve('tests', 'ratings-')); });
   afterEach(async () => { await rm(folder, { recursive: true }); });
 
-  it('merges each edit into the latest disk row and returns what a fresh read would show', async () => {
+  it('on a Windows volume, merges each edit into the latest disk row and returns what a fresh read would show', async () => {
     const file = path.join(folder, 'SUBGRID ratings.md');
-    await writeRating(folder, 'song.wav', rated);
+    await writeRating(folder, 'song.wav', rated, false);
     await writeFile(file, header + '| 2/5 | Song.WAV | by ear | owner \\| note | old |\n');
-    const starred = await writeRating(folder, 'song.wav', { stars: 5 });
+    const starred = await writeRating(folder, 'song.wav', { stars: 5 }, false);
     expect(starred).toEqual({ stars: 5, note: 'owner | note', bpm: null });
-    expect(await readRatings(folder)).toEqual({ 'Song.WAV': starred });
+    expect(await readRatings(folder, false)).toEqual({ 'Song.WAV': starred });
     await writeFile(file, header + '| ★★★☆☆ | Song.WAV | 134 | edited | old |\n');
-    const noted = await writeRating(folder, 'song.wav', { note: 'new\nnote' });
+    const noted = await writeRating(folder, 'song.wav', { note: 'new\nnote' }, false);
     expect(noted).toEqual({ stars: 3, note: 'new note', bpm: 134 });
-    expect(await readRatings(folder)).toEqual({ 'Song.WAV': noted });
-    expect(await writeRating(folder, 'song.wav', clear)).toEqual(clear);
-    expect(await readRatings(folder)).toEqual({});
+    expect(await readRatings(folder, false)).toEqual({ 'Song.WAV': noted });
+    expect(await writeRating(folder, 'song.wav', clear, false)).toEqual(clear);
+    expect(await readRatings(folder, false)).toEqual({});
   });
 
   it('uses the local calendar day for the heading and Rated even across UTC midnight', async () => {
@@ -202,11 +202,11 @@ describe('the ratings file', () => {
     expect(await readFile(file, 'utf8')).toBe(limit + 'x');
   });
 
-  it('matches a backslash path on disk without changing its spelling or creating a twin', async () => {
+  it('on a Windows volume, matches a backslash path on disk without changing its spelling or creating a twin', async () => {
     const file = path.join(folder, 'SUBGRID ratings.md');
     const note = 'x'.repeat(12000);
     await writeFile(file, header + '| 3 | House\\a.mp3 | 128 | ' + note + ' | old |\n');
-    expect(await writeRating(folder, 'house/A.mp3', { stars: 5 })).toEqual({ stars: 5, note, bpm: 128 });
+    expect(await writeRating(folder, 'house/A.mp3', { stars: 5 }, false)).toEqual({ stars: 5, note, bpm: 128 });
     const text = await readFile(file, 'utf8');
     expect(text).toContain('| 5 | House\\a.mp3 | 128 | ' + note + ' |');
     expect(text.split('\n')).toHaveLength(4);

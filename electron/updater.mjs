@@ -21,7 +21,7 @@ async function within(promise, limitMs) {
   }
 }
 
-/** Where the portable build sends the owner: it is a single file and cannot replace itself. */
+/** Public downloads for macOS, distribution packages and the single-file Windows build. */
 export const RELEASES_URL = 'https://github.com/KyleBuildsAI/subgrid/releases';
 
 /**
@@ -114,7 +114,7 @@ export class Updater {
     this.#set({ phase: 'failed', percent: 0 });
   }
 
-  /** Downloads the update. The portable build opens the releases page instead. */
+  /** Downloads the update. Manual builds open the releases page. */
   async download() {
     if (this.#status.phase !== 'available' && this.#status.phase !== 'failed') return;
     if (this.#status.portable) {

@@ -46,7 +46,7 @@ if (process.platform === 'win32') {
   });
 }
 
-// Files opened from Explorer can arrive before the page listens; they wait here until it does.
+// Files opened by the desktop can arrive before the page listens; they wait here until it does.
 let filesOpenedCallback = null;
 let waitingFiles = [];
 ipcRenderer.on('app:files-opened', (_event, paths) => {
@@ -72,6 +72,8 @@ async function requestRatings(channel, ...args) {
 }
 
 contextBridge.exposeInMainWorld('subgrid', {
+  isMac: process.platform === 'darwin',
+  onPick: (callback) => ipcRenderer.on('app:pick', (_event, folder) => callback(folder)),
   launchInfo: () => ipcRenderer.invoke('app:launch-info'),
   openFiles: () => ipcRenderer.invoke('dialog:open-files'),
   openFolder: () => ipcRenderer.invoke('dialog:open-folder'),

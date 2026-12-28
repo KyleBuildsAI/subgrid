@@ -2,16 +2,18 @@
 // stage mode, the output window and all native 3D scenes. Checks GPU recovery, the visual list,
 // both frame caps, AUTO, LOCK, both decks and the actual pixels shown on each display.
 // Usage: npm run smoke                       (built app in dist/ via Electron)
+//        npm run smoke -- --desktop   (short native package check, also accepts --exe)
 //        npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
+const desktop = args.includes('--desktop');
 const exeIndex = args.indexOf('--exe');
 const exe = exeIndex >= 0 ? path.resolve(args[exeIndex + 1]) : null;
 const track = path.join(root, 'test-audio', 'demo-dnb-174.wav');
@@ -122,10 +124,10 @@ export function litShare(image, region) {
 }
 
 /** Checks every 3D screenshot of the report. Returns one line per problem. */
-async function checkSceneShots(report, outDir) {
+async function checkSceneShots(report, outDir, names = SCENE_SHOTS) {
   const problems = [];
   const shots = Array.isArray(report?.visuals?.shots) ? report.visuals.shots : [];
-  for (const name of SCENE_SHOTS) {
+  for (const name of names) {
     const shot = shots.find((entry) => entry.name === name);
     if (!shot) {
       problems.push(`${name}: screenshot missing from the report`);
@@ -195,6 +197,18 @@ export function checkLibrary(report) {
   return problems;
 }
 
+export function checkDesktop(report) {
+  const problems = [];
+  if (!report?.desktop || report.error) problems.push('native package check did not finish');
+  if (!(report?.duration > 0 && report.bpm > 0 && report.drops?.length)) problems.push('missing audio or beat grid');
+  if (report?.scenes !== 100) problems.push('unexpected scene count');
+  const [main, output] = report?.visuals?.shots ?? [];
+  if (!main?.scene || main.window !== 'main' || output?.window !== 'output' || main.scene !== output.scene) {
+    problems.push('operator and output must display the same scene');
+  }
+  return problems;
+}
+
 async function runSmoke() {
   if (!existsSync(track) || !existsSync(secondTrack)) throw new Error('Missing test audio. Run: npm run test-audio');
   if (!exe && !existsSync(path.join(root, 'dist', 'index.html'))) throw new Error('Missing dist/. Run: npm run build');
@@ -202,7 +216,10 @@ async function runSmoke() {
   const outDir = path.join(root, '.scratch', 'smoke-out', `${exe ? 'exe' : 'electron'}-${stamp}`);
   await mkdir(outDir, { recursive: true });
   const command = exe ?? (await import('electron')).default;
-  const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`, track, secondTrack];
+  const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`];
+  if (desktop) args.push('--smoke-desktop');
+  // Linux launchers can pass file: URLs and paths together. Exercise both in one request.
+  args.push(track, desktop && process.platform === 'linux' ? pathToFileURL(secondTrack).href : secondTrack);
   console.log(`[smoke] ${path.basename(command)} -> ${outDir}`);
   let step = 'starting Electron';
   const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
@@ -244,9 +261,11 @@ async function runSmoke() {
   console.log('[smoke] report:', JSON.stringify(report, null, 2));
   console.log(`[smoke] console: ${log?.length ?? 0} messages, ${problems.length} unexpected`);
   for (const entry of log ?? []) console.log(`  [${entry.window}, ${entry.step ?? step}] ${entry.level}: ${entry.message}`);
-  const sceneProblems = report && !report.error ? await checkSceneShots(report, outDir) : [];
+  const sceneProblems = report && !report.error
+    ? await checkSceneShots(report, outDir, desktop ? ['desktop-operator', 'desktop-output'] : SCENE_SHOTS)
+    : [];
   for (const problem of sceneProblems) console.error(`[smoke] 3D: ${problem}`);
-  const libraryProblems = report && !report.error ? checkLibrary(report) : [];
+  const libraryProblems = desktop ? checkDesktop(report) : report && !report.error ? checkLibrary(report) : [];
   const panel = report?.visuals?.panel;
   if (panel?.fps?.open) {
     console.log('[smoke] First scene list opening, longest main frame ' + Math.round(panel.panelGapMs) +

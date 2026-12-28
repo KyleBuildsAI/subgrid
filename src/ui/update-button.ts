@@ -18,10 +18,10 @@ const CURRENT_SHOWN_MS = 6000;
 /** The phases with a newer version at hand: the button is lit. */
 const HAS_UPDATE = new Set<UpdateStatus['phase']>(['available', 'downloading', 'ready', 'failed']);
 
-function label({ phase, version, percent }: UpdateStatus): string {
+function label({ phase, version, percent, portable }: UpdateStatus): string {
   if (phase === 'checking') return 'Checking';
   if (phase === 'current') return 'Up to date';
-  if (phase === 'available') return `Update ${version}`;
+  if (phase === 'available') return portable ? `Get ${version}` : `Update ${version}`;
   if (phase === 'downloading') return `Updating ${percent}%`;
   if (phase === 'ready') return 'Restart to update';
   if (phase === 'failed') return 'Retry update';

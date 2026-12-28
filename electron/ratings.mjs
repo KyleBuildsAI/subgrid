@@ -36,11 +36,12 @@ function splitRow(line) {
   return { cells, prefix, suffix: '' };
 }
 
-function trackKey(track) {
+function trackKey(track, caseSensitive) {
+  if (caseSensitive) return track;
   return track.replaceAll('\\', '/').toLowerCase();
 }
 
-function findTable(lines) {
+function findTable(lines, caseSensitive) {
   for (let index = 0; index + 1 < lines.length; index += 1) {
     const names = splitRow(lines[index]).cells.map((cell) => cell.trim().toLowerCase());
     if (!columnNames.every((name) => names.includes(name))) continue;
@@ -58,7 +59,7 @@ function findTable(lines) {
       const { cells } = row;
       if (cells.length <= lastRequired) break;
       const track = readCell(cells[names.indexOf('track')]);
-      const key = trackKey(track);
+      const key = trackKey(track, caseSensitive);
       if (track && !rows.has(key)) rows.set(key, { index: position, ...row, track });
       end = position + 1;
     }
@@ -86,8 +87,8 @@ function readRating(names, cells) {
   };
 }
 
-export function parseRatings(text) {
-  const table = findTable(text.split('\n'));
+export function parseRatings(text, caseSensitive = false) {
+  const table = findTable(text.split('\n'), caseSensitive);
   if (!table) return {};
   const ratings = new Map();
   for (const { track, cells } of table.rows.values()) {
@@ -124,10 +125,10 @@ function makeRow(names, track, changes, date, previous) {
 }
 
 /** Track is relative to the opened folder, using forward slashes even on Windows. */
-export function updateRatings(text, folderName, track, changes, date) {
+export function updateRatings(text, folderName, track, changes, date, caseSensitive = false) {
   const lines = text.split(/(?<=\n)/);
-  const table = findTable(lines);
-  const previous = table?.rows.get(trackKey(track));
+  const table = findTable(lines, caseSensitive);
+  const previous = table?.rows.get(trackKey(track, caseSensitive));
   const row = makeRow(table?.names ?? columnNames, track, changes, date, previous);
   if (row === null) {
     if (!previous) return text;
@@ -179,14 +180,26 @@ async function readText(file) {
   }
 }
 
-export async function readRatings(folder) {
-  return parseRatings(await readText(path.join(folder, FILE)));
+export async function readRatings(folder, caseSensitive = process.platform !== 'win32') {
+  return parseRatings(await readText(path.join(folder, FILE)), caseSensitive);
 }
 
 /** Windows can hold the target briefly while indexing it. Never unlink the original to get around that. */
 async function replaceFile(file, text) {
   const temp = `${file}.${randomUUID()}.tmp`;
-  const handle = await open(temp, 'wx');
+  // POSIX rename can overwrite a read-only file when its directory is writable.
+  // Keep an existing owner's restricted permissions on the replacement too.
+  let mode;
+  if (process.platform !== 'win32') {
+    const info = await lstat(file).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (info) {
+      if (!info.isFile() || !(info.mode & 0o222)) throw new Error('The ratings file is write-protected.');
+      mode = info.mode & 0o777;
+    }
+  }
+  const handle = await open(temp, 'wx', mode);
   try {
     try {
       await handle.writeFile(text);
@@ -236,7 +249,7 @@ function localDate() {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
-export async function writeRating(folder, track, changes) {
+export async function writeRating(folder, track, changes, caseSensitive = process.platform !== 'win32') {
   const root = path.resolve(folder);
   const relative = path.relative(root, path.resolve(root, track));
   if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
@@ -246,14 +259,14 @@ export async function writeRating(folder, track, changes) {
     const file = path.join(root, FILE);
     const text = await readText(file);
     const song = relative.split(path.sep).join('/');
-    const updated = updateRatings(text, path.basename(root) || root, song, changes, localDate());
+    const updated = updateRatings(text, path.basename(root) || root, song, changes, localDate(), caseSensitive);
     if (updated !== text) {
       checkSize(Buffer.byteLength(updated));
       await replaceFile(file, updated);
     }
     // Match the next read even when removing a row exposes a later duplicate.
-    const table = findTable(updated.split('\n'));
-    const row = table?.rows.get(trackKey(song));
+    const table = findTable(updated.split('\n'), caseSensitive);
+    const row = table?.rows.get(trackKey(song, caseSensitive));
     return row ? readRating(table.names, row.cells) : { stars: 0, note: '', bpm: null };
   };
   // Each caller gets its own error. A failed write must not discard the next song's edit.

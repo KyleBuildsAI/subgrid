@@ -27,7 +27,7 @@ export interface LaunchInfo<Source = TrackSource> {
   files: Source[];
   /** The page before this one crashed. Do not open its track again. */
   crashed: boolean;
-  smoke: { outDir: string } | null;
+  smoke: { outDir: string; desktop?: boolean } | null;
   version: string;
 }
 
@@ -44,12 +44,14 @@ export interface UpdateStatus {
   installed: string;
   /** Download progress, 0 to 100. */
   percent: number;
-  /** The portable build cannot replace itself: its update opens the download page. */
+  /** A manual update opens the releases page (portable, macOS and distribution packages). */
   portable: boolean;
 }
 
 /** Exposed by electron/preload.cjs as window.subgrid. */
 interface DesktopBridge {
+  readonly isMac: boolean;
+  onPick(callback: (folder: boolean) => void): void;
   launchInfo(): Promise<LaunchInfo<ExpandedTrack>>;
   openFiles(): Promise<string[]>;
   openFolder(): Promise<ExpandedTrack[]>;
@@ -98,6 +100,7 @@ declare global {
 
 export interface Platform {
   readonly isDesktop: boolean;
+  onPick?(callback: (folder: boolean) => void): void;
   launchInfo(): Promise<LaunchInfo>;
   pickFiles(): Promise<TrackSource[]>;
   pickFolder(): Promise<TrackSource[]>;
@@ -179,9 +182,20 @@ export function mimeFor(name: string): string {
   return MIME[extensionOf(name)] ?? 'audio/*';
 }
 
+/** Drive and UNC paths are Windows paths. On Unix, case and literal backslashes matter. */
+export function songKey(file: string, folder = file): string {
+  return folder.startsWith('/') && !folder.startsWith('//') ? file : file.replaceAll('\\', '/').toLowerCase();
+}
+
+function leafName(raw: string): string {
+  const last = raw.startsWith('/') && !raw.startsWith('//')
+    ? raw.lastIndexOf('/') : Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+  return raw.slice(last + 1);
+}
+
 export function sourceName(source: TrackSource): string {
   const raw = source.kind === 'path' ? source.path : source.kind === 'url' ? decodeURIComponent(source.url.split('?')[0]) : source.file.name;
-  const base = raw.split(/[\\/]/).pop() ?? raw;
+  const base = leafName(raw);
   const dot = base.lastIndexOf('.');
   return dot > 0 ? base.slice(0, dot) : base;
 }
@@ -207,7 +221,7 @@ export function trackNames(name: string, tags: Pick<TrackMeta, 'title' | 'artist
 export function sourceFileName(source: TrackSource): string {
   if (source.kind === 'file') return source.file.name;
   const raw = source.kind === 'path' ? source.path : source.url.split('?')[0];
-  return raw.split(/[\\/]/).pop() ?? raw;
+  return leafName(raw);
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -225,6 +239,7 @@ function desktopPlatform(bridge: DesktopBridge): Platform {
   const fromTracks = (tracks: ExpandedTrack[]): TrackSource[] => tracks.map((track) => ({ kind: 'path', ...track }));
   return {
     isDesktop: true,
+    onPick: (callback) => bridge.onPick(callback),
     async launchInfo() {
       const launch = await bridge.launchInfo();
       return { ...launch, files: fromTracks(launch.files) };
