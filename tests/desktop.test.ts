@@ -2,7 +2,23 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OpenRequests, manualUpdate, openTracks } from '../electron/desktop.mjs';
+import { OpenRequests, manualUpdate, openTracks, operatorWindow, operatorScale } from '../electron/desktop.mjs';
+
+describe('desktop work area', () => {
+  it('starts inside the usable part of a laptop screen with the system bars visible', () => {
+    expect(operatorWindow({ width: 1280, height: 685 })).toEqual({ width: 1280, height: 685, minWidth: 1024, minHeight: 600 });
+    expect(operatorWindow({ width: 960, height: 560 })).toEqual({ width: 960, height: 560, minWidth: 960, minHeight: 560 });
+    expect(operatorWindow({ width: 3840, height: 2100 })).toEqual({ width: 1600, height: 960, minWidth: 1024, minHeight: 600 });
+  });
+
+  it('fits the whole mixer without enlarging normal and widescreen windows', () => {
+    expect(operatorScale(1280, 685)).toBeCloseTo(685 / 760);
+    expect(operatorScale(1024, 640)).toBeCloseTo(0.8);
+    expect(operatorScale(1920, 1080)).toBe(1);
+    expect(operatorScale(1280, 760)).toBe(1);
+    expect(operatorScale(0, 0)).toBe(1);
+  });
+});
 
 describe('local desktop launch', () => {
   let root: string;

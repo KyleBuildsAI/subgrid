@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AUDIO_EXTENSIONS, expandPaths, expandTracks, isAudioPath, ratingsFolder, validateRating } from './file-scan.mjs';
-import { OpenRequests, manualUpdate } from './desktop.mjs';
+import { OpenRequests, manualUpdate, operatorScale, operatorWindow } from './desktop.mjs';
 import { AudioStreams } from './audio-stream.mjs';
 import { readRatings, waitForRatings, writeRating } from './ratings.mjs';
 import { StateStore } from './state-store.mjs';
@@ -241,10 +241,7 @@ function prepareToQuit() {
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     ...(process.platform === 'linux' ? { icon: path.join(here, '../assets/logo.png') } : {}),
-    width: 1600,
-    height: 960,
-    minWidth: 1280,
-    minHeight: 760,
+    ...operatorWindow(screen.getPrimaryDisplay().workAreaSize),
     title: 'SUBGRID',
     backgroundColor: BACKGROUND,
     show: false,
@@ -253,8 +250,18 @@ function createMainWindow() {
     // bar is dragged to a screen edge, double-click on the bar, Win+Arrow keys and the animations.
     frame: false,
     ...(process.platform === 'win32' ? { thickFrame: true } : {}),
-    webPreferences: webPreferences(),
+    webPreferences: { ...webPreferences(), zoomMode: 'isolated' },
   });
+  // Keep the presentation window at its own scale on another monitor.
+  const fit = () => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+    const [width, height] = mainWindow.getContentSize();
+    const factor = operatorScale(width, height);
+    const contents = mainWindow.webContents;
+    if (Math.abs(contents.getZoomFactor() - factor) > 0.0001) contents.setZoomFactor(factor);
+  };
+  mainWindow.on('resize', fit);
+  mainWindow.webContents.on('did-finish-load', fit);
   trackConsole(mainWindow, 'main');
   mainWindow.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) audio.clear();
@@ -282,9 +289,10 @@ function createOutputWindow() {
     if (!smokeDir) outputWindow.focus();
     return;
   }
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   outputWindow = new BrowserWindow({
-    width: 1280,
-    height: 720,
+    width: Math.min(1280, width),
+    height: Math.min(720, height),
     minWidth: 320,
     minHeight: 180,
     title: 'SUBGRID Output',

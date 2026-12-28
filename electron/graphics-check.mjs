@@ -8,10 +8,12 @@ export async function graphicsControl(trackConsole) {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   trackConsole(window, 'control');
-  await window.loadURL('about:blank');
+  const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><body></body>`;
+  await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   window.showInactive();
   const name = await window.webContents.executeJavaScript(`(async () => {
     const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
     document.body.append(canvas);
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
     if (!gl) throw new Error('Control could not create WebGL 2.');

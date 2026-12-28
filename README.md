@@ -58,7 +58,7 @@ The next visual warms up out of sight. Transitions follow the energy of the musi
 
 ## Install
 
-Choose your build from [GitHub Releases](https://github.com/KyleBuildsAI/subgrid/releases). Match the processor as well as the operating system. All downloads include the same two decks, 100 3D scenes and separate output window.
+Choose your build from [GitHub Releases](https://github.com/KyleBuildsAI/subgrid/releases). Match the processor as well as the operating system. All downloads include the same two decks, 100 3D scenes and separate output window. On smaller screens, the mixer scales down to fit the usable desktop. Resizing the mixer leaves the separate output at its own scale.
 
 | System | Download | How to start |
 |---|---|---|

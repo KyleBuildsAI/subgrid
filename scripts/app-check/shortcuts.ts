@@ -139,7 +139,21 @@ async function cleanOutput(driver: Driver) {
   debuggerApi.attach();
   await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   try {
-    return await arrows(driver, output);
+    // The MessagePort can arrive before Electron can route real keyboard events.
+    await until('visible output with emulated input focus', async () => output.isVisible()
+      && await output.webContents.executeJavaScript('document.hasFocus()'), Boolean);
+    const keys = await arrows(driver, output);
+    const [width, height] = driver.win.getSize();
+    const initial = output.webContents.getZoomFactor();
+    driver.win.setSize(1024, 640);
+    try {
+      await until('scaled laptop mixer', async () => driver.win.webContents.getZoomFactor(), value => value < 1);
+      await pause(200);
+      assert.equal(output.webContents.getZoomFactor(), initial, 'Resizing the mixer must leave the projector unchanged');
+    } finally {
+      driver.win.setSize(width, height);
+    }
+    return keys + ', independent display scales';
   } finally {
     debuggerApi.detach();
     output.close();

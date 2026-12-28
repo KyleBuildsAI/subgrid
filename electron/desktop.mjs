@@ -3,6 +3,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expandTracks, isAudioPath } from './file-scan.mjs';
 
+/** Start inside the usable display area, including on laptops with a dock. */
+export function operatorWindow({ width, height }) {
+  return {
+    width: Math.min(1600, width), height: Math.min(960, height),
+    minWidth: Math.min(1024, width), minHeight: Math.min(600, height),
+  };
+}
+
+/** Below the mixer design minimum keep all controls accessible. */
+export function operatorScale(width, height) {
+  return width > 0 && height > 0 ? Math.min(1, width / 1280, height / 760) : 1;
+}
+
 // Linux desktop launchers can supply %U (local file URLs) instead of %F (paths).
 // Finder sends plain paths. Leave literal #, % and non-ASCII filename characters intact.
 function localPath(argument, cwd) {

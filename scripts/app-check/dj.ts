@@ -327,8 +327,31 @@ export async function dj(driver: Driver) {
   });
   await driver.step('DJ settings', () => settingsSection(driver));
   await driver.step('Audio clock', () => driver.audioClock());
+  await driver.step('Laptop work area', async () => {
+    driver.win.setSize(1024, 640);
+    await until('compact window', async () => driver.win.getSize(), ([w, h]) => w <= 1040 && h <= 656);
+    const layout = await until('both play buttons and the crossfader in reach', () => driver.read((targets) => {
+      const reached = targets.every(selector => {
+        const element = document.querySelector(selector);
+        if (!element) return false;
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && element.contains(hit);
+      });
+      return { width: innerWidth, height: innerHeight, reached };
+    }, [deckA + ' .play.is-playing', deckB + ' .play.is-playing', fader, '.topbar .win-btn.is-close']),
+    value => value.reached && value.width >= 1279 && value.height >= 759);
+    // Wait until the compositor replaces the pre-zoom picture after a resize.
+    await driver.read(() => new Promise<boolean>(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+    }));
+    assert.equal(driver.win.webContents.getZoomMode(), 'isolated');
+    assert(driver.win.webContents.getZoomFactor() < 1);
+    return `${layout.width}x${layout.height} logical pixels, ${await driver.capture('dj-laptop')}`;
+  });
   for (const [width, height] of [[1280, 760], [1920, 1080]]) {
     await driver.step(`Picture ${width}x${height}`, () => measure(driver, width, height));
   }
+  assert.equal(driver.win.webContents.getZoomFactor(), 1, 'Restore normal scaling when the window grows');
   await driver.step('D exits to normal playback', () => transfer(driver, false));
 }
