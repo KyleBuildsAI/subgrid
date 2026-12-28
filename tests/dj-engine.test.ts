@@ -83,7 +83,7 @@ describe('Deck bridge', () => {
   });
 
   it('queues commands until ready, transfers mono once, extrapolates and follows the louder playing deck', async () => {
-    const sent: { method: string; args: unknown[] }[] = [];
+    const sent: { method: string; args: unknown[]; ticket?: number }[] = [];
     const port = {
       postMessage: (message: typeof sent[number], transfer: Transferable[] = []) => {
         sent.push(structuredClone(message, { transfer }));
@@ -109,13 +109,23 @@ describe('Deck bridge', () => {
     const buffer = { sampleRate: 48000, length: mono.length, duration: 1, numberOfChannels: 1, getChannelData: () => mono };
     const state = engine.decks.a.state;
     engine.decks.a.setTempo(0.08);
-    engine.decks.a.load(buffer as unknown as AudioBuffer, null);
+    const recycle = vi.fn();
+    engine.decks.a.load(buffer, null, 0, recycle);
     engine.decks.a.play();
     expect(sent).toHaveLength(0);
     port.onmessage!({ data: 'ready' });
     expect(sent.map(command => command.method)).toEqual(['setTempo', 'load', 'play']);
     expect(mono.byteLength).toBe(0);
     expect(sent[1].args[0]).toBe(sent[1].args[1]);
+    const returned = { returned: sent[1].ticket, channels: sent[1].args.slice(0, 2) };
+    expect(sent[1].ticket).toBeGreaterThan(0);
+    port.onmessage!({ data: returned });
+    port.onmessage!({ data: returned });
+    expect(recycle).toHaveBeenCalledOnce();
+    const cached = recycle.mock.calls[0][0];
+    expect(cached.numberOfChannels).toBe(1);
+    expect(cached.duration).toBe(1);
+    expect(cached.getChannelData(0)).toBe(sent[1].args[0]);
     const first = { ...emptyDeck(), playing: true, speed: 1.08, loaded: true, position: 0.2, duration: 1, tempo: 0.08, master: true };
     const other = { ...first, master: false, playing: false, speed: 0 };
     const report = { time: 1, a: first, b: other, endedA: 0, endedB: 0 };
@@ -196,7 +206,7 @@ describe('Deck bridge', () => {
     postMessage.mockClear();
     const left = new Float32Array(96000).fill(0.3);
     const right = new Float32Array(96000).fill(-0.4);
-    deck.port.onmessage!({ data: { id: 'b', method: 'load', args: [left, right, null] } });
+    deck.port.onmessage!({ data: { id: 'b', method: 'load', ticket: 27, args: [left, right, null] } });
     deck.port.onmessage!({ data: { id: 'b', method: 'play', args: [] } });
     const outputs = Array.from({ length: 2 }, () => [new Float32Array(128), new Float32Array(128)]);
     for (let i = 0; i < 375; i++) expect(deck.process([], outputs)).toBe(true);
@@ -208,5 +218,29 @@ describe('Deck bridge', () => {
     expect(outputs[0][0][0]).toBe(0);
     expect(outputs[1][0][0]).toBeCloseTo(0.3);
     expect(outputs[1][1][0]).toBeCloseTo(-0.4);
+    // Transferring only after the old reader has stopped keeps the playing deck intact.
+    postMessage.mockClear();
+    const mono = new Float32Array([0.5, -0.1]);
+    deck.port.onmessage!({ data: { id: 'a', method: 'unload', args: [] } });
+    expect(postMessage).not.toHaveBeenCalled();
+    deck.port.onmessage!({ data: { id: 'b', method: 'load', ticket: 29, args: [mono, right, null] } });
+    expect(postMessage).toHaveBeenCalledWith({ error: expect.stringMatching(/equal, nonzero length/) });
+    expect(postMessage).toHaveBeenCalledWith({ returned: 29 });
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    expect(deck.process([], outputs)).toBe(true);
+    expect(outputs[1][0][0]).toBeCloseTo(0.3);
+    expect(outputs[1][1][0]).toBeCloseTo(-0.4);
+    postMessage.mockClear();
+    deck.port.onmessage!({ data: { id: 'b', method: 'load', ticket: 28, args: [mono, mono, null] } });
+    const [message, transfer] = postMessage.mock.calls[0];
+    expect(message.returned).toBe(27);
+    expect(message.channels[0]).toBe(left);
+    expect(message.channels[1]).toBe(right);
+    expect(transfer).toEqual([left.buffer, right.buffer]);
+    deck.port.onmessage!({ data: { id: 'b', method: 'unload', args: [] } });
+    expect(postMessage.mock.calls[1][0].returned).toBe(28);
+    expect(postMessage.mock.calls[1][1]).toEqual([mono.buffer]);
+    deck.port.onmessage!({ data: { id: 'b', method: 'unload', args: [] } });
+    expect(postMessage).toHaveBeenCalledTimes(2);
   });
 });

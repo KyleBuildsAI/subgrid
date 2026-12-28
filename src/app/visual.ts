@@ -1,25 +1,15 @@
-/**
- * A visual is one thing the stage can show: a native 3D scene or a MilkDrop preset. To the owner
- * they are one list. The arrow keys, the rail, the list and AUTO all move through it, and every
- * change from one visual to another goes through a Transition.
- *
- * This file is the contract between the parts: the stage (StageView: two MilkDrop decks, the native
- * scenes and the mixer), the show logic (Director: AUTO, history, what comes next) and the windows.
- * Types and plain data only.
- */
-import type { StagePreset } from './link';
-
-/** 'scene:<slug>' for a native scene, 'builtin:<slug>' or 'lib:<hash>' for a preset. */
+/** Stable ids are shared by the operator, stage and output window. */
 export type VisualId = string;
-
-export type VisualFamily = 'scene' | 'builtin' | 'library';
+export type FpsCap = 0 | 120 | 60;
+export interface VisualSettings { fpsCap: FpsCap }
+export const DEFAULT_VISUAL_SETTINGS: VisualSettings = { fpsCap: 0 };
+export interface SceneFailure { id: VisualId; message: string }
 
 /** One entry of the list of everything that can be shown. */
 export interface VisualEntry {
   id: VisualId;
   name: string;
   group: string;
-  family: VisualFamily;
   /** How hard the visual hits, 0 (calm) to 1. Left out when nobody has judged it. */
   energy?: number;
 }
@@ -30,7 +20,7 @@ export const SHOW_PACES = ['calm', 'flow', 'wild'] as const;
 export type ShowPace = (typeof SHOW_PACES)[number];
 
 /** What AUTO and the arrow keys draw from. */
-export const SHOW_MIXES = ['all', 'milkdrop', 'scenes'] as const;
+export const SHOW_MIXES = ['all', 'fast', 'calm'] as const;
 
 export type ShowMix = (typeof SHOW_MIXES)[number];
 
@@ -46,9 +36,12 @@ export interface ShowSettings {
 export const DEFAULT_SHOW_SETTINGS: ShowSettings = { auto: true, locked: false, pace: 'flow', mix: 'all' };
 
 /** All a window needs to show a visual. */
-export type StageVisual =
-  | { kind: 'scene'; id: VisualId; name: string; /** Index of the native scene. */ scene: number }
-  | { kind: 'preset'; id: VisualId; name: string; preset: StagePreset };
+export interface StageVisual {
+  kind: 'scene';
+  id: VisualId;
+  name: string;
+  scene: number;
+}
 
 /**
  * cut    the new picture at once

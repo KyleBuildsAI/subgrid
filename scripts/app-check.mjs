@@ -34,7 +34,6 @@ async function run() {
   await writeFile(path.join(out, 'package.json'), JSON.stringify({ name, productName, version, type: 'module', main: path.relative(out, entry) }));
   await mkdir(profile);
   if (realOutput) await writeFile(path.join(profile, 'state.json'), JSON.stringify({ version: 1, volume: 0 }));
-  await mkdir(path.join(out, 'presets'));
   await mkdir(path.dirname(path.join(songs, secondSong)), { recursive: true });
   await copyFile(path.join(root, 'test-audio', 'demo-house-128.wav'), path.join(songs, firstSong));
   await copyFile(path.join(root, 'test-audio', 'demo-dubstep-140.wav'), path.join(songs, secondSong));
@@ -45,7 +44,7 @@ async function run() {
     /** @type {NodeJS.ProcessEnv} */
     const env = { ...process.env, SUBGRID_DEV_URL: '', TEMP: out, TMP: out, TMPDIR: out, SUBGRID_CHECK: pass, SUBGRID_CHECK_OUT: out, SUBGRID_CHECK_REAL_OUTPUT: realOutput ? '1' : '' };
     delete env.ELECTRON_RUN_AS_NODE;
-    const args = [out, '--user-data-dir=' + profile, '--milk-presets=' + path.join(out, 'presets'),
+    const args = [out, '--user-data-dir=' + profile,
       '--force-device-scale-factor=1', '--disable-background-networking', ...realOutput ? [] : ['--mute-audio']];
     await new Promise((resolve, reject) => {
       const child = spawn(command, args, { cwd: root, env, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });

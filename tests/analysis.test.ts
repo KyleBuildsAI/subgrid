@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANALYSIS_SAMPLE_RATE, analyseMono, foldBpm, type TrackAnalysis } from '../src/audio/analysis-core';
+import { ANALYSIS_SAMPLE_RATE, analyseMono, foldBpm, framePeak, frameRms, frameRmsWindow, HOP, normalise, quantile, splitBands, type TrackAnalysis } from '../src/audio/analysis-core';
 import { dropTime, synthTrack, type SynthSpec } from './fixtures/synth';
 
 const SR = ANALYSIS_SAMPLE_RATE;
@@ -24,6 +24,36 @@ describe('foldBpm', () => {
     expect(foldBpm(87)).toBe(174);
     expect(foldBpm(348)).toBe(174);
     expect(foldBpm(128)).toBe(128);
+  });
+});
+
+describe('analysis memory', () => {
+  it('keeps the same trailing power as a full prefix table, including a partial first window', () => {
+    const samples = Float32Array.from({ length: HOP * 40 + 137 }, (_, i) => Math.sin(i * 0.5) + Math.cos(i * 0.02));
+    const prefix = new Float64Array(samples.length + 1);
+    for (let i = 0; i < samples.length; i++) prefix[i + 1] = prefix[i] + samples[i] * samples[i];
+    for (const width of [1, HOP - 1, HOP, 772, samples.length * 2]) {
+      const expected = Float32Array.from({ length: Math.floor(samples.length / HOP) }, (_, i) => {
+        const end = (i + 1) * HOP;
+        const start = Math.max(0, end - width);
+        return Math.sqrt((prefix[end] - prefix[start]) / (end - start));
+      });
+      expect(frameRmsWindow(samples, HOP, width)).toEqual(expected);
+    }
+  });
+
+  it('matches separate band buffers and preserves the original samples used for clock correction', () => {
+    const input = Float32Array.from({ length: SR * 3 + 23 }, (_, i) =>
+      0.6 * Math.sin(i * 0.015) + 0.2 * Math.cos(i * 0.54) + 0.1 * Math.cos(i * 2.5));
+    const original = input.slice();
+    const bands = splitBands(original, SR);
+    const wave = (values: Float32Array) => normalise(values, quantile(values, 0.995, 0));
+    const result = analyseMono(input, SR);
+    expect(result.waveLow).toEqual(wave(frameRmsWindow(bands.low, HOP, Math.round(SR * 0.035))));
+    expect(result.waveMid).toEqual(wave(frameRms(bands.mid, HOP)));
+    expect(result.waveHigh).toEqual(wave(frameRms(bands.high, HOP)));
+    expect(result.wavePeak).toEqual(wave(framePeak(original, HOP)));
+    expect(input.every((x, i) => x === original[i])).toBe(true);
   });
 });
 

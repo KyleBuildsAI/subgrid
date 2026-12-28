@@ -4,12 +4,13 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { film } from 'three/addons/tsl/display/FilmNode.js';
 import { rgbShift } from 'three/addons/tsl/display/RGBShiftNode.js';
 import { DROP_LIGHT, DROP_SHOULDER } from '../app/transition-shaders';
-import { waitForGpu } from '../milk/milk-engine';
+import { waitForGpu } from './gpu-fence';
 import { createFrame, type VizFrame } from './frame';
 import type { Palette } from './palette';
 import { type Uniform } from './ribbon';
 import { createPose, type CameraPose, type SceneColors, type VizScene } from './scene-types';
-import { createScenes } from './scene-list';
+import { createScene } from './scene-list';
+import { NATIVE_SCENES } from './scene-info';
 import { Backdrop, Dust } from './shared';
 
 const BACKGROUND = '#030402';
@@ -77,7 +78,7 @@ const BRIGHTEST = 1000;
  * no loop of its own: the StageView decides which frames are presented.
  */
 export class Visualizer {
-  readonly scenes: VizScene[];
+  private readonly scenes = new Map<number, VizScene>();
   readonly backend: string;
   /** The graphics device is gone and this visualizer with it. Make a new one. */
   onLost: (() => void) | null = null;
@@ -117,16 +118,12 @@ export class Visualizer {
     private readonly options: VisualizerOptions,
   ) {
     this.backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
-    this.scenes = createScenes();
-    this.inputs = this.scenes.map(() => new SceneInput());
+    this.inputs = NATIVE_SCENES.map(() => new SceneInput());
     this.scene.background = this.colors.background;
     this.fog = new THREE.Fog(BACKGROUND, 14, 42);
     this.scene.fog = this.fog;
     this.scene.add(this.backdrop.group, this.dust.mesh);
-    for (const [i, s] of this.scenes.entries()) {
-      s.group.visible = i === 0;
-      this.scene.add(s.group);
-    }
+    this.getScene(0);
     this.buildPost();
     this.resize();
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -169,7 +166,20 @@ export class Visualizer {
       // The mixer receives display values. Do the same transform here, once, before
       // applying the same shoulder and hot glow as lightOnDrop in the slam shader.
       pipeline.outputColorTransform = false;
-      const display = (renderOutput(graded.mul(vig)) as unknown as Vec4Node).toVar();
+      // Preserve the hue of bright lights. Clipping RGB independently turns intersecting
+      // beams white, especially UV on a kick. Roll off just the brightest channel and
+      // carry the others by the same ratio. Below the knee there is no change.
+      const scene = graded.mul(vig).toVar();
+      const peak = max(scene.r, max(scene.g, scene.b)).toVar();
+      const knee = 0.68;
+      const range = 1 - knee;
+      const excess = max(peak.sub(knee), 0).toVar();
+      const mapped = float(knee).add(excess.mul(range).div(excess.add(range)));
+      const gain = mapped.div(max(peak, knee));
+      // Leave a bright centre in intense light sources, with their edges still coloured.
+      const core = smoothstep(1.1, 9, peak).mul(0.67);
+      const highlights = mix(scene.rgb.mul(gain), vec3(mapped), core);
+      const display = (renderOutput(vec4(highlights, scene.a)) as unknown as Vec4Node).toVar();
       const picture = display.rgb;
       const delta = uv().sub(0.5).mul(2);
       const radial = exp(delta.dot(delta).mul(-DROP_LIGHT.falloff));
@@ -197,15 +207,31 @@ export class Visualizer {
   }
 
   get sceneNames(): string[] {
-    return this.scenes.map((s) => s.name);
+    return NATIVE_SCENES.map((info) => info.name);
+  }
+
+  /** Build a scene only when it is actually drawn or requested as the next cue. */
+  getScene(index: number): VizScene {
+    const existing = this.scenes.get(index);
+    if (existing) return existing;
+    const scene = createScene(index);
+    scene.group.visible = index === this.visible;
+    this.scene.add(scene.group);
+    this.scenes.set(index, scene);
+    return scene;
   }
 
   /** Precompile the actual multisampled scene pipelines, including rings hidden until a beat. */
   compileScene(index: number): Promise<void> {
     const cached = this.compiled.get(index);
     if (cached) return cached;
-    const scene = this.scenes[index];
-    if (!scene) return Promise.reject(new Error('This scene is unavailable.'));
+    if (!NATIVE_SCENES[index]) return Promise.reject(new Error('This scene is unavailable.'));
+    let scene: VizScene;
+    try {
+      scene = this.getScene(index);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const target = this.renderer.getRenderTarget();
     const hidden: THREE.Object3D[] = [];
     const culled: THREE.Object3D[] = [];
@@ -225,6 +251,8 @@ export class Visualizer {
       });
       this.compiled.set(index, ready);
       return ready;
+    } catch (error) {
+      return Promise.reject(error);
     } finally {
       this.renderer.setRenderTarget(target);
       for (const object of hidden) object.visible = false;
@@ -292,9 +320,9 @@ export class Visualizer {
       if (slam || this.dropFlash < FLASH_CUTOFF) this.dropFlash = 0;
     }
 
-    const active = this.scenes[index];
+    const active = this.getScene(index);
     if (this.visible !== index) {
-      this.scenes[this.visible].group.visible = false;
+      this.getScene(this.visible).group.visible = false;
       active.group.visible = true;
       this.visible = index;
     }

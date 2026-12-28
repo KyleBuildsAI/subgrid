@@ -1,4 +1,4 @@
-import { waitForGpu } from '../milk/milk-engine';
+import { waitForGpu } from '../viz/gpu-fence';
 import { PALETTES, type Palette } from '../viz/palette';
 import { ease, flashAt, slamAmount, type PixelSize } from './stage-logic';
 import { transitionShader, vertexShader } from './transition-shaders';

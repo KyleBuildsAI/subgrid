@@ -29,13 +29,16 @@ function kernel(): Float32Array {
 
 const weights = kernel();
 const MARGIN = 0.89;
+// The old 4x cutoff let treble fold back into a whistle on a quick spin.
+// Keep full level through 16x. Above that, fade out before the work bound.
+const MAX_SPEED = 20;
 
 export class Resampler {
   left = 0;
   right = 0;
 
   // A steady integer speed repeats exactly the same filter at every frame.
-  private readonly taps = new Float64Array(2 * Math.ceil(RADIUS * 4 / MARGIN) + 1);
+  private readonly taps = new Float64Array(2 * Math.ceil(RADIUS * MAX_SPEED / MARGIN) + 1);
   private phase = -1;
   private cutoff = 0;
   private count = 0;
@@ -64,6 +67,10 @@ export class Resampler {
   read(left: Float32Array, right: Float32Array, frame: number, speed: number): void {
     const last = left.length - 1;
     const magnitude = Math.abs(speed);
+    if (magnitude >= MAX_SPEED) {
+      this.left = this.right = 0;
+      return;
+    }
     if (magnitude === 1 && Number.isInteger(frame)) {
       const index = Math.max(0, Math.min(last, frame));
       this.left = left[index];
@@ -74,7 +81,7 @@ export class Resampler {
     // Ease in the margin near unity. A hard switch here clicks twice on each stroke.
     const amount = Math.min(1, Math.max(0, (magnitude - 1) / 0.03));
     const margin = 1 - (1 - MARGIN) * amount * amount * (3 - 2 * amount);
-    const cutoff = margin / Math.min(4, Math.max(1, magnitude));
+    const cutoff = margin / Math.max(1, magnitude);
     const whole = Math.floor(frame);
     const phase = frame - whole;
     if (phase !== this.phase || cutoff !== this.cutoff) this.prepare(phase, cutoff);
@@ -97,7 +104,9 @@ export class Resampler {
         sumRight += right[sample] * taps[tap];
       }
     }
-    this.left = sumLeft / this.total;
-    this.right = sumRight / this.total;
+    const fade = Math.max(0, (magnitude - 16) / (MAX_SPEED - 16));
+    const gain = (1 - fade * fade * (3 - 2 * fade)) / this.total;
+    this.left = sumLeft * gain;
+    this.right = sumRight * gain;
   }
 }

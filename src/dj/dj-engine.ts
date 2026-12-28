@@ -1,7 +1,7 @@
 import { LIMITER_LOOKAHEAD_SECONDS, type AudioEngine } from '../audio/engine';
 import { emptyDeck, type PlatterState } from './dj-core';
 import { createDjMixer } from './dj-mixer';
-import type { DeckId, DeckState, DjDeck, DjEngine } from './dj-types';
+import type { DeckAudio, DeckId, DeckState, DjDeck, DjEngine, Recycle } from './dj-types';
 import type { Command, Reply, Report } from './dj-worklet';
 import workletUrl from './dj-worklet.ts?worker&url';
 
@@ -39,7 +39,7 @@ function leader(previous: DeckId | null, first: number, second: number): DeckId 
 }
 
 /** decodeAudioData normally returns the context rate. Convert foreign buffers just once, off the audio thread. */
-function channel(buffer: AudioBuffer, index: number, rate: number): Float32Array {
+function channel(buffer: DeckAudio, index: number, rate: number): Float32Array {
   const source = buffer.getChannelData(index);
   if (buffer.sampleRate === rate) return source;
   const ratio = buffer.sampleRate / rate;
@@ -52,14 +52,14 @@ function channel(buffer: AudioBuffer, index: number, rate: number): Float32Array
   return result;
 }
 
-function makeDeck(id: DeckId, rate: number, send: (command: Command) => void): DjDeck {
+function makeDeck(id: DeckId, rate: number, send: (command: Command, recycle?: Recycle) => void): DjDeck {
   const state = emptyDeck();
   return {
     id, state,
-    load(buffer, grid, startAt = 0) {
+    load(buffer, grid, startAt = 0, recycle) {
       const left = channel(buffer, 0, rate);
       const right = buffer.numberOfChannels > 1 ? channel(buffer, 1, rate) : left;
-      send({ id, method: 'load', args: [left, right, grid, startAt] });
+      send({ id, method: 'load', args: [left, right, grid, startAt] }, recycle);
     },
     unload: () => send({ id, method: 'unload', args: [] }),
     setGrid: grid => send({ id, method: 'setGrid', args: [grid] }),
@@ -137,8 +137,16 @@ export async function createDjEngine(audio: AudioEngine): Promise<DjPlayer> {
     node.port.postMessage(command, transfers);
   }
 
-  function send(command: Command) {
+  // A burst may replace both decks before the first port reply arrives. Match
+  // by transfer, never by the currently displayed row. No paths cross the port.
+  const borrowers = new Map<number, Recycle>();
+  let ticket = 0;
+  function send(command: Command, recycle?: Recycle) {
     if (disposed) throw new Error('DJ engine closed.');
+    if (recycle) {
+      command.ticket = ++ticket;
+      borrowers.set(ticket, recycle);
+    }
     if (context.state === 'suspended' && (command.method === 'play' || command.method === 'cueDown' ||
         command.method === 'hotCueDown' || command.method === 'scratchStart')) {
       context.resume().catch(error => fail(String(error)));
@@ -183,6 +191,7 @@ export async function createDjEngine(audio: AudioEngine): Promise<DjPlayer> {
     dispose() {
       if (disposed) return;
       disposed = true;
+      borrowers.clear();
       pending.length = 0;
       for (const reader of readers.splice(0)) reader.reject(new Error('DJ engine closed.'));
       node.port.onmessage = node.onprocessorerror = null;
@@ -200,7 +209,19 @@ export async function createDjEngine(audio: AudioEngine): Promise<DjPlayer> {
       for (const command of pending) post(command);
       pending.length = 0;
     } else if ('error' in data) fail(data.error);
-    else if ('snapshot' in data) {
+    else if ('returned' in data) {
+      const recycle = borrowers.get(data.returned);
+      borrowers.delete(data.returned);
+      if (recycle && data.channels) {
+        const channels = data.channels;
+        const length = channels[0].length;
+        recycle({
+          sampleRate: context.sampleRate, length, duration: length / context.sampleRate,
+          numberOfChannels: channels[0] === channels[1] ? 1 : 2,
+          getChannelData: index => channels[index],
+        });
+      }
+    } else if ('snapshot' in data) {
       report = data.snapshot;
       readers.shift()?.resolve(report);
     } else report = data;

@@ -79,8 +79,8 @@ describe('visual display', () => {
     expect(refs.presetIndex.textContent).toBe('3/1520');
     display.rail('GRID', 3, 1521);
     expect(refs.hud.setVisual).toHaveBeenCalledExactlyOnceWith('scene:grid', null, -1);
-    display.current('builtin:ink-storm', 'Ink Storm', 13, 1521);
-    expect(refs.hud.setVisual).toHaveBeenLastCalledWith('builtin:ink-storm', null, 1);
+    display.current('scene:solar-flare', 'Solar Flare', 13, 1521);
+    expect(refs.hud.setVisual).toHaveBeenLastCalledWith('scene:solar-flare', null, 1);
     for (const ready of [false, true]) {
       display.upcoming({ id: 'scene:grid', name: 'GRID', ready });
       expect(refs.nextName.textContent).toBe('GRID');

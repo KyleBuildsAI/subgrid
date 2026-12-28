@@ -3,7 +3,7 @@ import type { AudioEngine } from '../audio/engine';
 import type { GridOverride } from '../audio/features';
 import { analysedGrid } from '../audio/tempo';
 import type { DjPlayer } from '../dj/dj-engine';
-import { DECK_IDS, type DeckId } from '../dj/dj-types';
+import { DECK_IDS, type DeckAudio, type DeckId, type Recycle } from '../dj/dj-types';
 import type { DjConsole } from '../dj/ui/dj-console';
 import { sanitizeDjSettings } from '../dj/ui/dj-settings';
 import type { DjWaves } from '../dj/ui/dj-waves';
@@ -49,7 +49,8 @@ export interface DjHost {
 }
 
 interface Prepared {
-  buffer: AudioBuffer;
+  buffer: DeckAudio;
+  recycle?: Recycle;
   gain: number;
   song: DjSong;
   ready: Promise<TrackAnalysis | null>;
@@ -213,6 +214,7 @@ export class DjMode {
       refs.settings.setExtra(panel.settingsPanel);
       refs.app.classList.toggle('is-dj', true);
       this.update();
+      this.draw(performance.now());
       this.host.refresh();
       void this.listDevices(session);
     } catch (error) {
@@ -316,7 +318,7 @@ export class DjMode {
     if (!prepared || !current()) return;
     const { buffer, gain, ready, analysis: known } = prepared;
     checkDuration(buffer.duration);
-    return { buffer, gain, ready, song: { track, analysis: known, grid: null, analysing: !known } };
+    return { buffer, gain, ready, recycle: prepared.recycle, song: { track, analysis: known, grid: null, analysing: !known } };
   }
 
   private install(session: Session, id: DeckId, prepared: Prepared, start = 0, playing = false): void {
@@ -329,7 +331,8 @@ export class DjMode {
     track.bpm = grid?.bpm ?? track.meta?.bpm ?? null;
     track.error = null;
     session.engine.mixer.setAutoGain(id, gain);
-    deck.load(buffer, grid, start);
+    if (prepared.recycle) deck.load(buffer, grid, start, prepared.recycle);
+    else deck.load(buffer, grid, start);
     const cues = track.source.kind === 'path' && this.host.state.hotCues[track.source.path];
     if (playing) deck.play();
     if (cues) deck.setHotCues(cues);
@@ -437,6 +440,12 @@ export class DjMode {
       }
       this.install(session, id, prepared);
       this.host.refresh();
+      // A busy scene can postpone the next visual frame. Show the new controls,
+      // clock and waveform as soon as the audio thread confirms this song.
+      await session.engine.snapshot();
+      if (this.session !== session || slot.song !== prepared.song) return;
+      session.engine.update();
+      this.draw(performance.now());
     } catch (error) {
       if (current()) this.host.notify(track.name + ': ' + reason(error), true);
     } finally {
@@ -514,13 +523,13 @@ export class DjMode {
   }
 
   togglePlay(): void {
-    const deck = this.engine?.decks[this.engine.leading ?? 'a'];
+    const deck = this.engine?.decks[this.leader()];
     if (deck?.state.playing) deck.pause();
     else deck?.play();
   }
 
   seek(delta: number): void {
-    const deck = this.engine?.decks[this.engine.leading ?? 'a'];
+    const deck = this.engine?.decks[this.leader()];
     deck?.seekBy(delta);
   }
 

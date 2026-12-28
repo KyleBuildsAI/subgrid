@@ -7,8 +7,8 @@ Look and feel: acid lime on black, poster typography, glowing hardware knobs. Fo
 ## What it does
 
 - **Deck**: play/pause, previous/next, cue, seek on the waveform, 3-band DJ EQ (down to a kill), bipolar low-pass / high-pass filter, tempo-synced delay (1/4, 1/8, 1/8T, 1/16, 3/16), reverb, master volume with a safety limiter.
-- **Track loading.** The Windows player can start streaming local files before reading the whole song. It falls back to loading the file into memory if streaming fails. SUBGRID saves analysis and DJ loudness in the local app profile, keyed by file path and version. The cache contains no audio and can be rebuilt.
-- **Folder preload.** SUBGRID prepares queued files in the background, starting with your selection or the next row. The player keeps up to 256 MiB of local audio ready. DJ mode uses up to 320 MiB for decoded tracks and skips those already on a deck. Both modes keep up to 128 tracks and skip unknown durations, tracks over eight minutes, files over 64 MiB and estimated stereo buffers over 128 MiB. Double-click to play or use A/B to load a deck. You can start a track while the folder is still loading.
+- **Track loading.** The Windows player can start streaming local files before reading the whole song. It falls back to loading the file into memory if streaming fails. SUBGRID saves analysis and DJ loudness in the local app profile, keyed by file path and version. The on-disk analysis cache contains no audio and can be rebuilt.
+- **Folder preload.** SUBGRID prepares queued files in the background, starting with your selection or the next row. The player keeps up to 256 MiB of local audio ready. DJ mode shares 320 MiB between preloaded tracks and audio returned by a deck when you replace its song. The next row gets priority, followed by recent jumps. A file version check protects against playing stale audio after an edit. Both modes keep up to 128 tracks and skip unknown durations, tracks over eight minutes, files over 64 MiB and estimated stereo buffers over 128 MiB. Click a row once to play it or load the other DJ deck. Shift-click selects without loading. The **A** and **B** buttons target a particular deck. You can start a track while the folder is still loading.
 - **Track analysis** (in a background worker): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP, RESET goes back to the measured value, and the correction is remembered per file.
 - **Waveform**: band-coloured overview with bar ticks, phrase numbers and DROP markers.
 - **Stage mode** (F or double-click the visuals): the visuals fullscreen with the `#001 ▷ Title ◁` overlay, bar and dots. P opens the list. **INFO ON STAGE** in the settings takes the overlay away.
@@ -22,15 +22,15 @@ Press **D** or click **DJ DECK** beside FLOW. The current song moves to A at its
 
 - **Mix with one button.** Play a song on one deck, load the next one on the other and press **MIX**. SUBGRID matches the tempo, starts the new song on the next four-bar line, moves the crossfader, swaps the bass in the middle so that two basslines never fight, lets the old song leave in an echo and takes the new one to its own tempo. **½** and **×2** set the length from 4 to 32 bars. Press **MIX** again or move the crossfader to take over. Songs whose tempos are more than 16 percent apart, or without a beat grid, get a short fade with an echo.
 - **Mix by hand with help.** **SMART** starts on. It syncs the deck you have just loaded, and while two songs play it does the same bass swap, echo and tempo change as you move the crossfader. Turn it off for a plain mixer.
-- **Load a song.** Hover over a queue row or select it and click **A** or **B**. Lit letters show where the song is loaded. Double-click the row to load the other deck, or click a deck title to load the selected track. You can also drag a row or drop audio files from Explorer onto a deck. A file drop adds all the songs and loads the first. Tracks can be up to 20 minutes long. Repeat a load within three seconds to replace a live channel. **LOADING** lasts until the audio and level are ready. You can play, cue and scratch while **ANALYSING** is visible. The waveform and grid will appear in place. MIX waits for a grid or the end of analysis. Quiet and loud songs start out at a similar level.
-- **Use the wheel.** Drag the dark face to scratch. Drag the outer lip for a soft bend that nudges the beat into place. The display in the middle does nothing, so a click there never disturbs the song. In the last 30 seconds of a playing song the ring of light and the overview flash, faster and faster towards the end. Click or drag the thin overview to seek, drag the moving waveform to scratch and scroll over either waveform to zoom both. **CUE** sets a return point while paused, jumps back and stops during playback, or previews while held at that point.
+- **Load a song.** Hover over a queue row or select it and click **A** or **B**. Lit letters show where the song is loaded. Click the row once to load the other deck. Shift-click to select a song, then click a deck title to load the selection. You can also drag a row or drop audio files from Explorer onto a deck. A file drop adds all the songs and loads the first. Tracks can be up to 20 minutes long. Repeat a load within three seconds to replace a live channel. **LOADING** lasts until the audio and level are ready. You can play, cue and scratch while **ANALYSING** is visible. The waveform and grid will appear in place. MIX waits for a grid or the end of analysis. Quiet and loud songs start out at a similar level.
+- **Use the wheel.** Drag the dark face to scratch. Drag the outer lip for a soft bend that nudges the beat into place. The display in the middle does nothing, so a click there never disturbs the song. Scratching reads the loaded track in either direction. In the final 30 seconds four short arcs flash once a second. The rest of the ring and waveform stay steady. Pausing, previewing a cue or running a loop suppresses the warning. Click or drag the thin overview to seek, drag the moving waveform to scratch and scroll over either waveform to zoom both. **CUE** sets a return point while paused, jumps back and stops during playback, or previews while held at that point.
 - **Mark and repeat.** Pads **A** to **D** hold four hot cues per song. Click an empty pad to store a hot cue for that file. Click it again to jump, or hold it while paused to preview. Shift-click or right-click to clear. **IN** and **OUT** mark a loop. Click the beat count to loop by beats, halve or double its length, then use **EXIT** or **RELOOP**. **BEAT JUMP** moves by the selected number of beats.
 - **Match tempos.** Choose **MASTER** on one deck and **SYNC** on the other. **Q** snaps cues to beats and lines up a synced start. The tempo fader changes speed and the percentage button changes its range. **KEY** holds pitch, **SLIP** keeps the song moving underneath scratches and loops, and **REV** plays backwards. The decks use any beat grid you corrected in the regular player.
 - **Shape the sound.** Match the channel meters with **TRIM**, shape the high, middle and low bands, then raise the channel fader. Slide the crossfader in the middle toward A or B. Drag faders or knobs, hold Shift for fine changes, or double-click to reset. The **MASTER** knob shares the regular player's **VOLUME**.
-- **Effects.** Each deck has a knob for **ECHO**, **REVERB**, **FLANGER** and **ROLL**. They are off at zero, get stronger as you turn and work together. **BEATS** sets the length of echo and flanger. **ROLL** repeats a shorter piece the further you turn it, from one beat to a sixteenth. **FILTER** cuts the highs to the left and the lows to the right.
-- **Deck settings.** While the deck is open, **Settings** has a **DJ DECK** part: the headphone output with its mix and level, a **SMOOTH** or **SHARP** crossfader and the effect on the **FILTER** knob. With headphones chosen, each channel shows a button for a private preview.
+- **Effects.** Each deck has a knob for **ECHO**, **REVERB**, **FLANGER** and **ROLL**. They are off at zero, get stronger as you turn and work together. **BEATS** sets the length of echo and flanger. **ROLL** repeats a shorter piece the further you turn it, from one beat to a sixteenth. The **COLOR FX** selector in the mixer sets both **COLOR** knobs to Filter, Space, Echo, Crush, Noise or Sweep. Centre a knob for dry sound. With Filter, turn left to cut the highs or right to cut the lows.
+- **Deck settings.** While the deck is open, **Settings** has a **DJ DECK** part: the headphone output with its mix and level, a **SMOOTH** or **SHARP** crossfader and the same **COLOR FX** choice as the mixer. With headphones chosen, each channel shows a button for a private preview.
 
-**Space** plays or pauses the leading deck. **Shift + Left / Right** seeks five seconds there. Both use A when neither deck is audible. **PgUp / PgDn** are disabled in DJ mode.
+**Space** plays or pauses the leading deck. **Shift + Left / Right** seeks five seconds there. When only one deck is loaded, transport follows that deck. **PgUp / PgDn** are disabled in DJ mode.
 
 ## Ratings and artist names
 
@@ -48,9 +48,11 @@ Clear both stars and note to remove the row. You can edit the file by hand. SUBG
 
 ## Visuals
 
-One list holds sixteen 3D scenes (MAGNETIC, ORBIT, GRID, PULSE, TUNNEL, LASERS, SWARM, CHROME, CITY, SINGULARITY, SHARDS, TEMPEST, STACKS, MONOLITH, FRACTAL and REACTOR), twenty-three built-in MilkDrop presets and the presets in your folder. Press **Right** for the visual named in **NEXT**, **Left** to go back, or **P** to search the list.
+Press **P** to search 100 original 3D scenes by name, section, speed or number. Type `fast rush` for a high-speed set, `calm` for gentler motion or `100` for LIGHTSPEED. Press **Enter** to show it. **Right** goes to the visual named in **NEXT** and **Left** retraces your history.
 
-**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for a baseline of 25, 12 or 6 seconds. AUTO measures the energy over a bar. At 120 BPM, Flow aims for 16 seconds in a quiet passage, 12 at medium energy and 8 at high energy. Timing rounds to whole bars when a grid is available. Drops take priority. Without energy data, the selected pace uses its original phrase timing. **MIX** draws from everything, MilkDrop or 3D scenes. **LOCK** holds the current picture until you release it.
+The first 16 scenes keep their original positions. The full [scene catalogue](docs/design/autopilot-and-transitions.md#scene-catalogue) includes 12 more sections. Each scene uses the current colour theme and reacts to live audio.
+
+**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for a baseline of 25, 12 or 6 seconds. AUTO measures the energy over a bar. At 120 BPM, Flow aims for 16 seconds in a quiet passage, 12 at medium energy and 8 at high energy. Timing rounds to whole bars when a grid is available. Drops take priority. Without energy data, the selected pace uses its original phrase timing. **Mix** controls the pool of scenes. **All** includes every speed, **Fast** limits new draws to 56 high-energy scenes and **Calm** limits them to 21 slower ones. You can still select any scene directly. **LOCK** holds the current picture until you release it.
 
 The next visual warms up out of sight. Transitions follow the energy of the music, from slow dissolves to shock waves. The arrows whip between visuals. Picking from the list zooms into your choice.
 
@@ -83,14 +85,14 @@ The builds are not code-signed, so Windows SmartScreen shows "Windows protected 
 | Left / Right | Back / next visual |
 | Shift + Left / Right | Seek 5 seconds back / forward |
 | `,` / `.` | Previous / next visual in list order |
-| 1 to 8 | Pick one of the first eight 3D scenes |
-| 9 | Return to the last MilkDrop preset |
-| `[` / `]` | Previous / next scene, including MilkDrop |
+| 1 to 9 | Pick one of the first nine 3D scenes |
+| `[` / `]` | Previous / next scene in catalogue order |
 | A / L | Toggle AUTO / LOCK |
 | P | Open the visual list |
 | Up / Down, Enter | Move through the list, show the selection |
 | T | Tap the tempo: tap along with the beat, first tap on the 1. Four taps set it |
 | PgUp / PgDn | Previous / next track in the regular player |
+| Click / Shift-click a row | Play or load / select without loading |
 | Delete | Remove selected track |
 | Ctrl+O | Add files |
 
@@ -107,7 +109,7 @@ Use 64-bit Node.js 22.18 or newer on Windows. For the native Snap Layouts helper
 ```bash
 npm install
 npm run dev            # Vite + Electron with hot reload
-npm test               # analysis unit tests (synthetic 174 / 140 / 128 BPM tracks)
+npm test               # deck, audio, queue, visuals, timing and desktop tests
 npm run typecheck
 npm run build          # production renderer into dist/
 npm run dist           # icon + build + Windows installer and portable exe into release/
@@ -117,6 +119,11 @@ node scripts/track-load.mjs --mp3 --restart # longer MP3 benchmark, requires ffm
 node scripts/app-check.mjs snap       # Windows hit tests on both windows after build
 node scripts/app-check.mjs settings   # includes VISUAL SYNC save, restart and reset
 node scripts/app-check.mjs shortcuts  # filters and key routing across views
+node scripts/app-check.mjs dj         # deck controls, loading and hand-off
+node scripts/dj-sound-check.mjs        # offline audio worklet tests
+npm run scene:shots -- --size 1280x720  # all 100 scenes, motion and rate checks
+npm run scene:shots -- --backend webgl --size 1280x720
+npm run scene:shots -- --scene railgun --palette all --size 1280x720  # compare four palettes
 npm run smoke          # end-to-end run of the built app, muted: every scene, stage, output window
 npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
 ```
@@ -147,6 +154,4 @@ docs/design design documents
 
 ## Licence
 
-SUBGRID is released under the [MIT licence](LICENSE). It contains third-party software and fonts, among them a modified copy of the MilkDrop engine [butterchurn](https://github.com/jberg/butterchurn), three.js, Electron and the Tektur and Barlow fonts. Their licences are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-The twenty-three built-in MilkDrop presets were written for SUBGRID. The app reads presets from your own folder in place and does not copy or upload them.
+SUBGRID is released under the [MIT licence](LICENSE). It contains third-party software and fonts, among them three.js, Electron and the Tektur and Barlow fonts. Their licences are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

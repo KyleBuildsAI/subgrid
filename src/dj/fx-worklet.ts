@@ -11,6 +11,9 @@ export class Roll {
   private length = 0;
   private remaining = 0;
   private releasing = 0;
+  private quiet = Infinity;
+  private armed = 0;
+  private captured = 0;
 
   constructor(private readonly rate: number) {
     this.fade = Math.ceil(rate * 0.004);
@@ -23,11 +26,20 @@ export class Roll {
 
   setPeriod(seconds: number): void {
     if (!seconds) {
+      this.armed = 0;
       if (this.length) this.releasing = 2 * this.fade;
       return;
     }
     const length = Math.max(1, Math.round(this.rate * Math.min(16, seconds)));
     if (!this.length || this.releasing) {
+      // When engaged before the first note, looping the preceding silence would
+      // mute the deck indefinitely. Monitor the first slice while recording it.
+      if (this.armed || this.quiet >= length) {
+        if (!this.armed) this.captured = 0;
+        this.armed = length;
+        this.length = this.releasing = 0;
+        return;
+      }
       this.end = this.head;
       this.live = this.left.length;
       this.releasing = 0;
@@ -39,7 +51,7 @@ export class Roll {
 
   process(input: Float32Array[], output: Float32Array[]): void {
     const capacity = this.left.length;
-    const fade = Math.min(this.fade, this.length >> 1);
+    const fade = Math.min(this.fade, (this.length || this.armed) >> 1);
     for (let i = 0; i < output[0].length; i++) {
       // Keep recording for a retrigger. Preserve only the frame about to be overwritten,
       // so even the longest capture costs one stereo copy per frame.
@@ -48,9 +60,21 @@ export class Roll {
         this.frozenRight[this.head] = this.right[this.head];
         this.live--;
       }
-      this.left[this.head] = input[0]?.[i] ?? 0;
-      this.right[this.head] = input[1]?.[i] ?? this.left[this.head];
+      const a = this.left[this.head] = input[0]?.[i] ?? 0;
+      const b = this.right[this.head] = input[1]?.[i] ?? a;
+      this.quiet = Math.abs(a) > 1e-6 || Math.abs(b) > 1e-6 ? 0 : this.quiet + 1;
       if (++this.head === capacity) this.head = 0;
+      if (this.armed) {
+        output[0][i] = a;
+        output[1][i] = b;
+        if ((this.captured || !this.quiet) && ++this.captured >= this.armed) {
+          this.end = this.head;
+          this.live = capacity;
+          this.length = this.remaining = this.armed;
+          this.armed = 0;
+        }
+        continue;
+      }
       // The worklet supplies zeroed outputs. No need to write silence while recording.
       if (!this.length) continue;
       let read = this.end - this.remaining;

@@ -1,4 +1,4 @@
-// Runs a dev-only page of the project (milk-lab.html and its siblings) in a hidden Electron window
+// Runs a dev-only page of the project (scene-lab.html and its siblings) in a hidden Electron window
 // and lets a script drive it: pictures and numbers without a window on the screen, without a port
 // and without touching the state of the installed app.
 //

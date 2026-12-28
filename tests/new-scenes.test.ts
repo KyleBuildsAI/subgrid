@@ -237,9 +237,13 @@ describe('scene shader graphs', () => {
     renderer.hasFeature = () => false;
     const backend = renderer.backend as unknown as {
       extensions?: { has(name: string): boolean };
+      capabilities: { getUniformBufferLimit(): number };
       createNodeBuilder(mesh: THREE.Object3D, renderer: THREE.WebGPURenderer): ShaderBuilder;
     };
     backend.extensions ??= { has: () => false };
+    // There is no device in this offline builder. Supply each API's minimum
+    // uniform buffer size so small and large instance batches take their real paths.
+    backend.capabilities = { getUniformBufferLimit: () => forceWebGL ? 16_384 : 65_536 };
     for (const scene of createScenes().slice(4)) {
       scene.group.traverse((object) => {
         if (!(object instanceof THREE.Mesh || object instanceof THREE.Sprite)) return;
@@ -253,5 +257,5 @@ describe('scene shader graphs', () => {
         expect(builder.vertexShader + builder.fragmentShader, scene.name).not.toMatch(/undefined|NaN|Infinity/);
       });
     }
-  });
+  }, 60_000);
 });

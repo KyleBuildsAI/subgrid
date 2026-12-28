@@ -50,17 +50,17 @@ describe('Visualizer on two decks', () => {
   it('advances the shared effects once and the post graph for every draw in a single RAF', () => {
     const { viz, state, backdrop, dust, draws, nodeFrame } = fixture();
     const frame = createFrame();
-    const first = vi.spyOn(viz.scenes[0], 'update');
-    const second = vi.spyOn(viz.scenes[1], 'update');
-    const hidden = vi.spyOn(viz.scenes[2], 'update');
+    const first = vi.spyOn(viz.getScene(0), 'update');
+    const second = vi.spyOn(viz.getScene(1), 'update');
+    const hidden = vi.spyOn(viz.getScene(2), 'update');
     viz.renderFrame(frame, 100, 0, false, 1);
     const firstFov = state.camera.fov;
-    expect(state.fog.near).toBe(viz.scenes[0].fogNear);
+    expect(state.fog.near).toBe(viz.getScene(0).fogNear);
     viz.renderFrame(frame, 100, 1, false, 1);
     expect(state.camera.fov).not.toBe(firstFov);
-    expect(state.fog.near).toBe(viz.scenes[1].fogNear);
-    expect(viz.scenes[0].group.visible).toBe(false);
-    expect(viz.scenes[1].group.visible).toBe(true);
+    expect(state.fog.near).toBe(viz.getScene(1).fogNear);
+    expect(viz.getScene(0).group.visible).toBe(false);
+    expect(viz.getScene(1).group.visible).toBe(true);
     expect(first.mock.calls[0][3]).toBe(1);
     expect(second.mock.calls[0][3]).toBe(1);
     expect(hidden).not.toHaveBeenCalled();
@@ -77,9 +77,9 @@ describe('Visualizer on two decks', () => {
     const { viz, state } = fixture();
     const source = createFrame();
     source.playing = source.hasGrid = true;
-    const orbit = viz.scenes[1] as unknown as { spawnCount: number };
+    const orbit = viz.getScene(1) as unknown as { spawnCount: number };
     const observed: number[] = [];
-    vi.spyOn(viz.scenes[3], 'update').mockImplementation((frame) => { observed.push(frame.kickCount); });
+    vi.spyOn(viz.getScene(3), 'update').mockImplementation((frame) => { observed.push(frame.kickCount); });
     for (const frame of [1, 2, 30, 31, 32]) {
       if (frame === 2 || frame === 30 || frame === 32) {
         source.beat = source.kickCount = source.dropCount = frame;
@@ -128,7 +128,7 @@ describe('Visualizer on two decks', () => {
 
   it('compiles the hidden group for the pass target, then immediately restores the live renderer', async () => {
     const { viz, renderer } = fixture();
-    const orbit = viz.scenes[1].group;
+    const orbit = viz.getScene(1).group;
     const hidden = orbit.children.find((object) => !object.visible);
     expect(hidden).toBeDefined();
     renderer.compileAsync.mockImplementation(async (group) => {

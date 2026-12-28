@@ -2,13 +2,15 @@ import type { TrackAnalysis } from '../audio/analysis-core';
 import { analyseInWorker, decodeToMono, locateInWorker } from '../audio/analyze-track';
 import type { AudioEngine } from '../audio/engine';
 import type { LiveSnippet } from '../audio/clock-check';
+import type { DeckAudio, Recycle } from '../dj/dj-types';
 import { songGain } from '../dj/loudness';
 import type { Track } from './operator';
 import { mimeFor, sourceFileName, type AudioStream, type Platform } from './platform';
 import { cacheVersion, TrackCache, type TrackEntry } from './track-cache';
 
 interface Prepared {
-  buffer: AudioBuffer;
+  buffer: DeckAudio;
+  recycle?: Recycle;
   gain: number;
   analysis: TrackAnalysis | null;
   ready: Promise<TrackAnalysis | null>;
@@ -22,10 +24,14 @@ interface Prediction {
   blob?: Blob;
   deck?: Promise<Prepared | undefined>;
   adopted?: boolean;
+  entry?: TrackEntry;
+  promote?: () => void;
+  /** Nonzero only for audio returned by the worklet. */
+  recent?: number;
+  demand?: boolean;
 }
 
-// Never speculate on a long mix. The worklet takes ownership of a decoded deck,
-// so a prepared buffer can be handed off once only.
+// Never speculate on a long mix. Returned channels and preloads share one budget.
 const MAX_TRACKS = 128;
 const PLAYER_BUDGET = 256 * 1024 * 1024;
 const DECK_BUDGET = 320 * 1024 * 1024;
@@ -39,6 +45,9 @@ function audioBlob(track: Track, bytes: ArrayBuffer): Blob {
 export class TrackLoader {
   private readonly warmTracks = new Map<Track, Prediction>();
   private generation = 0;
+  private order = 0;
+  private deckPlan?: { queue: Track[]; ctx: AudioContext; started: boolean };
+  private analysisLane: Promise<void> = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
   private clock?: { track: Track; version: string };
   private serial = 0;
@@ -101,9 +110,9 @@ export class TrackLoader {
     return !!file && cacheVersion(file.key) === version;
   }
 
-  private async read(track: Track, entry: TrackEntry): Promise<ArrayBuffer> {
+  private async read(track: Track, version: string): Promise<ArrayBuffer> {
     const bytes = await this.platform.readBytes(track.source);
-    if (entry.path && !await this.unchanged(track, entry.version)) {
+    if (!version.startsWith('session:') && !await this.unchanged(track, version)) {
       throw new Error('Track changed while loading. Select it again.');
     }
     return bytes;
@@ -119,11 +128,19 @@ export class TrackLoader {
   }
 
   /** One analysis job per file version. A new selection may adopt a prefetch already in flight. */
-  private analyse(track: Track, entry: TrackEntry, bytes: ArrayBuffer, clock = false): Promise<TrackAnalysis> {
+  private analyse(track: Track, entry: TrackEntry, bytes: ArrayBuffer, clock = false, prediction?: Prediction): Promise<TrackAnalysis> {
     if (entry.analysis) return Promise.resolve(entry.analysis);
     if (entry.working) return entry.working;
+    const previous = this.analysisLane;
     entry.working = (async () => {
       const mono = await decodeToMono(bytes);
+      // At most one speculative waveform ahead of a real selection on the worker.
+      // Queue only mono samples. Neither the audio decode nor the deck waits.
+      if (prediction && !prediction.adopted) {
+        await Promise.race([previous, new Promise<void>(resolve => { prediction.promote = resolve; })]);
+        prediction.promote = undefined;
+        if (!prediction.adopted && this.warmTracks.get(track) !== prediction) throw new Error('Preload cancelled.');
+      }
       const hint = track.meta?.bpm ?? entry.hint;
       const reference = clock && this.clock?.version === entry.version ? entry.version : undefined;
       const analysis = await analyseInWorker(mono, hint, reference);
@@ -132,19 +149,40 @@ export class TrackLoader {
       this.cache.save(entry);
       return analysis;
     })().finally(() => { entry.working = undefined; });
+    if (prediction) {
+      const settled = entry.working.then(() => {}, () => {});
+      this.analysisLane = Promise.all([previous, settled]).then(() => {});
+    }
     return entry.working;
   }
 
   /** Only the regular player's current song may supply samples for clock correction. */
   async regular(track: Track, current: () => boolean, bytes?: ArrayBuffer): Promise<TrackAnalysis | undefined> {
-    const entry = await this.entry(track, (await this.version(track))?.key);
+    const file = await this.version(track);
+    const cached = this.warmTracks.get(track);
+    const warm = cached?.key === file?.key ? cached?.entry : undefined;
+    const entry = warm && (track.meta?.bpm == null || track.meta.bpm === warm.hint) ? warm : await this.entry(track, file?.key);
     if (!current()) return;
     this.clock = { track, version: entry.version };
+    if (entry.analysis) return entry.analysis;
+    try {
+      if (entry.working) return await entry.working;
+      if (cached?.blob && cacheVersion(cached.key) === entry.version) bytes ??= await cached.blob.arrayBuffer();
+      bytes ??= await this.read(track, entry.version);
+      if (current()) return await this.analyse(track, entry, bytes, true);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+      return this.retryAnalysis(track, entry, current, true);
+    }
+  }
+
+  /** The worker owns the transferred mono samples. Re-read once after a lost
+   * worker, only for a current selection and only with its original version. */
+  private async retryAnalysis(track: Track, entry: TrackEntry, current: () => boolean, clock = false) {
+    if (!current()) return;
     if (entry.analysis || entry.working) return entry.analysis ?? entry.working;
-    const cached = this.warmTracks.get(track);
-    if (cached?.blob && cacheVersion(cached.key) === entry.version) bytes ??= await cached.blob.arrayBuffer();
-    bytes ??= await this.read(track, entry);
-    if (current()) return this.analyse(track, entry, bytes, true);
+    const bytes = await this.read(track, entry.version);
+    if (current()) return this.analyse(track, entry, bytes, clock);
   }
 
   resetClock(): void { this.clock = undefined; }
@@ -164,6 +202,7 @@ export class TrackLoader {
 
   private pausePreload(): void {
     clearTimeout(this.timer);
+    this.deckPlan = undefined;
     this.generation++;
     // An explicit load can adopt a pending decode. Never leave an abandoned
     // job in the pool where another request could mistake it for ready audio.
@@ -195,7 +234,56 @@ export class TrackLoader {
     }
     if (!selected.size || !this.platform.trackVersion) return;
     const generation = this.generation;
-    this.timer = setTimeout(() => { void this.fill([...selected], generation, ctx); }, 200);
+    this.deckPlan = ctx ? { queue: [...selected], ctx, started: false } : undefined;
+    const plan = this.deckPlan;
+    this.timer = setTimeout(() => {
+      if (plan) plan.started = true;
+      void this.fill(plan ? this.priorities(plan.queue) : [...selected], generation, ctx);
+    }, 75);
+  }
+
+  /** Keep the next row first. Protect expensive jumps before ordinary sequential
+   * plays, newest first in each group. The other tracks stay in queue order. */
+  private priorities(queue: Track[]): Track[] {
+    const rest = queue.slice(1);
+    const items = this.warmTracks;
+    rest.sort((a, b) => {
+      const left = items.get(a);
+      const right = items.get(b);
+      return Number(!!right?.demand) - Number(!!left?.demand) || (right?.recent ?? 0) - (left?.recent ?? 0);
+    });
+    return [queue[0], ...rest];
+  }
+
+  private trim(queue: Track[], index: number, room: number): void {
+    for (let i = index; i < queue.length; i++) {
+      const item = this.warmTracks.get(queue[i]);
+      if (!item) continue;
+      if (item.bytes > room) this.warmTracks.delete(queue[i]);
+      else room -= item.bytes;
+    }
+  }
+
+  private borrow(track: Track, ctx: AudioContext, key: string, prepared: Prepared, demand: boolean): Prepared {
+    const { gain, ready, buffer: source } = prepared;
+    if (source.duration > 480 || source.length * source.numberOfChannels * 4 > MAX_PCM_BYTES) return prepared;
+    // Store metadata only. Playback transfers and detaches the original channels.
+    return { ...prepared, recycle: (buffer) => {
+      const plan = this.deckPlan;
+      if (!plan || plan.ctx !== ctx || buffer.sampleRate !== ctx.sampleRate ||
+          !plan.queue.includes(track) || this.warmTracks.has(track)) return;
+      const bytes = buffer.length * buffer.numberOfChannels * 4;
+      if (!(bytes > 0 && bytes <= MAX_PCM_BYTES) || buffer.duration > 480) return;
+      const replay: Prepared = { buffer, gain, analysis: null, ready };
+      void ready.then(analysis => { replay.analysis = analysis; });
+      this.warmTracks.set(track, { key, ctx, bytes, recent: ++this.order, demand, deck: Promise.resolve(replay) });
+      // Trim immediately, including on rapid deck changes that keep resetting
+      // the 75 ms timer. The regular file-version check still runs on selection.
+      this.trim(this.priorities(plan.queue), 0, DECK_BUDGET);
+      // A late port reply can arrive after speculative work has started. Replan
+      // so an in-flight decode cannot spend the old amount of available memory.
+      if (plan.started) this.preload(plan.queue, ctx);
+    } };
   }
 
   private async fill(queue: Track[], generation: number, ctx?: AudioContext): Promise<void> {
@@ -217,20 +305,14 @@ export class TrackLoader {
       const seconds = track.duration ?? track.meta?.duration ?? 0;
       const estimate = ctx ? Math.ceil(seconds * (ctx.sampleRate || 48000)) * 8 : version.size;
       if (estimate > room) break;
-      let reserved = 0;
-      for (let i = index + 1; i < queue.length; i++) {
-        const later = this.warmTracks.get(queue[i]);
-        if (!later) continue;
-        if (reserved + later.bytes + estimate > room) this.warmTracks.delete(queue[i]);
-        else reserved += later.bytes;
-      }
+      this.trim(queue, index + 1, room - estimate);
       const item: Prediction = { key: version.key, ctx, bytes: 0 };
       this.warmTracks.set(track, item);
       try {
-        const entry = await this.entry(track, version.key);
-        if (!active()) return;
         if (ctx) {
-          item.deck = this.decodeDeck(track, ctx, () => active() || !!item.adopted, entry, null);
+          const entry = await this.entry(track, version.key);
+          if (!active()) return;
+          item.deck = this.decodeDeck(track, ctx, () => active() || !!item.adopted, entry, null, item);
           const prepared = await item.deck;
           if (!active()) return;
           if (!prepared) continue;
@@ -238,13 +320,15 @@ export class TrackLoader {
           const actual = buffer.length * buffer.numberOfChannels * 4 || estimate;
           if (actual > room || actual > MAX_PCM_BYTES) break;
           item.bytes = actual;
-          prepared.analysis = await prepared.ready;
+          void prepared.ready.then(analysis => { prepared.analysis = analysis; });
         } else {
-          const bytes = await this.read(track, entry);
+          // File identity is enough for playback. Look up the waveform only in pass two.
+          const bytes = await this.read(track, cacheVersion(version.key));
           if (!active()) return;
           item.blob = audioBlob(track, bytes);
           item.bytes = item.blob.size;
         }
+        if (item.bytes > estimate) this.trim(queue, index + 1, room - item.bytes);
         room -= item.bytes;
       } catch {
         // A bad track must not prevent the rest of a folder from warming up.
@@ -262,6 +346,7 @@ export class TrackLoader {
       try {
         const entry = await this.entry(track, item.key);
         if (!active()) return;
+        item.entry = entry;
         if (!entry.analysis && !entry.working) {
           const bytes = await item.blob.arrayBuffer();
           if (!active()) return;
@@ -282,7 +367,10 @@ export class TrackLoader {
 
   async prepare(track: Track, ctx: AudioContext, current: () => boolean, analysis: TrackAnalysis | null = null): Promise<Prepared | undefined> {
     const next = this.warmTracks.get(track);
-    if (next?.deck && next.ctx === ctx) next.adopted = true;
+    if (next?.deck && next.ctx === ctx) {
+      next.adopted = true;
+      next.promote?.();
+    }
     this.warmTracks.delete(track);
     this.pausePreload();
     if (!this.platform.trackVersion) {
@@ -294,18 +382,30 @@ export class TrackLoader {
       // A failed speculative request must not poison an explicit load.
       const prepared = await next.deck.catch(() => undefined);
       if (!current()) return;
-      if (prepared) return prepared;
+      if (prepared && version) {
+        // A previous analysis can have failed while this audio was in the
+        // preload pool or on a deck. It is still playable immediately.
+        const ready = prepared.ready.then(async result => {
+          if (result || !current()) return result;
+          const entry = await this.entry(track, version.key);
+          return await this.retryAnalysis(track, entry, current) ?? null;
+        }).catch(() => null);
+        return this.borrow(track, ctx, version.key, { ...prepared, ready }, !!next.recent);
+      }
     }
     const entry = await this.entry(track, version?.key);
     // A path can be overwritten while its old audio is still playing. The
     // versioned entry is authoritative even when the regular player has a grid.
-    if (current()) return this.decodeDeck(track, ctx, current, entry, track.source.kind === 'file' ? analysis : null);
+    if (!current()) return;
+    const prepared = await this.decodeDeck(track, ctx, current, entry, track.source.kind === 'file' ? analysis : null);
+    return prepared && version && version.size <= MAX_FILE_BYTES && track.source.kind === 'path'
+      ? this.borrow(track, ctx, version.key, prepared, true) : prepared;
   }
 
   private async decodeDeck(
-    track: Track, ctx: AudioContext, current: () => boolean, entry: TrackEntry, known: TrackAnalysis | null,
+    track: Track, ctx: AudioContext, current: () => boolean, entry: TrackEntry, known: TrackAnalysis | null, prediction?: Prediction,
   ): Promise<Prepared | undefined> {
-    const bytes = await this.read(track, entry);
+    const bytes = await this.read(track, entry.version);
     if (!current()) return;
     const existing = entry.analysis ?? known;
     // Let the native audio decoder start first. Only the cold path needs a separate
@@ -313,7 +413,10 @@ export class TrackLoader {
     const needsAnalysis = !existing && !entry.working;
     const playback = ctx.decodeAudioData(needsAnalysis ? bytes.slice(0) : bytes);
     const ready = existing ? Promise.resolve(existing) :
-      (entry.working ?? this.analyse(track, entry, bytes)).catch(() => null);
+      (entry.working ?? this.analyse(track, entry, bytes, false, prediction)).catch(async error => {
+        if (prediction || !(error instanceof DOMException && error.name === 'AbortError')) return null;
+        return await this.retryAnalysis(track, entry, current).catch(() => null) ?? null;
+      });
     const buffer = await playback;
     if (!current()) return;
     const rate = buffer.sampleRate;

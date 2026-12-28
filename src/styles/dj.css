@@ -305,7 +305,12 @@
   background: conic-gradient(transparent 0 301deg, rgba(var(--acid-rgb), 0.18) 320deg, var(--acid) 352deg, #fff 359deg, transparent 360deg);
   mask-image: radial-gradient(closest-side, transparent 93%, #000 96%, #000 98%, transparent 100%);
 }
-.dj-wheel.is-dark :is(.dj-light-pipe, .dj-trail) { opacity: 0; }
+/* Four fixed 22-degree arcs. The rotating index, light pipe and waveform never blink. */
+.dj-wheel .dj-warning {
+  inset: 27px;
+  background: radial-gradient(closest-side, transparent 88%, var(--acid) 92%, #fff 94%, var(--acid-hot) 96%, transparent 99%);
+  mask-image: repeating-conic-gradient(transparent 0deg 33deg, #000 34deg 56deg, transparent 57deg 90deg);
+}
 .dj-wheel .dj-loading-light { display: none; }
 .dj-deck[aria-busy='true'] .dj-loading-light { display: block; animation: dj-load 0.9s linear infinite; }
 @keyframes dj-load { to { transform: rotate(1turn); } }
@@ -437,7 +442,11 @@
 .dj-channel[data-deck='b'] .dj-channel-fader { grid-template-columns: 9px 36px; }
 .dj-channel[data-deck='b'] .meter { order: -1; }
 
-.dj-mix { display: grid; align-content: center; justify-items: center; gap: 21px; }
+.dj-mix { display: grid; align-content: center; justify-items: center; gap: 14px; }
+.dj-color { display: grid; gap: 6px; width: 104px; }
+.dj-color .dj-caption { color: var(--acid-hot); }
+.dj-color .dj-choice { height: 29px; }
+.dj-color select { color: var(--acid); font-weight: 600; letter-spacing: 0.08em; }
 .dj-mix-cap { position: relative; display: grid; place-items: center; width: 100px; height: 100px; }
 .dj-mix-button { width: 84px; height: 84px; }
 .dj-mix-button > span { font-size: 18px; }
@@ -692,7 +701,6 @@
 .dj-wave:first-child .dj-wave-head::after { top: 0; bottom: auto; transform: rotate(180deg); }
 
 .dj-wave-overview { height: 18px; cursor: pointer; background: var(--well-floor-in); box-shadow: inset 0 -1px 0 var(--hole-lip); }
-.dj-wave-overview.is-dark { opacity: 0.12; }
 .dj-wave-overview canvas { width: 100%; height: 100%; display: block; }
 .dj-wave-overview > i { position: absolute; width: 2px; height: 7px; background: var(--acid-hot); left: 0; top: 0; }
 .dj-wave-overview > i:first-of-type { top: auto; bottom: 0; background: var(--ink); }

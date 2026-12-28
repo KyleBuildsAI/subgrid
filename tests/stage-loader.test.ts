@@ -1,176 +1,95 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUILTIN_PRESETS } from '../src/milk/builtin';
+import * as THREE from 'three/webgpu';
+import { describe, expect, it } from 'vitest';
+import { createFrame } from '../src/viz/frame';
+import { createScene } from '../src/viz/scene-list';
+import { createPose, type VizScene } from '../src/viz/scene-types';
+import { NATIVE_SCENES } from '../src/viz/scene-info';
+import { PALETTES } from '../src/viz/palette';
 
-// The entry point deliberately hides these internals. Exercise their real prototypes,
-// replacing only GPU submission and the worker message boundary.
-const modules = import.meta.glob<{ default: { prototype: object } }>([
-  '../vendor/butterchurn/src/visualizer.js',
-  '../vendor/butterchurn/src/rendering/renderer.js',
-  '../vendor/butterchurn/src/equations/presetCompiler.js',
-], { eager: true });
-const vendor = (file: string) => modules['../vendor/butterchurn/src/' + file + '.js'].default;
+const studio = NATIVE_SCENES.slice(16);
+const frame = createFrame();
 
-interface Preset {
-  globalPools: Record<string, Record<string, { value: number }>>;
-}
-
-const rng = { random: () => 0.25 };
-function compiler() {
-  const Compiler = vendor('equations/presetCompiler') as unknown as new (random: typeof rng) => {
-    compile(source: object): Promise<Preset>;
+function render(scene: VizScene, at: number, gain: number, palette: number) {
+  const { main, hot, deep } = PALETTES[palette];
+  const colors = {
+    main: new THREE.Color(main), hot: new THREE.Color(hot), deep: new THREE.Color(deep),
+    background: new THREE.Color('#030402'),
   };
-  return new Compiler(rng);
-}
-
-interface Program {
-  pending?: { program: string };
-  shaderProgram?: string;
-}
-
-function setup() {
-  const events: string[] = [];
-  let ready = false;
-  const shader = (name: string) => ({
-    start() {
-      events.push('submit ' + name);
-      return { pending: { program: name } };
-    },
-    cancel() { events.push('cancel ' + name); },
-    finish(built: Program) {
-      events.push('finish ' + name);
-      delete built.pending;
-      built.shaderProgram = name;
-    },
-  });
-  const gl = {
-    isContextLost: () => false,
-    getProgramParameter(name: string, key: number) {
-      expect(key).toBe(1);
-      events.push('poll ' + name);
-      return ready;
-    },
-    deleteProgram(name: string) { events.push('delete ' + name); },
-  };
-  const blendPattern = { generate: vi.fn() };
-  const globals = { bass: 1, mid: 1, treb: 1, bass_att: 1, mid_att: 1, treb_att: 1, frame: 0, time: 0, fps: 60 };
-  const params = { mesh_width: 4, mesh_height: 3, aspectx: 1, aspecty: 1, texsizeX: 64, texsizeY: 36 };
-  interface Load {
-    runner: { runFrameEquations(globals: object): { zoom: number } };
+  frame.time = at;
+  frame.playing = gain > 0;
+  for (const key of ['sub', 'bass', 'lowMid', 'mid', 'high', 'air', 'level', 'loudness', 'kick', 'snare', 'drop', 'intensity'] as const) {
+    frame[key] = gain;
   }
-  const renderer = Object.assign(Object.create(vendor('rendering/renderer').prototype) as object, {
-    gl, rng, ...params, blendPattern, preset: { baseVals: { wave_mode: 4 } },
-    getGlobalVars: () => globals, getParams: () => params,
-    warpShader: shader('warp'), compShader: shader('comp'),
-    parallelCompile: { COMPLETION_STATUS_KHR: 1 },
-    startedLoad: null as Load | null, pendingPreset: null as Load | null,
-  });
-  const stage = Object.assign(Object.create(vendor('visualizer').prototype) as object, { gl, renderer }) as unknown as {
-    usePresetAsync(preset: Preset, seconds: number): Promise<boolean>;
-    cancelStartedLoad(): void;
-  };
-  return { events, renderer, globals, stage, link: () => { ready = true; } };
-}
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
-// The async fake clock also fires zero-delay tasks posted by a promise continuation.
-async function advanceOneTask(): Promise<void> {
-  vi.advanceTimersToNextTimer();
-  await Promise.resolve();
-}
-
-describe('MilkDrop preset tasks', () => {
-  it.each(BUILTIN_PRESETS)('initializes and advances $entry.name on a prepared deck', async (body) => {
-    const preset = await compiler().compile(body.preset);
-    const { stage, renderer, globals, link } = setup();
-    link();
-    expect(await stage.usePresetAsync(preset, 0)).toBe(true);
-    const frame = renderer.pendingPreset?.runner.runFrameEquations(globals);
-    expect(Number.isFinite(frame?.zoom)).toBe(true);
-  });
-
-  it('keeps q resets and active shape and wave values intact, without building unused shape pools or cut meshes', async () => {
-    const source = {
-      baseVals: { zoom: 1 }, init_eqs_eel: 'q1=5;', frame_eqs_eel: 'q1=q1+1; zoom=zoom+q1;',
-      shapes: [{ baseVals: { enabled: 1, x: 0.25 }, init_eqs_eel: 'x=0.7;' }],
-      waves: [{ baseVals: { enabled: 1, r: 0.75 }, init_eqs_eel: 'r=0.3;' }],
-    };
-    const preset = await compiler().compile(source);
-    const { stage, renderer, globals, link } = setup();
-    link();
-    expect(await stage.usePresetAsync(preset, 0)).toBe(true);
-    const pools = preset.globalPools;
-    expect(pools.shapePerFrame0.x.value).toBe(0.25);
-    expect(pools.wavePerFrame0.r.value).toBe(0.75);
-    expect(pools.shapePerFrame1).toBeUndefined();
-    expect(pools.perFrame.old_wave_mode.value).toBe(4);
-    expect(renderer.blendPattern.generate).not.toHaveBeenCalled();
-    expect(renderer.pendingPreset?.runner.runFrameEquations(globals).zoom).toBe(7);
-    expect(renderer.pendingPreset?.runner.runFrameEquations(globals).zoom).toBe(7);
-    expect(pools.perFrame.old_wave_mode.value).toBe(4);
-    expect(source.baseVals).toEqual({ zoom: 1 });
-  });
-
-  it('submits in a fresh task, then waits for both parallel links and resolves each in a separate task', async () => {
-    const preset = await compiler().compile({ baseVals: {} });
-    const { stage, renderer, events, link } = setup();
-    vi.useFakeTimers();
-    const load = stage.usePresetAsync(preset, 0);
-    expect(events).toEqual([]);
-    await advanceOneTask();
-    expect(events).toEqual(['submit warp', 'submit comp']);
-    await advanceOneTask();
-    expect(events.slice(2)).toEqual(['poll warp']);
-    link();
-    await advanceOneTask();
-    expect(events.slice(3)).toEqual(['poll warp', 'poll comp', 'finish warp']);
-    expect(renderer.pendingPreset).toBeNull();
-    await advanceOneTask();
-    expect(await load).toBe(true);
-    expect(events.at(-1)).toBe('finish comp');
-    expect(renderer.pendingPreset).toBeTruthy();
-  });
-
-  it.each([0, 1, 2])('can be cancelled after %i tasks with neither a leaked program nor a pending preset', async (tasks) => {
-    const preset = await compiler().compile({ baseVals: {} });
-    const { stage, renderer, events, link } = setup();
-    vi.useFakeTimers();
-    link();
-    const load = stage.usePresetAsync(preset, 0);
-    for (let i = 0; i < tasks; i++) await advanceOneTask();
-    stage.cancelStartedLoad();
-    await vi.runAllTimersAsync();
-    expect(await load).toBe(false);
-    expect(renderer.pendingPreset).toBeNull();
-    expect(events.slice(-2)).toEqual(tasks === 0 ? [] : [tasks === 1 ? 'cancel warp' : 'delete warp', 'cancel comp']);
-  });
-
-  it('routes concurrent compilations through a single worker and reports bad EEL without losing the next request', async () => {
-    const [loadWorker] = Object.values(import.meta.glob('../vendor/butterchurn/src/equations/equation.worker.js'));
-    const responses: unknown[] = [];
-    const scope = {
-      postMessage: (data: unknown, transfer: Transferable[] = []) => responses.push(structuredClone(data, { transfer })),
-      onmessage: null as ((event: { data: unknown }) => void) | null,
-    };
-    vi.stubGlobal('self', scope);
-    await loadWorker();
-    let workers = 0;
-    class WorkerStub {
-      onmessage!: (event: { data: unknown }) => void;
-      constructor() { workers++; }
-      postMessage(data: unknown) {
-        scope.onmessage?.({ data: structuredClone(data) });
-        queueMicrotask(() => this.onmessage({ data: responses.pop() }));
-      }
+  for (let i = 0; i < frame.wave.length; i++) frame.wave[i] = gain * Math.sin(i * 0.71);
+  for (let i = 0; i < frame.spectrum.length; i++) frame.spectrum[i] = gain * (0.75 + 0.25 * Math.cos(i * 0.49));
+  scene.update(frame, at, colors, 1);
+  const pose = createPose();
+  scene.cameraPose(frame, at, pose);
+  const camera = [...pose.position, ...pose.target, pose.fov, pose.roll, scene.fogNear, scene.fogFar];
+  expect(camera.every(Number.isFinite)).toBe(true);
+  expect(pose.position.distanceTo(pose.target)).toBeGreaterThan(0.01);
+  expect(scene.fogFar).toBeGreaterThan(scene.fogNear);
+  expect(pose.fov).toBeGreaterThan(0);
+  expect(pose.fov).toBeLessThan(150);
+  let count = 0, sum = 0, n = 0;
+  function read(values: ArrayLike<number>, length = values.length) {
+    for (let i = 0; i < length; i++) {
+      const value = values[i];
+      if (!Number.isFinite(value)) throw new Error(scene.name + ' produced an invalid vertex, transform or colour at ' + at);
+      sum += value * ((n++ % 17) + 1);
     }
-    vi.stubGlobal('Worker', WorkerStub);
-    const bad = compiler().compile({ baseVals: {}, init_eqs_eel: 'q1=);' });
-    const good = compiler().compile({ baseVals: { zoom: 2 } });
-    await expect(bad).rejects.toThrow('Preset equations did not compile');
-    expect((await good).globalPools.perFrame.zoom.value).toBe(2);
-    expect(workers).toBe(1);
+  }
+  scene.group.updateMatrixWorld();
+  scene.group.traverseVisible((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    read(object.matrixWorld.elements);
+    if (object instanceof THREE.InstancedMesh) {
+      expect(object.count).toBeLessThanOrEqual(object.instanceMatrix.count);
+      read(object.instanceMatrix.array, object.count * 16);
+      if (object.instanceColor) read(object.instanceColor.array, object.count * 3);
+      count += object.count;
+    } else {
+      for (const name of ['position', 'color', 'normal']) {
+        const attribute = object.geometry.getAttribute(name);
+        if (attribute) read(attribute.array);
+      }
+      count++;
+    }
+  });
+  expect(count).toBeGreaterThan(0);
+  return [count, sum, ...camera];
+}
+
+describe('native scene construction', () => {
+  it('rejects an unavailable slot without falling through to any other scene', () => {
+    for (const index of [-1, 0.1, 100, NaN]) expect(() => createScene(index)).toThrow('Unknown scene');
+  });
+
+  it.each(studio.map(({ name }, i) => [name, i + 16] as const))('%s uploads finite geometry and responds to sound, time and palette', (name, index) => {
+    const scene = createScene(index);
+    expect(scene.name).toBe(name);
+    const resting = render(scene, 0, 0, 0);
+    const silent = render(scene, 2.1, 0, 0);
+    expect(silent).not.toEqual(resting);
+    const peak = render(scene, 2.1, 1, 0);
+    expect(peak).not.toEqual(silent);
+    for (const palette of [1, 2, 3]) expect(render(scene, 2.1, 1, palette)).not.toEqual(peak);
+    render(scene, 86_400.425, 0.7, 0);
+    render(scene, 0, 0, 0);
+  });
+
+  it('gives the 84 additions different geometry and camera arrangements', () => {
+    const poses = new Set(studio.map((_, i) => JSON.stringify(render(createScene(i + 16), 3.28, 0.62, 0))));
+    expect(poses.size).toBe(84);
+  });
+
+  it('retains spectrum history through two renders of the same frame', () => {
+    const waterfall = createScene(91);
+    expect(waterfall.name).toBe('WATERFALL');
+    render(waterfall, 1, 1, 0);
+    render(waterfall, 1.05, 0.6, 0);
+    const current = render(waterfall, 1.1, 0, 0);
+    expect(render(waterfall, 1.1, 0, 0)).toEqual(current);
+    expect(render(createScene(91), 1.1, 0, 0)).not.toEqual(current);
   });
 });

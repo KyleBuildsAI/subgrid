@@ -42,15 +42,12 @@ describe('visual controls', () => {
     const changes: Partial<ShowSettings>[] = [];
     const onChange = vi.fn();
     const menu = new VisualsMenu(document.createElement('div'), {
-      isDesktop: false,
       onChange,
       onShowChange: (patch) => {
         changes.push(patch);
         settings = { ...settings, ...patch };
         menu.setShow(settings);
       },
-      onChooseFolder: vi.fn(),
-      onResetFolder: vi.fn(),
     });
     const control = (text: string) => {
       const el = elements.find((item) => item.textContent === text);
@@ -61,11 +58,11 @@ describe('visual controls', () => {
     expect(control('All').attributes.get('aria-pressed')).toBe('true');
     expect(changes).toEqual([]);
     control('Wild').dispatchEvent(new Event('click'));
-    control('3D scenes').dispatchEvent(new Event('click'));
-    expect(changes).toEqual([{ pace: 'wild' }, { mix: 'scenes' }]);
+    control('Fast').dispatchEvent(new Event('click'));
+    expect(changes).toEqual([{ pace: 'wild' }, { mix: 'fast' }]);
     expect(control('Flow').attributes.get('aria-pressed')).toBe('false');
     expect(control('Wild').attributes.get('aria-pressed')).toBe('true');
-    expect(control('3D scenes').attributes.get('aria-pressed')).toBe('true');
+    expect(control('Fast').attributes.get('aria-pressed')).toBe('true');
     expect(elements.some((el) => el.textContent === 'Changes about every 6 seconds, and on every drop.')).toBe(true);
     expect(onChange).not.toHaveBeenCalled();
   });

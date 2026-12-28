@@ -12,7 +12,7 @@ function residual(frequency: number, speed: number, pass: boolean) {
   const data = tone(frequency);
   const reader = new Resampler();
   let power = 0;
-  const count = RATE / 2;
+  const count = Math.min(RATE / 2, Math.floor((data.length - 1024) / Math.abs(speed)));
   for (let index = 0; index < count; index++) {
     const position = (speed > 0 ? 512 : data.length - 512) + speed * index;
     reader.read(data, data, position, speed);
@@ -44,6 +44,11 @@ describe('band-limited record', () => {
 
   it.each([3, -3, 4])('rejects 10 kHz at speed %s', speed => {
     expect(residual(10000, speed, false)).toBeLessThan(-50);
+  });
+
+  it.each([6, -8, 12, -16])('keeps fast flicks band limited in both directions at %s times speed', speed => {
+    expect(residual(33000 / Math.abs(speed), speed, false)).toBeLessThan(-45);
+    expect(residual(650, speed, true)).toBeLessThan(-60);
   });
 
   it('holds the stop band below -70 dB and the 1 kHz error below -80 dB', () => {

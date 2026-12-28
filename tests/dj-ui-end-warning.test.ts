@@ -7,7 +7,8 @@ function playing(left: number) {
 }
 
 describe('end warning', () => {
-  it.each([[29.999, 1000], [15, 600], [7.5, 400], [0, 200]])('times both steps at %f seconds left', (left, step) => {
+  it.each([29.999, 15, 7.5, 0])('pulses once a second with %f seconds left', (left) => {
+    const step = 500;
     const warning = new EndWarning();
     const state = playing(left);
     expect(warning.lit(state, 0)).toBe(true);

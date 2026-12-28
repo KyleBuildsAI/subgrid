@@ -62,7 +62,7 @@ async function measure(track, deck) {
   const start = performance.now();
   try {
     if (deck) $(row + ' .track-load[data-deck="b"]').click();
-    else $(row).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    else $(row).click();
     do {
       await new Promise(requestAnimationFrame);
       const now = performance.now();
@@ -99,7 +99,7 @@ async function drive(win, tracks, restart) {
       if (!retried && description === 'warm-up track' && performance.now() > end - 45000) {
         retried = true;
         console.warn('Retrying warm-up via queue');
-        await read("document.querySelector('.queue-list .track')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+        await read("document.querySelector('.queue-list .track')?.click()");
       }
       if (performance.now() > end) {
         const status = await read("['.track.is-active .track-title','.wave-label','.toast'].map(s => document.querySelector(s)?.textContent)");
@@ -169,9 +169,7 @@ async function benchmark() {
   const out = await mkdtemp(path.join(parent, mp3 ? 'mp3-' : 'wav-'));
   process.stdout.write('Build ' + build + '\nResults ' + out + '\n');
   const profile = path.join(out, 'profile');
-  const presets = path.join(out, 'presets');
   await mkdir(profile);
-  await mkdir(presets);
   const { name, productName, version } = JSON.parse(await readFile(path.join(build, 'package.json'), 'utf8'));
   await writeFile(path.join(out, 'package.json'), JSON.stringify({ name, productName, version, type: 'module', main: path.relative(out, here) }));
   const songs = [];
@@ -200,7 +198,7 @@ async function benchmark() {
     const env = { ...process.env, SUBGRID_DEV_URL: '', TEMP: out, TMP: out, TMPDIR: out,
       SUBGRID_LOAD_BENCH: JSON.stringify({ build, out, tracks, restart }) };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(exe, [out, '--user-data-dir=' + profile, '--milk-presets=' + presets, '--mute-audio',
+    const child = spawn(exe, [out, '--user-data-dir=' + profile, '--mute-audio',
       '--force-device-scale-factor=1', '--disable-background-networking'], { env, cwd: root, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     const exited = new Promise(resolve => child.once('exit', resolve));
     try {

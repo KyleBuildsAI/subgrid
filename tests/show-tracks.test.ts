@@ -1,10 +1,9 @@
 import { expect, it } from 'vitest';
 import { Director } from '../src/app/director';
 import { Show } from '../src/app/show';
-import { DEFAULT_SHOW_SETTINGS, SHOW_PACES, type ShowPace, type StageVisual, type Transition, type VisualFamily, type VisualStage } from '../src/app/visual';
+import { DEFAULT_SHOW_SETTINGS, SHOW_PACES, type ShowPace, type StageVisual, type Transition, type VisualStage } from '../src/app/visual';
 import { VisualList } from '../src/app/visual-list';
 import { INTENSITY_RATE, type TrackAnalysis } from '../src/audio/analysis-core';
-import { MILK_BUILTIN_GROUP } from '../src/milk/milk-types';
 
 // Five minutes of music, with the occasional extra bar of build before a drop.
 const DURATION = 300;
@@ -71,21 +70,11 @@ interface Hit {
   transition: Transition;
 }
 
-const list = new VisualList({
-  entries: [
-    ...['acid-lattice', 'ice-tunnel', 'magma-corona', 'prism-gate', 'violet-halo'].map((name) => ({ id: 'builtin:' + name, name, group: MILK_BUILTIN_GROUP })),
-    ...Array.from({ length: 7 }, (_, i) => ({ id: 'lib:' + i, name: 'Preset ' + i, group: '' })),
-  ],
-  isFailed: () => false,
-  markFailed: (id, message) => ({ id, message }),
-  clearFailure: () => undefined,
-});
+const list = new VisualList();
 
 function visual(id: string): StageVisual {
-  const { name, family } = list.entry(id)!;
-  if (family === 'scene') return { kind: 'scene', id, name, scene: list.positionOf(id) - 1 };
-  const flags = { hasWarpShader: false, hasCompShader: false, warpIgnoresMeshUv: false };
-  return { kind: 'preset', id, name, preset: { id, name, body: { flags, preset: { version: 2 }, textures: [] }, textures: [] } };
+  const { name } = list.entry(id)!;
+  return { kind: 'scene', id, name, scene: list.positionOf(id) - 1 };
 }
 
 async function play(track: TrackAnalysis, pace: ShowPace, hz: number, seed: number): Promise<Hit[]> {
@@ -103,9 +92,9 @@ async function play(track: TrackAnalysis, pace: ShowPace, hz: number, seed: numb
   const stage: VisualStage = {
     async cue(value) {
       // Seconds of compile or warm-up. Even the shortest phrases have time for these cues.
-      await delay(value.kind === 'scene' ? 0.1 * latency() : 1 + 1.1 * latency());
+      await delay(value.scene % 3 === 0 ? 0.1 * latency() : 1 + 1.1 * latency());
       ready = value;
-      return value.kind === 'scene' ? null : { lit: 0.6, white: 0, motion: 0.2 };
+      return null;
     },
     async show(value, transition) {
       if (transition.style !== 'cut' || time > 0) hits.push({ id: value.id, ready: value === ready, moment, previous, start: time, transition });
@@ -196,10 +185,8 @@ function checkTiming(track: Track, analysis: TrackAnalysis, pace: ShowPace, hits
   }
 }
 
-it.each([false, true])('lands the same show at 60 and 240 Hz with a separate shuffle for each family (energy curve %s)', async (adaptive) => {
-  const counts: Record<VisualFamily, number> = { scene: 0, builtin: 0, library: 0 };
-  const sizes: Record<VisualFamily, number> = { scene: 0, builtin: 0, library: 0 };
-  for (const entry of list.entries) sizes[entry.family]++;
+it.each([false, true])('lands the same show at 60 and 240 Hz without repeating inside a native scene round (energy curve %s)', async (adaptive) => {
+  const seen = new Set<string>();
   let changes = 0;
   for (const track of TRACKS) {
     const analysis = music(track);
@@ -211,21 +198,20 @@ it.each([false, true])('lands the same show at 60 and 240 Hz with a separate shu
       checkTiming(track, analysis, pace, slow);
       checkTiming(track, analysis, pace, fast);
       expect(fast.map((hit) => hit.moment)).toEqual(slow.map((hit) => hit.moment));
-      const rounds = { scene: new Set([list.entries[0].id]), builtin: new Set<string>(), library: new Set<string>() };
+      expect(fast.map((hit) => hit.id)).toEqual(slow.map((hit) => hit.id));
+      const round = new Set([list.entries[0].id]);
       for (const hit of slow) {
-        const family = list.entry(hit.id)!.family;
-        const round = rounds[family];
-        if (round.size === sizes[family]) round.clear();
+        if (round.size === list.entries.length) round.clear();
         expect(round.has(hit.id)).toBe(false);
         round.add(hit.id);
-        counts[family]++;
+        seen.add(hit.id);
         changes++;
       }
     }
   }
-  // Count one run per seed. A tolerance of ten percentage points covers sampling variation.
+  // Count one run per seed. Cover the entire energy range across the nine shows.
   expect(changes).toBe(adaptive ? 329 : 327);
-  expect(Math.abs(counts.scene / changes - 0.3)).toBeLessThan(0.1);
-  expect(Math.abs(counts.builtin / changes - 0.3)).toBeLessThan(0.1);
-  expect(Math.abs(counts.library / changes - 0.4)).toBeLessThan(0.1);
+  expect(seen.size).toBeGreaterThan(80);
+  expect([...seen].some((id) => list.entry(id)!.energy === 1)).toBe(true);
+  expect([...seen].some((id) => list.entry(id)!.energy! <= 0.4)).toBe(true);
 });

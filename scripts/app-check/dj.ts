@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
-import { type Driver, normalClock, secondRow, until } from './driver.ts';
-import { continuity, pictureRate, wrappedBeats } from './measure.ts';
+import { type Driver, firstRow, normalClock, secondRow, until } from './driver.ts';
+import { clock, continuity, pictureRate, wrappedBeats } from './measure.ts';
 import { firstTitle, secondTitle } from './songs.ts';
 
 const deckA = '.dj-console [data-deck="a"].dj-deck';
@@ -30,7 +30,7 @@ async function transfer(driver: Driver, entering: boolean) {
   const moving = await until('continued playback', () => driver.time(to), (seconds) => seconds >= after + 0.3);
   const lost = await silence();
   assert(lost < 0.1, `The sound output stood still for ${lost.toFixed(3)} s`);
-  return `${expected}, ${before} to ${after} to ${moving} s, drift ${drift.toFixed(2)} s, sound output still for ${(lost * 1000).toFixed(0)} ms`;
+  return `${expected}, ${before} to ${after} to ${moving} s, drift ${drift.toFixed(2)} s, audio clock lag ${(lost * 1000).toFixed(0)} ms`;
 }
 
 async function tempo(driver: Driver, deck: string) {
@@ -128,7 +128,7 @@ async function gentleWheel(driver: Driver) {
 
 async function effectKnob(driver: Driver) {
   const readings: string[] = [];
-  for (const effect of ['echo', 'reverb', 'flanger', 'roll']) {
+  for (const effect of ['echo', 'reverb', 'flanger', 'roll', 'color']) {
     const knob = deckB + ` [aria-label="Deck B ${effect}"]`;
     const box = await driver.box(knob);
     await drag(driver, box, { x: box.x, y: box.y - 60 });
@@ -171,11 +171,26 @@ async function oneButtonMix(driver: Driver) {
 async function settingsSection(driver: Driver) {
   await driver.click('button', '^Settings$');
   await driver.visible('.settings-panel .dj-settings');
+  const expected = ['filter', 'space', 'echo', 'crush', 'noise', 'sweep'];
+  await driver.visible('.dj-color select');
+  const options = await driver.read(() => [...document.querySelectorAll<HTMLOptionElement>('.dj-color select option')].map((o) => o.text));
+  assert.deepEqual(options, expected);
+  for (const index of [1, 2, 3, 4, 5, 0]) {
+    const shown = await driver.read((index) => {
+      const controls = ['.dj-color', '.dj-settings'].map((selector) =>
+        document.querySelector<HTMLSelectElement>(selector + ' select[aria-label="Color FX"]')!);
+      const control = controls[index % 2];
+      control.selectedIndex = index;
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+      return controls.map((item) => item.value);
+    }, index);
+    assert.deepEqual(shown, [expected[index], expected[index]]);
+  }
   await pause(400);
   const shot = await driver.capture('dj-settings');
   await driver.click('button', '^Settings$');
   await driver.visible('.settings-panel .dj-settings', false);
-  return shot;
+  return shot + ', all six COLOR FX synchronized';
 }
 
 async function measure(driver: Driver, width: number, height: number) {
@@ -187,18 +202,24 @@ async function measure(driver: Driver, width: number, height: number) {
   // The readout measures presented pictures, including any cap. Let the old rolling second expire.
   await pause(1250);
   const readings: number[] = [];
+  // Measure both clocks and FPS in one renderer sample. Staggered IPC reads can
+  // straddle a resize or a long frame and make a subsequent scheduled read overlap.
+  const read = () => driver.read((a, b) => ({
+    at: performance.now(),
+    fps: Number(document.querySelector('.readout-fps')?.textContent),
+    playing: document.querySelectorAll('.dj-console .dj-deck .play.is-playing').length,
+    times: [a, b].map((query) => document.querySelector(query)?.textContent?.trim() ?? ''),
+  }), timeA, timeB);
   const started = performance.now();
-  let previous = [await driver.time(timeA), await driver.time(timeB)];
+  let previous = await read();
   for (let index = 1; index <= 5; index++) {
-    await pause(Math.max(0, started + index * 1000 - performance.now()));
-    const sample = await driver.read(() => ({
-      fps: Number(document.querySelector('.readout-fps')?.textContent),
-      playing: document.querySelectorAll('.dj-console .dj-deck .play.is-playing').length,
-    }));
+    await pause(1000);
+    const sample = await read();
     assert.equal(sample.playing, 2, 'Both decks must be playing');
-    const times = [await driver.time(timeA), await driver.time(timeB)];
-    assert(times.every((time, deck) => time > previous[deck]), 'Deck clock stopped during picture measurement');
-    previous = times;
+    const elapsed = sample.at - previous.at;
+    assert(sample.times.every((time, deck) => clock(time) > clock(previous.times[deck])),
+      'Deck clock stopped in ' + elapsed.toFixed(0) + ' ms ' + previous.times.join('/') + ' -> ' + sample.times.join('/'));
+    previous = sample;
     readings.push(sample.fps);
   }
   const seconds = (performance.now() - started) / 1000;
@@ -207,6 +228,25 @@ async function measure(driver: Driver, width: number, height: number) {
 }
 
 export async function dj(driver: Driver) {
+  await driver.step('Next track and single-click return', async () => {
+    const timings: number[] = [];
+    for (const [selector, expected] of [
+      ['button[title^="Next track"]', secondTitle],
+      [firstRow + ' .track-title', firstTitle],
+    ]) {
+      const start = performance.now();
+      await driver.click(selector);
+      await until('loaded ' + expected, () => driver.text('.track.is-active .track-title'), title => title === expected);
+      await driver.visible('.sections .play.is-playing');
+      await until('now playing ' + expected, () => driver.text(picture), title => title === expected);
+      timings.push(Math.round(performance.now() - start));
+      const from = await driver.time(normalClock);
+      await until('clock advancing for ' + expected, () => driver.time(normalClock), seconds => seconds >= from + 0.3);
+      assert.equal(await driver.text('.track.is-active .track-title'), expected);
+    }
+    return 'Next and return both playing, UI confirmed in ' + timings.join(' and ') + ' ms';
+  });
+
   await driver.step('DJ DECK to A', () => transfer(driver, true));
   await driver.step('Queue to B', async () => {
     // The queue owns these buttons. Never substitute the console's separate load dialog.

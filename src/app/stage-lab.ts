@@ -1,10 +1,7 @@
 import { Mixer } from './mixer';
-import { BUILTIN_PRESETS } from '../milk/builtin';
-import { MilkEngine } from '../milk/milk-engine';
-import { DEFAULT_MILK_QUALITY, MILK_PCM_SAMPLES, type MilkPcm } from '../milk/milk-types';
 import { createFrame, type VizFrame } from '../viz/frame';
 import { PALETTES } from '../viz/palette';
-import { flashAt, motionBetween, nativeVisual, presetVisual, selection } from './stage-logic';
+import { flashAt, motionBetween, nativeVisual, selection } from './stage-logic';
 import { StageView, type StageSource } from './stage-view';
 import { CUT, TRANSITION_STYLES, type StageVisual, type Transition, type TransitionStyle } from './visual';
 
@@ -13,31 +10,24 @@ const HZ = 240;
 const FRAME_MS = 1000 / HZ;
 const BPM = 174;
 const BEAT_MS = 60000 / BPM;
-const SAMPLE_RATE = 44100;
 /** Downsample the whole field, keeping enough fine lines for a movement measurement. */
 const SAMPLE_WIDTH = 96;
 const SAMPLE_HEIGHT = 54;
 /** Leave room for two rows of five shots, even on a UHD run. */
 const MAX_TILE_WIDTH = 1920;
-const PAIRS = ['scene-scene', 'scene-preset', 'preset-preset'] as const;
+const PAIRS = ['scene-scene', 'grid-flight', 'flight-sculpture'] as const;
 type Pair = typeof PAIRS[number];
 type Slot = 'a' | 'b' | 'mix';
 
-function builtin(slug: string): StageVisual {
-  const body = BUILTIN_PRESETS.find((item) => item.entry.id === 'builtin:' + slug);
-  if (!body) throw new Error('Missing built-in preset ' + slug);
-  return presetVisual({ id: body.entry.id, name: body.entry.name, body, textures: [] });
-}
-
 const magnetic = nativeVisual(0);
 const grid = nativeVisual(2);
-const tunnel = builtin('ice-tunnel');
-const corona = builtin('magma-corona');
+const flight = nativeVisual(16);
+const sculpture = nativeVisual(58);
 
 function subjects(pair: Pair): [StageVisual, StageVisual] {
   if (pair === 'scene-scene') return [magnetic, grid];
-  if (pair === 'scene-preset') return [grid, corona];
-  return [tunnel, corona];
+  if (pair === 'grid-flight') return [grid, sculpture];
+  return [flight, sculpture];
 }
 
 /** The drop lands exactly on a sample, even though one beat isn't a whole number of frames. */
@@ -51,7 +41,6 @@ export function labTransition(style: TransitionStyle): Transition {
 /** Virtual samples are input data only. The lab creates no audio device or player. */
 class Signal implements StageSource {
   private readonly frame = createFrame();
-  private readonly block: MilkPcm = { left: new Float32Array(MILK_PCM_SAMPLES), right: new Float32Array(MILK_PCM_SAMPLES) };
   private last = 0;
   private dropAt = Infinity;
   private dropped = false;
@@ -93,18 +82,6 @@ class Signal implements StageSource {
     }
     for (let i = 0; i < frame.wave.length; i++) frame.wave[i] = frame.level * Math.sin(i * 0.086 + beat);
     return frame;
-  }
-
-  pcm(now: number): MilkPcm {
-    const { left, right } = this.block;
-    for (let i = 0; i < left.length; i++) {
-      const t = (now / 1000 + (i - left.length) / SAMPLE_RATE) * Math.PI * 2;
-      const low = 0.72 * this.frame.bass * Math.sin(57 * t);
-      const high = this.frame.mid * 0.19 * Math.sin(715 * t) + this.frame.high * 0.17 * Math.cos(5730 * t);
-      left[i] = low + high;
-      right[i] = low + 0.78 * high;
-    }
-    return this.block;
   }
 }
 
@@ -269,7 +246,7 @@ export function rapidStats(bytes: Uint8ClampedArray, frames: number, interruptio
   return { minimum, blackFrames, brokenHolds, longestStillFrames, longestStillMs, moving: longestStillMs <= STILL_LIMIT_MS };
 }
 
-/** Submit copies immediately, including while an uncued preset loads. Read the atlas just once. */
+/** Submit copies immediately, including while an uncued scene loads. Read the atlas just once. */
 function rapidCapture(capacity: number) {
   const samples = surface(SAMPLE_WIDTH * RAPID_COLUMNS, SAMPLE_HEIGHT * Math.ceil(capacity / RAPID_COLUMNS));
   let frames = 0;
@@ -293,7 +270,7 @@ class Lab {
 
   constructor(readonly stage: StageView) {
     this.stage.setPalette(PALETTES[0]);
-    this.stage.onPresetFailure = (failure) => { throw new Error(failure.id + ' ' + failure.message); };
+    this.stage.onSceneFailure = (failure) => { throw new Error(failure.id + ' ' + failure.message); };
   }
 
   private step(interval = FRAME_MS) {
@@ -314,22 +291,8 @@ class Lab {
     return this;
   }
 
-  private async take(visual: StageVisual, transition: Transition, before?: (canvas: HTMLCanvasElement) => void): Promise<void> {
+  private async take(visual: StageVisual, transition: Transition): Promise<void> {
     const request = this.stage.show(visual, transition);
-    if (visual.kind === 'preset' && this.stage.showing?.id !== visual.id) {
-      // An uncued show needs a quarter second of hidden simulation. Never advance past
-      // the frame that promotes it or the strip would miss its first sample.
-      let waiting = true;
-      void request.then(() => { waiting = false; }, () => { waiting = false; });
-      while (waiting && this.stage.showing?.id !== visual.id) {
-        await yieldTask();
-        for (let i = 0; i < 4 && waiting && this.stage.showing?.id !== visual.id; i++) {
-          const live = this.step(1000 / 60);
-          // The last warm step still presents A. Capture it before its buffer is discarded.
-          if (this.stage.showing?.id === visual.id) before?.(live);
-        }
-      }
-    }
     if (!await request) throw new Error('Overtaken show ' + visual.name);
   }
 
@@ -372,10 +335,7 @@ class Lab {
           paint(picture, i);
           if (i === -1) a.drawImage(picture, 0, 0);
         }
-        await this.take(to, CUT, (last) => {
-          paint(last, -1);
-          a.drawImage(last, 0, 0);
-        });
+        await this.take(to, CUT);
         const b = this.step();
         paint(b, 0);
         mixer.copy(0, a.canvas);
@@ -389,7 +349,7 @@ class Lab {
         for (let i = 1; i <= 4; i++) paint(this.step(), i);
       } else {
         paint(this.step(), -1);
-        await this.take(to, transition, (last) => paint(last, -1));
+        await this.take(to, transition);
         const start = this.now + FRAME_MS;
         if (style === 'slam') this.signal.dropAtTime(start + Math.round(end / 3) * FRAME_MS);
         for (frame = 0; frame <= end + 1; frame++) {
@@ -436,23 +396,23 @@ class Lab {
     const { minimum, blackFrames, brokenHolds } = samples.measure(interruptions);
     const actual = this.stage.showing?.id;
     const scenesOk = presses === 10 && actual === target.id && !blackFrames && !brokenHolds && !this.stage.transitioning;
-    const presets = await this.rapidPresets(change);
-    return { ok: scenesOk && presets.ok, actual, expected: target.id, presses, gap, frames, minimum, blackFrames, brokenHolds, presets };
+    const interrupt = await this.rapidScenes(change);
+    return { ok: scenesOk && interrupt.ok, actual, expected: target.id, presses, gap, frames, minimum, blackFrames, brokenHolds, interrupt };
   }
 
-  private async rapidPresets(change: Transition) {
-    const target = builtin('acid-lattice');
+  private async rapidScenes(change: Transition) {
+    const target = nativeVisual(96);
     const mix: Transition = { ...selection(2), style: 'zoom' };
     const pressFrame = Math.round(0.3 * mix.seconds * HZ);
     // Allow four virtual seconds for compilation, warm-up and the final transition.
     const limit = 4 * HZ;
     const samples = rapidCapture(limit + 1);
-    await this.take(tunnel, CUT);
+    await this.take(flight, CUT);
     this.step();
-    await this.take(corona, mix);
+    await this.take(sculpture, mix);
     let picture = this.step();
     for (let i = 0; i < pressFrame; i++) picture = this.step();
-    if (!this.stage.transitioning) throw new Error('Ice Tunnel to Magma Corona zoom stopped before the third press.');
+    if (!this.stage.transitioning) throw new Error('Zoom stopped before the third press.');
     samples.add(picture);
 
     // Never await the show before sampling. The outgoing deck must be reused while B keeps moving.
@@ -461,7 +421,7 @@ class Lab {
     void request.then(() => { waiting = false; }, () => { waiting = false; });
     let frames = 1;
     while (frames <= limit) {
-      // Let loader tasks run once per simulated MilkDrop tick, keeping all four display samples.
+      // Give the loader time to progress while continuing to present all frames.
       if (waiting && (frames - 1) % 4 === 0) await yieldTask();
       samples.add(this.step());
       frames++;
@@ -473,18 +433,18 @@ class Lab {
     const stats = samples.measure();
     const ok = accepted && actual === target.id && !this.stage.transitioning && stats.moving && !stats.blackFrames;
     return {
-      ok, from: tunnel.id, to: corona.id, seconds: mix.seconds, pressMs: pressFrame * 1000 / HZ,
+      ok, from: flight.id, to: sculpture.id, seconds: mix.seconds, pressMs: pressFrame * 1000 / HZ,
       actual, expected: target.id, frames, limitMs: STILL_LIMIT_MS, ...stats,
     };
   }
 
   /**
    * The longest stretches in which nothing else can run on the main thread while a visual is cued, in
-   * milliseconds, for each scene and preset after the startup jobs have finished.
+   * milliseconds, for each scene after the startup jobs have finished.
    */
   async blocks(only: string | null = null) {
     const results: { name: string; seconds: number; longest: number[] }[] = [];
-    const visuals = [...Array.from({ length: this.stage.sceneCount }, (_, i) => nativeVisual(i)), ...BUILTIN_PRESETS.map((item) => builtin(item.entry.id.slice('builtin:'.length)))];
+    const visuals = Array.from({ length: this.stage.sceneCount }, (_, i) => nativeVisual(i));
     for (const visual of visuals) {
       if (only !== null && visual.name !== only) continue;
       const gaps: number[] = [];
@@ -516,7 +476,6 @@ class Lab {
         channel.port2.close();
       }
       results.push({ name: visual.name, seconds: (performance.now() - started) / 1000, longest: gaps.sort((a, b) => b - a).slice(0, 4).map((gap) => Math.round(gap * 10) / 10) });
-      if (visual.kind === 'preset') await this.take(visual, CUT);
     }
     return results;
   }
@@ -580,26 +539,9 @@ class Lab {
       pairs[pair] = await measure(pair + ' zoom');
       this.step(600);
     }
-    const preset = await measure(corona.name);
+    const finalScene = await measure(sculpture.name);
     stage.dispose();
-    const canvas = document.createElement('canvas');
-    canvas.width = size.width;
-    canvas.height = size.height;
-    const alone = await MilkEngine.create(canvas, DEFAULT_MILK_QUALITY, { sampleRate: SAMPLE_RATE, synchronousTicks: true });
-    if (corona.kind !== 'preset') throw new Error('Missing reference preset.');
-    try {
-      await alone.loadPreset(corona.preset.body, 0, { startFrom: null });
-      const frame = () => {
-        this.now += FRAME_MS;
-        this.signal.features(this.now);
-        alone.frame(this.now / 1000, this.signal.pcm(this.now));
-      };
-      for (let i = 0; i < HZ; i++) frame();
-      const baseline = await test('MilkEngine', frame, () => alone.gpuDone());
-      return { backend, size, hz: HZ, style: 'zoom', scene: magnetic.name, presetName: corona.name, native, preset, pairs, longestCueBlockMs, baseline };
-    } finally {
-      alone.dispose();
-    }
+    return { backend, size, hz: HZ, style: 'zoom', scene: magnetic.name, finalName: sculpture.name, native, finalScene, pairs, longestCueBlockMs };
   }
 }
 
@@ -639,7 +581,7 @@ let pending: Promise<Lab> | undefined;
 function lab(): Promise<Lab> {
   const host = document.getElementById('stage');
   if (!host) throw new Error('Missing stage host.');
-  return pending ??= StageView.create(host, { maxPixelRatio: 1, sampleRate: () => SAMPLE_RATE, synchronousTicks: true }).then((stage) => new Lab(stage).prepare());
+  return pending ??= StageView.create(host, { maxPixelRatio: 1 }).then((stage) => new Lab(stage).prepare());
 }
 
 const api = {

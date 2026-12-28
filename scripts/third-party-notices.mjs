@@ -9,24 +9,17 @@ const OUTPUT = path.join(ROOT, 'THIRD-PARTY-NOTICES.md');
 
 /** Development dependencies whose code or files Vite bundles into the app. */
 const BUNDLED = [
-  '@assemblyscript/loader',
   '@fontsource-variable/tektur',
   '@fontsource/barlow',
   '@fontsource/barlow-semi-condensed',
   'three',
 ];
 
-/** Source copies that were changed for SUBGRID. */
-const VENDORED = ['butterchurn', 'eel-wasm'];
-
 const APACHE_POINTER = 'Licensed under the Apache License, Version 2.0. The full text is at the end of this file.';
 
-/** Apache packages that are published without a licence file. */
-const APACHE_HOLDERS = { '@assemblyscript/loader': 'Daniel Wirtz and the AssemblyScript authors' };
-
 function mitText(holder) {
-  const butterchurn = readFileSync(path.join(ROOT, 'vendor/butterchurn/LICENSE'), 'utf8').replace(/\r\n/g, '\n');
-  return butterchurn.replace(/^Copyright .*$/m, `Copyright (c) ${holder}`).trim();
+  const template = readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n');
+  return template.replace(/^Copyright .*$/m, `Copyright (c) ${holder}`).trim();
 }
 
 function productionFolders() {
@@ -45,7 +38,7 @@ function authorName({ author }) {
 function licenceText(folder, info) {
   const file = readdirSync(path.join(ROOT, folder)).find((entry) => /^(licen[cs]e|copying)/i.test(entry));
   if (file) return readFileSync(path.join(ROOT, folder, file), 'utf8').replace(/\r\n/g, '\n').trim();
-  const holder = APACHE_HOLDERS[info.name] ?? authorName(info);
+  const holder = authorName(info);
   if (info.license === 'Apache-2.0' && holder) return `Copyright ${holder}\n\n${APACHE_POINTER}`;
   if (info.license === 'MIT' && holder) return mitText(holder);
   throw new Error(`${info.name} (${info.license}) has no licence file and no usable author`);
@@ -59,10 +52,6 @@ function sectionFor(folder) {
 function render() {
   const folders = new Set([...productionFolders(), ...BUNDLED.map((name) => `node_modules/${name}`)]);
   const sections = [...folders].map(sectionFor).sort((a, b) => a.title.localeCompare(b.title));
-  sections.unshift(...VENDORED.map((name) => ({
-    title: `${name}, modified copy in vendor/${name} (MIT)`,
-    text: readFileSync(path.join(ROOT, 'vendor', name, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim(),
-  })));
   const apache = readFileSync(path.join(ROOT, 'node_modules/typescript/LICENSE.txt'), 'utf8').replace(/\r\n/g, '\n').trim();
   const parts = [
     '# Third-party notices',

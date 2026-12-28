@@ -20,7 +20,7 @@ export type WorkerResponse = { id: number; ok: true; result: TrackAnalysis | num
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
-  postMessage(message: WorkerResponse, transfer?: Transferable[]): void;
+  postMessage(message: WorkerResponse | 'ready', transfer?: Transferable[]): void;
 }
 
 const scope = self as unknown as WorkerScope;
@@ -46,3 +46,6 @@ scope.onmessage = (event) => {
     scope.postMessage({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
   }
 };
+
+// Do not transfer the first song until this script is running.
+scope.postMessage('ready');

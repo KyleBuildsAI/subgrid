@@ -5,14 +5,13 @@
  *  element -> trim -> EQ low/mid/high -> HP -> LP --+--> fx bus -> master -> limiter -> monitor -> out
  *                                                   +--> delay send --> delay loop --+   |          |
  *                                                   +--> reverb send -> convolver ---+   |          +--> live delay -> analyser
- *                                                                                        +--> PCM tap (MilkDrop)
  *
  * The fx bus carries the track with its effects before the volume control, so the picture does
  * not shrink when the owner turns the volume down. The live delay holds the analyser back until its
  * samples are heard.
  */
 import djWorkletUrl from '../dj/dj-worklet.ts?worker&url';
-import { MAX_TAP_DELAY_SECONDS, PcmTap, tapDelaySeconds } from '../milk/pcm-tap';
+import { MAX_TAP_DELAY_SECONDS, tapDelaySeconds } from './tap-delay';
 import type { CheckedEngine, LiveSnippet } from './clock-check';
 
 export type DelayDivision = '1/4' | '1/8' | '1/8T' | '1/16' | '3/16';
@@ -33,7 +32,7 @@ const RAMP = 0.015;
 
 /**
  * Chromium's DynamicsCompressorNode looks 6 ms ahead and delays its output by as much. The limiter
- * sits between the PCM tap and the speakers, so the tap has to wait for it.
+ * sits between the mix bus and the speakers.
  */
 export const LIMITER_LOOKAHEAD_SECONDS = 0.006;
 
@@ -84,10 +83,8 @@ export class AudioEngine implements CheckedEngine {
   readonly ctx: AudioContext;
   readonly element: HTMLAudioElement;
   readonly analyser: AnalyserNode;
-  /** Stereo samples after the effects and before the volume control, for the MilkDrop engine. */
-  readonly pcmTap: PcmTap;
 
-  private readonly outputReady: Promise<void>;
+  readonly outputReady: Promise<void>;
   private readonly liveDelay: DelayNode;
   private readonly recorder: AnalyserNode;
   private readonly trim: GainNode;
@@ -214,7 +211,6 @@ export class AudioEngine implements CheckedEngine {
     this.lowpass.connect(this.reverbSend).connect(convolver).connect(reverbTone).connect(this.reverbReturn).connect(fxBus);
 
     fxBus.connect(this.master);
-    this.pcmTap = new PcmTap(ctx, fxBus);
     this.master.connect(limiter).connect(this.monitor).connect(ctx.destination);
     limiter.connect(this.liveDelay).connect(this.analyser);
     this.setVolume(0.85);
@@ -338,25 +334,6 @@ export class AudioEngine implements CheckedEngine {
     });
     const { delayTime } = this.liveDelay;
     if (Math.abs(next - delayTime.value) >= LIVE_DELAY_STEP_SECONDS) delayTime.value = next;
-  }
-
-  /**
-   * Re-times the PCM tap so that the MilkDrop picture lines up with the sound. Call when the
-   * sync offset or the engine's latency changes, and now and then while the tap is in use: the
-   * output latency follows the audio device.
-   *
-   * @param engineLatency How far the engine's picture trails its input, in seconds (MilkEngine.latencySeconds).
-   */
-  syncPcmTap(engineLatency: number): void {
-    this.pcmTap.setDelay(
-      tapDelaySeconds({
-        outputLatency: this.ctx.outputLatency,
-        baseLatency: this.ctx.baseLatency,
-        graphLatency: LIMITER_LOOKAHEAD_SECONDS,
-        avOffset: this.avOffset,
-        engineLatency,
-      }),
-    );
   }
 
   setVolume(value: number): void {

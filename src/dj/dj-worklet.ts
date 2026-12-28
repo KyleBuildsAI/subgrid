@@ -13,7 +13,7 @@ type Method = Exclude<keyof DjDeck, 'id' | 'state'>;
 type Player = DjCore['decks']['a'];
 export type Command = {
   [Name in Method]: { id: DeckId; method: Name; args: Parameters<Player[Name]> };
-}[Method];
+}[Method] & { ticket?: number };
 
 export interface Report {
   time: number;
@@ -23,13 +23,16 @@ export interface Report {
   endedB: number;
 }
 
-export type Reply = Report | { snapshot: Report } | 'ready' | { error: string };
+type Released = { returned: number; channels?: Stereo };
+export type Reply = Report | Released | { snapshot: Report } | 'ready' | { error: string };
 
 class DeckProcessor extends AudioWorkletProcessor {
   private readonly core = new DjCore(sampleRate);
   private readonly report: Report = {
     time: 0, a: this.core.decks.a.state, b: this.core.decks.b.state, endedA: 0, endedB: 0,
   };
+  // References only. No audio is copied and no extra work is done in process().
+  private readonly inventory: Partial<Record<DeckId, Required<Released>>> = {};
   private running = true;
   private elapsed = 0;
 
@@ -48,7 +51,24 @@ class DeckProcessor extends AudioWorkletProcessor {
         return;
       }
       const deck = this.core.decks[data.id];
+      const before = deck.state.loadId;
       Reflect.apply(deck[data.method], deck, data.args);
+      if (data.method !== 'load' && data.method !== 'unload') return;
+      if (data.method === 'load' && deck.state.loadId === before) {
+        // Invalid buffers leave the current reader untouched.
+        if (data.ticket) this.port.postMessage({ returned: data.ticket });
+        return;
+      }
+      const previous = this.inventory[data.id];
+      this.inventory[data.id] = data.method === 'load' && data.ticket
+        ? { returned: data.ticket, channels: [data.args[0], data.args[1]] } : undefined;
+      if (previous) {
+        // The old reader has stopped. Only now can we detach its arrays.
+        // Mono shares one ArrayBuffer.
+        const [left, right] = previous.channels;
+        this.port.postMessage(previous, left === right || left.buffer === right.buffer
+          ? [left.buffer] : [left.buffer, right.buffer]);
+      }
     };
     this.port.postMessage('ready');
   }

@@ -2,8 +2,6 @@ import { SCENE_KEYS } from './scene-order';
 import type { TrackAnalysis } from '../audio/analysis-core';
 import type { AudioEngine } from '../audio/engine';
 import type { FeatureExtractor, GridOverride } from '../audio/features';
-import type { MilkMotion } from '../milk/milk-types';
-import type { PresetLibrary } from '../milk/preset-library';
 import type { FrameStats } from '../ui/frame-pacing';
 import type { PresetPanel } from '../ui/preset-panel';
 import { NATIVE_SCENES } from '../viz/scene-info';
@@ -19,14 +17,14 @@ import type { VisualList } from './visual-list';
 
 // Milliseconds. The shell also guards the entire run, including a stuck GPU or IPC call.
 const STARTUP_MS = 15000; // Analysis and opening a second GPU context can take longer than a change.
-const CHANGE_MS = 20000; // Enough for a wild phrase or a cold preset and its blend, also on a busy computer.
+const CHANGE_MS = 20000; // Enough for a wild phrase or a cold scene and its blend, also on a busy computer.
 const POLL_MS = 30; // The frame observer below, not this poll, times each landing.
 const CAPTURE_ATTEMPTS = 4; // A busy driver may not have a picture on the first request.
 const RETRY_MS = 200; // Let the compositor present again between attempts.
-const FPS_MS = 1000; // Match MilkDrop's rolling second.
+const FPS_MS = 1000;
 const PANEL_MS = 700; // Three paired samples, one on each side of opening and closing the panel.
-const OUTPUT_SAMPLE_MS = 200; // Only the lit share or motion mode is needed.
-const MODE_MS = 350; // Both decks have to pick up a changed motion mode.
+const OUTPUT_SAMPLE_MS = 200;
+const MODE_MS = 350;
 const SETTLE_MS = 900; // After a quick warm-up and the blend, let trails fill in before a PNG.
 const LANDING_MS = 50; // Maximum error, measured on the first presented frame at or past the landing.
 const DROP_LEAD = 1.2; // Seconds before a drop, comfortably outside the slam's pull.
@@ -34,8 +32,8 @@ const PHRASE_LEAD = 1.4; // Seconds into the first post-drop phrase, leaving ove
 const SEEK_SECONDS = 5; // One Shift+Right while paused.
 const SEEK_TOLERANCE = 0.02; // Seconds of media-clock rounding.
 const BEATS_PER_BAR = 4; // The grid used by the feature extractor.
-const PLAIN = 'builtin:ice-tunnel';
-const SHADER = 'builtin:magma-corona';
+const CITY = 'scene:city';
+const FLIGHT = 'scene:' + NATIVE_SCENES[16].slug;
 
 interface SmokeApp {
   stage: StageView;
@@ -43,7 +41,6 @@ interface SmokeApp {
   show: Show;
   director: Director;
   list: VisualList;
-  library: PresetLibrary;
   engine: AudioEngine;
   features: FeatureExtractor;
   refs: OperatorRefs;
@@ -61,10 +58,10 @@ interface SmokeApp {
 
 type Target = 'main' | 'output';
 
-interface MilkShot {
+interface SceneShot {
   name: string;
   window: Target;
-  preset: string;
+  scene: string;
   lit: number | null;
   stage: { x: number; y: number; width: number; height: number };
 }
@@ -128,8 +125,8 @@ function key(key: string, shiftKey = false): void {
   (document.activeElement ?? window).dispatchEvent(new KeyboardEvent('keydown', { key, code, shiftKey, bubbles: true, cancelable: true }));
 }
 
-function fps(stats: FrameStats, canvas: string, motion?: string | null) {
-  return { fps: Math.round(stats.fps * 10) / 10, p95Ms: Math.round(stats.p95Ms * 100) / 100, frames: stats.frames, seconds: Math.round(stats.seconds * 100) / 100, canvas, motion: motion ?? undefined };
+function fps(stats: FrameStats, canvas: string) {
+  return { fps: Math.round(stats.fps * 10) / 10, p95Ms: Math.round(stats.p95Ms * 100) / 100, frames: stats.frames, seconds: Math.round(stats.seconds * 100) / 100, canvas };
 }
 
 /** Track seconds differ between two source tempos. Compare their fractional beats at the master tempo. */
@@ -140,18 +137,20 @@ export function beatErrorMs(positionA: number, gridA: GridOverride, positionB: n
 
 /** The desktop check exercises the running show and the real MessagePort with both windows hidden. */
 export async function runSmoke(app: SmokeApp): Promise<void> {
-  const { stage, show, director, list, library, engine, features, refs, presetPanel } = app;
+  const { stage, show, director, list, engine, features, refs, presetPanel } = app;
   const bridge = window.subgrid;
   if (!bridge) throw new Error('The desktop check requires the SUBGRID window.');
   const shots: string[] = [];
-  const milkShots: MilkShot[] = [];
+  const sceneShots: SceneShot[] = [];
   let captureRetries = 0;
   let linked = false;
   let step = '';
   const trace = new SmokeTrace();
   const originalShow = stage.show;
   const originalFrame = stage.onFrame;
+  let simulateFailure: string | null = null;
   stage.show = (visual, transition) => {
+    if (simulateFailure === visual.id) return Promise.reject(new Error('Simulated GPU failure'));
     trace.requested(visual.id, transition);
     return originalShow.call(stage, visual, transition);
   };
@@ -258,14 +257,14 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     stage.beginCapture();
     await wait(ms);
     const size = stage.canvasSize();
-    return fps(stage.endCapture(), size.width + 'x' + size.height, stage.milkMode()?.motion);
+    return fps(stage.endCapture(), size.width + 'x' + size.height);
   };
   const outputFrames = async (ms: number) => {
     const stats = await app.measureOutput(ms);
     check(stats, 'The output window did not answer the frame-rate request.');
     return stats;
   };
-  const captureMilk = async (name: string, target: Target = 'main', measured?: OutputStats) => {
+  const captureScene = async (name: string, target: Target = 'main', measured?: OutputStats) => {
     enter(name + ' lit pixels');
     const lit = target === 'main' ? await stage.measureLit() : (measured ?? await outputFrames(OUTPUT_SAMPLE_MS)).lit;
     const rect = refs.stage.getBoundingClientRect();
@@ -273,7 +272,7 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
       ? { x: rect.left / innerWidth, y: rect.top / innerHeight, width: rect.width / innerWidth, height: rect.height / innerHeight }
       : { x: 0, y: 0, width: 1, height: 1 };
     await capture(name, target);
-    milkShots.push({ name, window: target, preset: stage.showing?.id ?? '', lit, stage: crop });
+    sceneShots.push({ name, window: target, scene: stage.showing?.id ?? '', lit, stage: crop });
   };
   const option = (group: string, label: string) => {
     const buttons = refs.visualsPanel.querySelectorAll<HTMLButtonElement>(`[aria-label="${group}"] button`);
@@ -281,12 +280,6 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     check(button, 'No ' + label + ' option under ' + group);
     button.click();
   };
-  const folderPreset = (name: string) => {
-    const entry = list.entries.find((item) => item.family === 'library' && item.name === name);
-    check(entry, 'Fixture missing: ' + name);
-    return entry;
-  };
-
   const arrows = async (target: Target) => {
     enter(target + ' NEXT name and ready cue');
     await until(() => !!show.upcoming?.ready);
@@ -306,24 +299,24 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     await until(() => !features.frame.playing && Math.abs(features.frame.time - engine.audiblePosition) < SEEK_TOLERANCE);
   };
   try {
-    enter('the analysed test track, preset folder and first scene');
-    option('Mix', '3D scenes');
-    check(show.settings.mix === 'scenes' && !show.settings.auto, 'Expected scene cues with AUTO off.');
-    await library.ready;
+    enter('the analysed test track and first scene');
+    option('Mix', 'All');
+    check(show.settings.mix === 'all' && !show.settings.auto, 'Expected scene cues with AUTO off.');
     const first = 'scene:' + NATIVE_SCENES[0].slug;
     await until(() => !!app.analysis() && engine.playing && both(first), STARTUP_MS);
     const analysis = app.analysis();
     const grid = features.getGrid();
     check(analysis && analysis.drops.length && grid, 'The test track needs both a beat grid and a drop.');
     const dropAt = analysis.drops[0];
-    const builtin = list.entries.filter((entry) => entry.family === 'builtin');
-    const folder = list.entries.filter((entry) => entry.family === 'library');
-    const good = folderPreset('ps2-shaders');
-    const broken = folderPreset('broken-shader');
+    const featured = list.entries.at(-1)!;
 
     enter('the operator frame rate on ' + first);
     const windowed = await mainFrames(FPS_MS);
     for (const [index, scene] of NATIVE_SCENES.entries()) {
+      if (engine.duration - engine.position < 12) {
+        await seek(dropAt + PHRASE_LEAD);
+        await engine.play();
+      }
       const id = 'scene:' + scene.slug;
       if (index) await change('scene ' + (index + 1), id, () => (index < SCENE_KEYS ? key(String(index + 1)) : show.pick(id)));
       await capture(`${index + 1}-operator-${scene.slug}`);
@@ -343,25 +336,22 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     enter('the stage frame rate on ' + first);
     const stageFps = await mainFrames(FPS_MS);
 
-    // A quick machine reaches MilkDrop before the intro ends. Compare the presets over the loud passage.
-    enter('music after the test drop for the MilkDrop pictures');
+    enter('the first drop for stage comparisons');
     await seek(dropAt + PHRASE_LEAD);
     await engine.play();
-    await change('scene to preset', PLAIN, () => show.pick(PLAIN));
+    await change('select city', CITY, () => show.pick(CITY));
     await wait(SETTLE_MS);
-    await captureMilk('10-stage-milkdrop-ice-tunnel');
-    await change('preset to preset', SHADER, () => show.pick(SHADER));
-    const milkStage = await mainFrames(FPS_MS);
-    await captureMilk('11-stage-milkdrop-magma-corona');
-    const engineStats = stage.milkStats();
-    const engineMode = stage.milkMode();
+    await captureScene('10-stage-city');
+    await change('switch scenes', FLIGHT, () => show.pick(FLIGHT));
+    const flightStage = await mainFrames(FPS_MS);
+    await captureScene('11-stage-flight');
     app.setStage(false);
-    enter('the operator rate on ' + SHADER);
-    const milkWindowed = await mainFrames(FPS_MS);
-    await captureMilk('9-operator-milkdrop-magma-corona');
-    await change('preset to preset', PLAIN, () => show.pick(PLAIN));
+    enter('the operator rate on ' + FLIGHT);
+    const flightWindowed = await mainFrames(FPS_MS);
+    await captureScene('9-operator-flight');
+    await change('switch scenes', CITY, () => show.pick(CITY));
     await wait(SETTLE_MS);
-    await captureMilk('8-operator-milkdrop-ice-tunnel');
+    await captureScene('8-operator-city');
 
     await change('scene key 1', first, () => key('1'));
     enter('the output window rendering ' + first);
@@ -396,22 +386,22 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
     check(Math.abs(jump - SEEK_SECONDS) < SEEK_TOLERANCE && !engine.playing && settings === show.settings && announced === show.upcoming?.id && beforeSeek === trace.count && both(first), 'Shift+Right changed something besides the playhead.');
     await engine.play();
 
-    await change('scene to preset with the MilkDrop key', PLAIN, () => key('9'));
+    await change('ninth scene shortcut', CITY, () => key('9'));
     await wait(SETTLE_MS);
-    await captureMilk('12-output-milkdrop-ice-tunnel', 'output');
-    await change('preset to preset with output', SHADER, () => show.pick(SHADER));
+    await captureScene('12-output-city', 'output');
+    await change('switch scenes with output', FLIGHT, () => show.pick(FLIGHT));
     const cost = { ms: 0, messages: 0 };
     app.setLinkCost(cost);
     const output = await outputFrames(FPS_MS);
     app.setLinkCost(null);
-    check(cost.messages && output.pcmPerSecond > 0, 'No PCM reached the output window.');
-    await captureMilk('13-output-milkdrop-magma-corona', 'output', output);
+    check(cost.messages && output.messagesPerSecond > 0, 'No features reached the output window.');
+    await captureScene('13-output-flight', 'output', output);
 
-    await change('folder preset', good.id, () => show.pick(good.id));
+    await change('last scene', featured.id, () => show.pick(featured.id));
     await wait(SETTLE_MS);
-    await captureMilk('14-operator-milkdrop-folder-preset');
-    await captureMilk('15-output-milkdrop-folder-preset', 'output');
-    const preset = { name: good.name, shown: stage.showing?.id === good.id, outputShows: app.outputShowing() === good.id };
+    await captureScene('14-operator-finale');
+    await captureScene('15-output-finale', 'output');
+    const finale = { name: featured.name, shown: stage.showing?.id === featured.id, outputShows: app.outputShowing() === featured.id };
 
     const panelRates = async (state: string) => {
       enter('both frame rates with list ' + state);
@@ -419,38 +409,44 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
       return { main: main.fps, mainP95Ms: main.p95Ms, output: remote.fps, outputP95Ms: remote.p95Ms };
     };
     const closed = await panelRates('closed');
-    enter('the list and 3D SCENES group');
+    enter('the list and ORIGINALS group');
     refs.presetWell.click();
     key('Home');
-    await until(() => presetPanel.isOpen && [...presetPanel.el.querySelectorAll('.pp-row.is-head:not([hidden]) .pp-name')].some((row) => row.textContent === '3D SCENES'));
+    await until(() => presetPanel.isOpen && [...presetPanel.el.querySelectorAll('.pp-row.is-head:not([hidden]) .pp-name')].some((row) => row.textContent === 'ORIGINALS'));
     // The rows are virtual. Count the full list using its footer instead of the small pool of DOM nodes.
     const rows = Number(presetPanel.el.querySelector('.pp-totals b')?.textContent);
     const open = await panelRates('open');
-    await capture('16-operator-preset-list');
+    await capture('16-operator-scene-list');
     refs.presetWell.click();
     const panel = { open: true, rows, closed: !presetPanel.isOpen, fps: { closed, open, closedAgain: await panelRates('closed again') } };
 
-    const last = builtin[builtin.length - 1];
-    check(folder[0]?.id === broken.id, 'The broken preset must follow the built-ins.');
-    await change('last built-in', last.id, () => show.pick(last.id));
-    await change('period to skip the broken fixture', folder[1].id, () => key('.'));
+    const last = featured;
+    const broken = list.entries[0];
+    enter('a failed GPU request without disturbing either picture');
+    simulateFailure = broken.id;
+    show.pick(broken.id);
+    await until(() => list.isFailed(broken.id) && !!show.upcoming);
+    simulateFailure = null;
+    const failure = { name: broken.name, failed: list.isFailed(broken.id), message: list.failures().find((item) => item.id === broken.id)?.message, keptRunning: both(last.id) };
+    await change('period to skip the failed scene', list.entries[1].id, () => key('.'));
     const to = stage.showing?.id;
     await change('comma to go back in list order', last.id, () => key(','));
     const next = { from: last.id, skipped: broken.id, to, back: stage.showing?.id };
-    enter('a manual pick of ' + broken.name + ' to fail without disturbing either picture');
-    show.pick(broken.id);
-    await until(() => list.isFailed(broken.id) && !!show.upcoming);
-    const failure = { name: broken.name, failed: list.isFailed(broken.id), message: library.failures.find((item) => item.id === broken.id)?.message, keptRunning: both(last.id) };
+    await change('manual retry', broken.id, () => show.pick(broken.id));
+    check(!list.isFailed(broken.id), 'The recovered scene is still disabled.');
 
-    const motion: Partial<Record<MilkMotion, unknown>> = {};
-    for (const mode of ['classic', 'smooth'] as const) {
-      enter(mode + ' motion in both windows and one full second of frames');
-      option('Motion', mode === 'classic' ? 'Classic' : 'Smooth');
+    const caps = [];
+    for (const cap of [60, 120, 0] as const) {
+      enter('FPS cap ' + cap + ' in both windows');
+      option('FPS cap', cap ? String(cap) : 'Display');
       await wait(MODE_MS);
-      const loop = await mainFrames(FPS_MS);
-      const engineFps = stage.presentedFps();
-      const remote = await outputFrames(OUTPUT_SAMPLE_MS);
-      motion[mode] = { motion: stage.milkMode()?.motion, engineFps, loopFps: loop.fps, readout: refs.readoutFps.textContent, outputMotion: remote.motion };
+      const [loop, remote] = await Promise.all([mainFrames(FPS_MS), outputFrames(FPS_MS)]);
+      caps.push({ requested: cap, main: stage.visualSettings.fpsCap, output: remote.fpsCap, mainFps: loop.fps, outputFps: remote.fps });
+    }
+    for (const mix of ['Fast', 'Calm', 'All'] as const) {
+      option('Mix', mix);
+      await until(() => !!show.upcoming?.ready && !!show.upcoming && list.allows(list.entry(show.upcoming.id)!, show.settings.mix));
+      check(show.settings.mix === mix.toLowerCase(), 'Mix did not follow the menu');
     }
 
     // Repeat the same passages with LOCK so the same bar and the same drop have to pass unchanged.
@@ -507,29 +503,18 @@ export async function runSmoke(app: SmokeApp): Promise<void> {
       drops: Array.from(analysis.drops), analysisMs: Math.round(app.analysisMs()), duration: engine.duration,
       overlays: { stageTitle, stageClear, outputClear, outputTitle },
       dj, keys: { main: mainKeys, output: outputKeys, jump },
-      fps: { windowed, stage: stageFps, milkWindowed, milkStage, milkOutput: fps(output, output.canvas, output.motion) },
-      milk: {
-        shots: milkShots,
-        fpsPreset: SHADER,
-        engine: engineStats && {
-          precision: engineMode?.precision, feedback: engineStats.width + 'x' + engineStats.height,
-          mesh: engineStats.meshWidth + 'x' + engineStats.meshHeight, ticksPerSecond: engineStats.ticksPerSecond,
-          tickMs: engineStats.tickMs, frameMs: engineStats.frameMs,
-        },
-        audio: {
-          sampleRate: ctx.sampleRate, outputLatencyMs: toMs(ctx.outputLatency || 0), baseLatencyMs: toMs(ctx.baseLatency || 0),
-          engineLatencyMs: toMs(stage.milkLatencySeconds), tapDelayMs: toMs(engine.pcmTap.delaySeconds),
-        },
-        link: { sendMs: cost.ms / cost.messages, messagesPerSecond: output.messagesPerSecond, pcmPerSecond: output.pcmPerSecond },
-        library: {
-          list: { total: list.entries.length, scenes: NATIVE_SCENES.length, builtin: builtin.length, folder: folder.length },
-          preset, broken: failure, next, panel, motion, auto,
-        },
+      fps: { windowed, stage: stageFps, flightWindowed, flightStage, output: fps(output, output.canvas) },
+      visuals: {
+        shots: sceneShots, fpsScene: FLIGHT,
+        audio: { sampleRate: ctx.sampleRate, outputLatencyMs: toMs(ctx.outputLatency || 0), baseLatencyMs: toMs(ctx.baseLatency || 0) },
+        link: { sendMs: cost.ms / cost.messages, messagesPerSecond: output.messagesPerSecond },
+        list: { total: list.entries.length, scenes: NATIVE_SCENES.length },
+        finale, broken: failure, next, panel, caps, auto,
       },
       captureRetries, shots,
     });
   } catch (error) {
-    await bridge.smokeFinish({ error: step + ': ' + (error instanceof Error ? error.message : String(error)), captureRetries, shots, milk: { shots: milkShots } });
+    await bridge.smokeFinish({ error: step + ': ' + (error instanceof Error ? error.message : String(error)), captureRetries, shots, visuals: { shots: sceneShots } });
   } finally {
     stage.show = originalShow;
     stage.onFrame = originalFrame;

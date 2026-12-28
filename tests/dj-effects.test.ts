@@ -83,6 +83,30 @@ describe('beat effects', () => {
     expect(out[1][30]).toBe(3);
   });
 
+  it('passes the first sound and captures it when ROLL was enabled on a silent deck', () => {
+    const roll = new Roll(1000);
+    const out = [new Float32Array(100), new Float32Array(100)];
+    roll.process([], out);
+    roll.setPeriod(0.1);
+    roll.process([], out);
+    const source = Float32Array.from({ length: 100 }, (_, i) => i % 10 / 10);
+    roll.process([source], out);
+    expect(out[0]).toEqual(source);
+    out[0].fill(0);
+    roll.process([], out);
+    expect(out[0].slice(4, 94)).toEqual(source.slice(4, 94));
+    expect(out[1]).toEqual(out[0]);
+  });
+
+  it('releasing a waiting roll does not latch the first future hit', () => {
+    const roll = new Roll(1000);
+    const out = [new Float32Array(100), new Float32Array(100)];
+    roll.setPeriod(0.05);
+    roll.setPeriod(0);
+    roll.process([new Float32Array(100).fill(0.1)], out);
+    expect(out[0].every(x => x === 0)).toBe(true);
+  });
+
   it('keeps hearing live audio under a long roll for a quick retrigger', () => {
     const roll = new Roll(1000);
     const out = [new Float32Array(18000), new Float32Array(18000)];

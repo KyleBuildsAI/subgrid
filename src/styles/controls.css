@@ -738,7 +738,7 @@ button.pill-well.is-open:hover { color: var(--legend-hover); --halo: var(--ring-
 button.pill-well.is-open:active { box-shadow: var(--ring), var(--well-shade-in); }
 button.pill-well.is-open > svg { color: var(--acid); }
 
-/* A control that has nothing to act on (preset buttons outside the preset scene, RESET without a chosen folder):
+/* A control that has nothing to act on (for example, no manual BPM to reset):
    the part stays solid in its seat; its legend goes dark and the cap loses its contrast. */
 .led:is(.is-disabled, :disabled),
 .mini:is(.is-disabled, :disabled),

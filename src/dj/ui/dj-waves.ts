@@ -1,7 +1,6 @@
 import { h } from '../../ui/dom';
 import { HOT_CUES, type DeckId, type DeckState, type DjDeck, type DjEngine } from '../dj-types';
 import type { DjTrackInfo } from './dj-console';
-import { EndWarning } from './end-warning';
 import { finishHold, holdScratch, watchHold } from './holds';
 import { clockText } from './readout';
 import { paintWave, waveInk, WaveTiles, type WaveInk } from './wave-art';
@@ -28,7 +27,6 @@ function slider(name: string, title: string): HTMLElement {
 
 class Strip {
   readonly el: HTMLElement;
-  private readonly warning = new EndWarning();
   private ink?: WaveInk;
   private readonly tiles = new WaveTiles();
   private readonly grid = h('div', { class: 'dj-wave-grid' });
@@ -147,9 +145,8 @@ class Strip {
     }
   }
 
-  update(heardSeconds: number, nowMs?: number): void {
+  update(heardSeconds: number): void {
     const state = this.deck.state;
-    if (nowMs !== undefined) this.overview.classList.toggle('is-dark', !this.warning.lit(state, nowMs));
     // A track can be prepared before the strip is attached and inherits its theme.
     const ink = this.ink ??= waveInk(this.el);
     const duration = this.info && state.loaded ? state.duration : 0;
@@ -284,9 +281,9 @@ export class DjWaves {
     this.strips.b.markDirty(ZOOM_SECONDS[this.zoomIndex]);
   }
 
-  update(nowMs: number): void {
+  update(_nowMs: number): void {
     const seconds = ZOOM_SECONDS[this.zoomIndex];
-    this.strips.a.update(seconds, nowMs);
-    this.strips.b.update(seconds, nowMs);
+    this.strips.a.update(seconds);
+    this.strips.b.update(seconds);
   }
 }

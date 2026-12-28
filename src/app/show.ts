@@ -1,6 +1,5 @@
-import type { MilkPresetFailure } from '../milk/milk-types';
 import type { Director, PlannedChange } from './director';
-import { CUT, DEFAULT_SHOW_SETTINGS, type CueLook, type ShowMix, type ShowSettings, type StageVisual, type Transition, type VisualEntry, type VisualFamily, type VisualId, type VisualStage } from './visual';
+import { CUT, DEFAULT_SHOW_SETTINGS, type CueLook, type ShowMix, type ShowSettings, type StageVisual, type Transition, type VisualEntry, type SceneFailure, type VisualId, type VisualStage } from './visual';
 import type { VisualList } from './visual-list';
 
 // Seconds for arrow, list and emergency changes respectively.
@@ -11,8 +10,6 @@ const HISTORY_LIMIT = 256; // Visits, including the current picture.
 const MIN_LIT = 0.02; // Share of lit pixels below which a picture looks blank.
 const MAX_WHITE = 0.85; // Share of white pixels above which it looks blown out.
 const MIN_MOTION = 0.001; // Fraction of change below which a playing picture looks frozen.
-const WEIGHTS = { scene: 30, builtin: 30, library: 40 }; // Relative shares among eligible families.
-
 /** The selection to display in the rail, with its one-based list position. */
 export interface Showing {
   id: VisualId;
@@ -69,15 +66,13 @@ function dead(look: CueLook): boolean {
   return look.lit < MIN_LIT || look.white > MAX_WHITE || look.motion < MIN_MOTION;
 }
 
-/** A family keeps its own round. An unplayed candidate stays in it if it loses on energy. */
-class Family {
+/** A shuffle bag keeps each unplayed candidate until its turn. */
+class SceneRound {
   readonly seen = new Set<VisualId>();
   readonly entries: VisualEntry[] = [];
 
-  constructor(readonly name: VisualFamily) {}
-
   draw(allowed: (entry: VisualEntry) => boolean, energy: number, random: () => number): VisualEntry {
-    // Partition the family's own array in place. The unified list never moves.
+    // Partition a working copy. The visible catalogue never moves.
     let count = this.collect(allowed);
     if (!count) {
       this.seen.clear();
@@ -166,8 +161,7 @@ class Output {
 export class Show {
   private readonly director: Director;
   private readonly list: VisualList;
-  private readonly families = { scene: new Family('scene'), builtin: new Family('builtin'), library: new Family('library') };
-  private readonly rounds = Object.values(this.families);
+  private readonly round = new SceneRound();
   private entries: readonly VisualEntry[] | null = null;
   private readonly skipped = new Set<VisualId>();
   private readonly history: VisualId[] = [];
@@ -183,7 +177,7 @@ export class Show {
   private time = 0;
   private now = 0;
   private playing = false;
-  /** Last moment without music. A look sampled in silence says nothing about a preset. */
+  /** Last moment without music. A look sampled in silence says nothing about a scene. */
   private quietAt = -Infinity;
   private cueAt = Infinity;
   private transitionEnd = 0;
@@ -238,7 +232,7 @@ export class Show {
     this.director.setEnabled(this.settings.auto && !this.settings.locked);
   }
 
-  /** Also call after the library replaces its entries or reports a new failure. */
+  /** Also call after the catalogue replaces its entries or reports a new failure. */
   refresh(): void {
     if (this.choice?.request || !this.running) return;
     if (this.choice && this.allowed(this.choice.entry, this.settings.mix)) return;
@@ -251,7 +245,7 @@ export class Show {
     const entry = choice && !choice.request ? choice.entry : this.draw(this.settings.mix);
     if (!entry) return;
     // Even a skipped arrow advances the round when the owner presses faster than a load.
-    this.families[entry.family].seen.add(entry.id);
+    this.round.seen.add(entry.id);
     this.choose(entry, { source: 'next', transition: this.whip(1) });
   }
 
@@ -291,9 +285,8 @@ export class Show {
     const request: Request = { source: 'auto', plan, transition: plan.transition };
     if (this.choice?.ready) {
       this.choose(this.choice.entry, request);
-    } else if (plan.kind === 'drop' && this.settings.mix !== 'milkdrop') {
-      const scene = this.draw('scenes');
-      // A native scene needs only its slot. Do not wait on a preset read at the drop.
+    } else if (plan.kind === 'drop') {
+      const scene = this.draw(this.settings.mix);
       if (scene) this.choose(scene, request, { kind: 'scene', id: scene.id, name: scene.name, scene: this.list.positionOf(scene.id) - 1 });
       else this.director.missed();
     } else {
@@ -301,8 +294,8 @@ export class Show {
     }
   }
 
-  /** A broken running preset has no picture left. Take the cue even with AUTO off. */
-  stopped(failure: MilkPresetFailure): void {
+  /** A broken running scene has no picture left. Take the cue even with AUTO off. */
+  stopped(failure: SceneFailure): void {
     if (this.running?.id === failure.id) this.broken = true;
     this.list.markFailed(failure.id, failure.message);
     if (this.choice?.entry.id === failure.id) {
@@ -352,21 +345,12 @@ export class Show {
     const list = this.list.entries;
     if (list !== this.entries) {
       this.entries = list;
-      for (const family of this.rounds) family.entries.length = 0;
-      for (const entry of list) this.families[entry.family].entries.push(entry);
+      this.round.entries.splice(0, this.round.entries.length, ...list);
     }
     const from = this.choice?.request ? this.choice.entry.id : this.running?.id;
     const allowed = (entry: VisualEntry) => entry.id !== from && this.allowed(entry, mix);
-    let total = 0;
-    for (const family of this.rounds) if (family.entries.some(allowed)) total += WEIGHTS[family.name];
-    if (!total) return null;
-    let ticket = this.options.random() * total;
-    for (const family of this.rounds) {
-      if (!family.entries.some(allowed)) continue;
-      ticket -= WEIGHTS[family.name];
-      if (ticket < 0) return family.draw(allowed, this.director.plan?.energy ?? 0.5, this.options.random);
-    }
-    return null;
+    if (!this.round.entries.some(allowed)) return null;
+    return this.round.draw(allowed, this.director.plan?.energy ?? 0.5, this.options.random);
   }
 
   private drawNext(): void {
@@ -434,7 +418,7 @@ export class Show {
     try {
       choice.visual = await this.options.load(entry.id);
     } catch (error) {
-      // A synchronously throwing loader must not recurse through the entire library.
+      // A synchronously throwing loader must not recurse through the entire catalogue.
       await Promise.resolve();
       this.failed(choice, error);
       return;
@@ -501,7 +485,7 @@ export class Show {
       if (this.history.length > HISTORY_LIMIT) this.history.shift();
       this.cursor = this.history.length - 1;
     }
-    this.families[entry.family].seen.add(entry.id);
+    this.round.seen.add(entry.id);
     const moment = request.plan && request.plan === this.director.plan ? request.plan.time : this.time;
     this.director.changed(request.transition.style, moment);
     choice.ready = true;
@@ -523,7 +507,7 @@ export class Show {
     // The loader and the stage supply owner-facing Errors. Never display arbitrary rejection values.
     const message = error instanceof Error ? error.message : 'This visual could not be loaded.';
     this.list.markFailed(choice.entry.id, message);
-    // A synchronous library notification may already have replaced this cue.
+    // A synchronous failure notification may already have replaced this cue.
     if (this.choice === choice) this.reject(choice);
   }
 

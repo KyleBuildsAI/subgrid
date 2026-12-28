@@ -1,32 +1,15 @@
-import type { StageVisual, Transition, VisualId } from './visual';
 import type { ShowKey } from './visual-keys';
-import type { MilkPcm, MilkPresetBody, MilkTextureFile, VisualSettings } from '../milk/milk-types';
+import type { StageVisual, Transition, VisualId, VisualSettings } from './visual';
 import type { FrameStats } from '../ui/frame-pacing';
 import type { NowPlaying } from '../ui/hud';
 import type { VizFrame } from '../viz/frame';
 
-/**
- * The output window has no audio and no preset folder. Everything it shows arrives from the
- * operator window over one MessagePort, and it answers on the same port.
- */
-
-/** A converted preset with the image files its shaders sample: all a window needs to show it. */
-export interface StagePreset {
-  /** Id in the preset list: 'builtin:<slug>' or 'lib:<hash>'. */
-  id: string;
-  name: string;
-  body: MilkPresetBody;
-  textures: MilkTextureFile[];
-}
-
 /** Operator window to output window. */
 export type LinkMessage =
-  /** Audio features of one presented frame; `pcm` rides along while either stage shows or warms a preset. */
-  | { type: 'frame'; frame: VizFrame; pcm?: MilkPcm }
+  | { type: 'frame'; frame: VizFrame }
   | { type: 'track'; track: NowPlaying | null }
   | { type: 'look'; infoInOutput: boolean; palette: string; reverb: boolean; delay: boolean }
-  /** The VISUALS menu, and the sample rate of the PCM that will follow. */
-  | { type: 'visuals'; settings: VisualSettings; sampleRate: number }
+  | { type: 'visuals'; settings: VisualSettings }
   /** The LED that is lit in the row of the operator window. */
   | { type: 'dot'; index: number }
   | { type: 'cue'; visual: StageVisual }
@@ -40,19 +23,15 @@ export interface OutputStats extends FrameStats {
   canvas: string;
   hudVisible: boolean;
   visibleTitle: string | null;
-  /** MilkDrop motion mode, or null while a native scene shows. */
-  motion: string | null;
-  /** Share of the MilkDrop picture that is not black, 0..1; null while a native scene shows. */
-  lit: number | null;
-  /** 'frame' messages that arrived per second, and how many of them carried PCM. */
+  /** Feature frames received per second. */
   messagesPerSecond: number;
-  pcmPerSecond: number;
+  lit: number;
+  fpsCap: VisualSettings['fpsCap'];
 }
 
 /** Output window to operator window. */
 export type LinkReply =
-  /** Only on a change of picture, PCM demand or transition state. */
-  | { type: 'rendering'; id: VisualId; pcm: boolean; transitioning: boolean }
+  | { type: 'rendering'; id: VisualId; transitioning: boolean }
   | { type: 'visual-failed'; id: VisualId }
   | { type: 'key'; key: ShowKey; shift: boolean }
   | { type: 'stats'; request: number; stats: OutputStats };

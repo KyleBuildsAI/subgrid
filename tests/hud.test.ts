@@ -57,21 +57,21 @@ describe('the LED row', () => {
     const lit = () => row?.children.flatMap((dot, index) => (dot.classes.has('is-on') ? [index] : []));
     hud.setVisual('scene:chrome');
     expect(lit()).toEqual([0]);
-    const seen = ['lib:a', 'scene:grid', 'builtin:ink-storm', 'lib:b'].map((id) => {
+    const seen = ['scene:turbojet', 'scene:grid', 'scene:lightspeed', 'scene:stardust'].map((id) => {
       hud.setVisual(id);
       return lit();
     });
     expect(seen).toEqual([[1], [2], [3], [4]]);
-    hud.setVisual('lib:b');
+    hud.setVisual('scene:stardust');
     expect(lit()).toEqual([4]);
-    hud.setVisual('builtin:ink-storm', null, -1);
+    hud.setVisual('scene:lightspeed', null, -1);
     expect(lit()).toEqual([3]);
-    for (let i = 0; i < 4; i++) hud.setVisual('lib:' + i, null, -1);
+    for (let i = 0; i < 4; i++) hud.setVisual('scene:test-' + i, null, -1);
     expect(lit()).toEqual([8]);
-    hud.setVisual('lib:again');
+    hud.setVisual('scene:waterfall');
     expect(lit()).toEqual([0]);
     const follower = new Hud({ chip: false });
-    hud.setVisual('lib:next');
+    hud.setVisual('scene:daybreak');
     follower.lightDot(hud.litDot);
     const other = (follower.el as unknown as Part).find('scene-dots');
     expect(other?.children.flatMap((dot, index) => (dot.classes.has('is-on') ? [index] : []))).toEqual(lit());

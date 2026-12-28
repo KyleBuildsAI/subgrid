@@ -102,7 +102,8 @@ registerProcessor('sound-recorder', class extends AudioWorkletProcessor {
     const frames = outputs[0][0].length;
     if (!this.used) this.start = currentFrame;
     if (currentFrame !== this.start + this.used || this.used + frames > this.left.length) {
-      throw new Error('Interrupted recorder block at ' + currentFrame);
+      this.port.postMessage({ error: 'Interrupted recorder block at ' + currentFrame + ' expected ' + (this.start + this.used) });
+      return false;
     }
     if (left) this.left.set(left, this.used);
     if (right) this.right.set(right, this.used);
@@ -136,7 +137,8 @@ async function recorder(audio: AudioEngine) {
   let end = 0;
   let error = '';
   node.onprocessorerror = () => { error = 'Recorder processor stopped'; };
-  node.port.onmessage = ({ data }: MessageEvent<Block>) => {
+  node.port.onmessage = ({ data }: MessageEvent<Block | { error: string }>) => {
+    if ('error' in data) { error = data.error; return; }
     if (end && end !== data.start) error = `Missing frames at ${end}, received ${data.start}`;
     end = data.start + data.channels[0].length;
     blocks.push(data);
@@ -675,6 +677,60 @@ const scratch = measure(0.72, async ({ decks }, render, rate) => {
   };
 });
 
+/** Real ring distances, rounded pointer coordinates, and coalesced reports delivered at 60 Hz.
+ * A slower or faster needle should simply transpose the recorded tone. No other signal is expected. */
+const slowWheel = measure(2.18, async ({ decks }, render, rate) => {
+  const tone = 440;
+  const speed = 0.2;
+  const radius = 70;
+  const secondsPerRadian = 1.8 / (2 * Math.PI);
+  const stops: Stop[] = [[0, () => {
+    decks.a.load(track(rate, 3, [tone], 'left'), null, 1);
+    decks.a.scratchStart();
+  }]];
+  let angle = 0;
+  let stamp = 0;
+  for (let batch = 1; batch <= 120; batch++) {
+    stops.push([batch / 60, () => {
+      for (let ms = Math.floor((batch - 1) * 1000 / 60) + 1; ms <= Math.floor(batch * 1000 / 60); ms++) {
+        const turn = Math.min(ms, 2000 - ms) * speed / 1000 / secondsPerRadian;
+        const next = Math.atan2(Math.round(radius * Math.sin(turn)), Math.round(radius * Math.cos(turn)));
+        if (next === angle) continue;
+        decks.a.scratchBy((next - angle) * secondsPerRadian, (ms - stamp) / 1000);
+        angle = next;
+        stamp = ms;
+      }
+    }]);
+  }
+  stops.push([2.14, () => decks.a.scratchEnd()]);
+  const { direct } = await render(stops);
+  const bands = [0, 1].map(start => {
+    const samples = direct[0].subarray(Math.round((start + 0.2) * rate), Math.round((start + 0.96) * rate));
+    const target = tone * speed;
+    let last = -1;
+    let error = 0;
+    let cycles = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i - 1] >= 0 || samples[i] < 0) continue;
+      const crossing = i - samples[i] / (samples[i] - samples[i - 1]);
+      if (last >= 0) {
+        error += (rate / (crossing - last) / target - 1) ** 2;
+        cycles++;
+      }
+      last = crossing;
+    }
+    return { pitch: pitch(samples, rate), variation: Math.sqrt(error / cycles), level: rms(samples) };
+  });
+  const right = rms(direct[1]);
+  const rest = rms(direct[0].subarray(Math.floor(2.12 * rate)));
+  return {
+    pass: right === 0 && rest === 0 && bands.every(band => band.level > 0.01 &&
+      Math.abs(band.pitch - tone * speed) < 2 && band.variation < 0.1),
+    measurements: bands.map(band => fixed(band.pitch) + ' Hz, speed RMS error ' + fixed(band.variation * 100) + '%').join(' / ') +
+      ', right=' + fixed(right) + ' stopped=' + fixed(rest),
+  };
+});
+
 // Only --live uses the device clock. A missed deadline here says nothing about offline sound.
 async function live(name: 'cpu' | 'dispose'): Promise<Result> {
   const audio = new AudioEngine();
@@ -683,12 +739,19 @@ async function live(name: 'cpu' | 'dispose'): Promise<Result> {
   const rate = context.sampleRate;
   const errors: string[] = [];
   try {
+    await audio.outputReady;
     const running = await Promise.race([context.resume().then(() => true), wait(2000).then(() => false)]);
     if (!running) throw new ComputerBusy('audio device did not start in 2 s');
+    // A newly opened Windows endpoint can change its block clock while negotiating
+    // the device. Settle before attaching any source, then assert continuity for
+    // every frame from the first test note through the end of the recording.
+    await wait(350);
     const tap = await recorder(audio);
     const graph = watchGraph(context, audio.djInput);
     try {
       const engine = await createDjEngine(audio);
+      // DjMode assigns the selected deck's clock. The bare worklet has no queue or selected deck.
+      audio.setStandIn(engine.decks.a.state);
       engine.onError = message => errors.push(message);
       const timer = setInterval(() => engine.update(), 10);
       const { mixer, decks: { a: first, b: second } } = engine;
@@ -723,7 +786,7 @@ async function live(name: 'cpu' | 'dispose'): Promise<Result> {
         const active = [first, second].every(deck => deck.state.playing && deck.state.keyLock && deck.state.tempo !== 0);
         return {
           pass: active && samples.every(channel => rms(channel) > 0.005) && (events === undefined || events === 0) && !gaps,
-          measurements: `5 s frames=${samples[0].length} device underruns=${events ?? 'unavailable'} silent gaps=${gaps} peak=${fixed(peak(samples))}`,
+          measurements: `5 s active=${active} rms=${samples.map(channel => fixed(rms(channel))).join(',')} frames=${samples[0].length} device underruns=${events ?? 'unavailable'} silent gaps=${gaps} peak=${fixed(peak(samples))}`,
         };
       }
 
@@ -772,7 +835,7 @@ async function live(name: 'cpu' | 'dispose'): Promise<Result> {
 }
 
 const sound = {
-  load, playback, sync, keyLock, loop, eq, blend, echoTail, autoGain, effects, crossfader, scratch,
+  load, playback, sync, keyLock, loop, eq, blend, echoTail, autoGain, effects, crossfader, scratch, slowWheel,
   cpu: () => live('cpu'), dispose: () => live('dispose'),
 };
 

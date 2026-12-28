@@ -57,6 +57,8 @@ export class GridScene implements VizScene {
   private readonly history: Float32Array[] = [];
   private head = 0;
   private elapsed = 0;
+  private readonly bins = new Float32Array(SPEC);
+  private readonly sum = new Float32Array(SPEC);
   /** Landscape height the rows were last built with; 0 until the first build. */
   private builtHeight = 0;
   private readonly horizonColor: Uniform<THREE.Color>;
@@ -108,14 +110,24 @@ export class GridScene implements VizScene {
     this.horizonOpacity = opacity as unknown as Uniform<number>;
   }
 
-  update(f: VizFrame, _t: number, colors: SceneColors, fade: number): void {
+  update(f: VizFrame, t: number, colors: SceneColors, fade: number): void {
     const interval = f.bpm > 0 ? 60 / f.bpm / 4 : 0.085;
-    this.elapsed += f.dt * (f.playing ? 1 : 0.35);
+    // Sample each sixteenth over its actual duration. A single frame at its end aliases
+    // a snare or a rapidly moving peak into a different ridge at different refresh rates.
+    let remaining = Math.min(t, f.dt) * (f.playing ? 1 : 0.35);
     let arrived = false;
-    while (this.elapsed >= interval) {
-      this.elapsed -= interval;
+    snapshotSpectrum(f.spectrum, this.bins, 0.85);
+    while (remaining > 0) {
+      const dt = Math.max(0, Math.min(remaining, interval - this.elapsed));
+      for (let i = 0; i < SPEC; i++) this.sum[i] += this.bins[i] * dt;
+      this.elapsed += dt;
+      remaining -= dt;
+      if (this.elapsed < interval - 1e-9) break;
       this.head = (this.head + 1) % ROWS;
-      snapshotSpectrum(f.spectrum, this.history[this.head], 0.85);
+      const row = this.history[this.head];
+      for (let i = 0; i < SPEC; i++) row[i] = this.sum[i] / this.elapsed;
+      this.sum.fill(0);
+      this.elapsed = 0;
       arrived = true;
     }
     const frac = this.elapsed / interval;

@@ -3,63 +3,42 @@ import { Director } from '../src/app/director';
 import { Show } from '../src/app/show';
 import { CUT } from '../src/app/visual';
 import { VisualList } from '../src/app/visual-list';
-import { loadVisual, restoreVisual } from '../src/app/visual-loader';
-import { BUILTIN_PRESETS } from '../src/milk/builtin';
+import { loadVisual } from '../src/app/visual-loader';
 import { NATIVE_SCENES } from '../src/viz/scene-info';
 
 function setup() {
-  const entries = BUILTIN_PRESETS.map((item) => item.entry);
-  const library = {
-    entries, isFailed: () => false, markFailed: (id: string, message: string) => ({ id, message }), clearFailure: vi.fn(),
-    load: vi.fn(async (id: string) => ({ id, name: 'Preset', body: BUILTIN_PRESETS[0], textures: [] })),
-  };
-  const list = new VisualList(library);
+  const list = new VisualList();
   const stage = { cue: vi.fn(async () => null), show: vi.fn(async () => true) };
-  let selected = false;
   const show = new Show({
     stage, list, director: new Director(() => 0), random: () => 0,
-    load: (id) => loadVisual(id, list, library),
-    onTarget: (value) => { selected = !!value; },
+    load: (id) => loadVisual(id, list),
   });
-  let finish!: () => void;
-  const ready = new Promise<void>((resolve) => { finish = resolve; });
-  const restore = (id: string) => restoreVisual(id, ready, () => selected, (saved) => show.start(saved));
-  return { library, list, stage, show, finish, restore };
+  return { list, stage, show };
 }
 
 describe('startup selection', () => {
-  it('loads native slots and built-ins without waiting for a folder, and rejects unknown ids', async () => {
-    const { list, library, restore, stage } = setup();
+  it('resolves every stable id to the corresponding renderer slot and rejects unknown ids', async () => {
+    const { list } = setup();
     for (const [scene, info] of NATIVE_SCENES.entries()) {
       const id = 'scene:' + info.slug;
-      expect(await loadVisual(id, list, library)).toEqual({ id, name: info.name, kind: 'scene', scene });
+      expect(await loadVisual(id, list)).toEqual({ id, name: info.name, kind: 'scene', scene });
     }
-    expect(library.load).not.toHaveBeenCalled();
-    await expect(loadVisual('lib:missing', list, library)).rejects.toThrow(/no longer/);
-    const id = library.entries[0].id;
-    await restore(id);
-    await Promise.resolve();
-    expect(stage.show).toHaveBeenCalledWith(expect.objectContaining({ id, kind: 'preset' }), CUT);
+    await expect(loadVisual('scene:missing', list)).rejects.toThrow(/no longer/);
   });
 
-  it.each([true, false])('waits for the folder scan before resolving a saved id (present %s)', async (present) => {
-    const { list, library, stage, restore, finish } = setup();
-    const saved = 'lib:slow';
-    const restored = restore(saved);
-    expect(stage.show).not.toHaveBeenCalled();
-    if (present) library.entries = [...library.entries, { id: saved, name: 'Preset', group: '' }];
-    finish();
-    await restored;
+  it.each(['scene:lightspeed', 'scene:magnetic', 'scene:city', 'lib:obsolete'])('starts directly on %s with fallback', async (id) => {
+    const { stage, show } = setup();
+    show.start(id);
     await Promise.resolve();
-    expect(stage.show).toHaveBeenCalledWith(expect.objectContaining({ id: present ? saved : list.entries[0].id }), CUT);
+    expect(stage.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: id === 'lib:obsolete' ? 'scene:magnetic' : id, kind: 'scene',
+    }), CUT);
   });
 
-  it('leaves a newer manual choice alone when the scan finishes', async () => {
-    const { stage, show, restore, finish } = setup();
-    const restored = restore('lib:slow');
+  it('lets a newer manual choice take precedence over restoring a selection', async () => {
+    const { stage, show } = setup();
+    show.start('scene:lightspeed');
     show.pick('scene:orbit');
-    finish();
-    await restored;
     await Promise.resolve();
     expect(stage.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'scene:orbit' }), expect.objectContaining({ style: 'zoom' }));
   });

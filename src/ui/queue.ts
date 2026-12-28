@@ -213,6 +213,7 @@ class TrackView {
   readonly el = h('div', null, this.number, this.text, this.side);
   private controls?: RatingControls;
   private loads?: HTMLElement;
+  private previous?: QueueRow;
 
   constructor(private readonly id: number, private readonly handlers: QueueHandlers) {
     // Keep clicks visible to the menus' outside-click listener, even when the pencil swaps in the field.
@@ -227,10 +228,10 @@ class TrackView {
       event.dataTransfer.effectAllowed = 'copy';
     });
     this.el.addEventListener('click', (event) => {
-      if (!onControl(event)) handlers.onSelect(id);
-    });
-    this.el.addEventListener('dblclick', (event) => {
-      if (!onControl(event)) handlers.onPlay(id);
+      // The second click must not restart playback or confirm a live deck replacement.
+      if (event.detail > 1 || onControl(event)) return;
+      if (event.shiftKey) handlers.onSelect(id);
+      else handlers.onPlay(id);
     });
     this.el.addEventListener('auxclick', (event) => {
       if (event.button === 1 && !onControl(event)) handlers.onRemove(id);
@@ -253,7 +254,11 @@ class TrackView {
         const letter = deck.toUpperCase();
         const label = 'Load on deck ' + letter;
         const button = h('button', { type: 'button', class: 'track-load', 'data-deck': deck, title: label, 'aria-label': label }, letter);
-        button.addEventListener('click', () => this.handlers.onLoad?.(deck, this.id));
+        button.addEventListener('click', (event) => {
+          // A double-click is a single request, never a live-deck confirmation.
+          if (event.detail > 1) return;
+          this.handlers.onLoad?.(deck, this.id);
+        });
         this.loads.append(button);
       }
       this.el.append(this.loads);
@@ -269,13 +274,24 @@ class TrackView {
 
   update(row: QueueRow, index: number, active: boolean, selected: boolean, loaded?: LoadedTracks): void {
     this.updateLoads(loaded);
-    this.el.className = `track${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${row.error ? ' is-error' : ''}`;
-    this.el.title = row.error ?? `${row.title}${row.artist ? ` - ${row.artist}` : ''}\n${loaded ? 'Double-click to load the other deck' : 'Double-click to play'}`;
-    this.number.textContent = trackNumber(index + 1);
-    this.text.replaceChildren(h('div', { class: 'track-title' }, row.title));
-    const detail = row.error ?? row.artist;
-    if (detail) this.text.append(h('div', { class: 'track-artist' }, detail));
-    this.side.replaceChildren(row.duration ? formatTime(row.duration) : '--:--', h('b', null, row.bpm ? `${row.bpm.toFixed(row.bpm % 1 ? 1 : 0)} BPM` : ''));
+    const classes = `track${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${row.error ? ' is-error' : ''}`;
+    if (this.el.className !== classes) this.el.className = classes;
+    const hint = loaded ? 'Click to load the other deck' : 'Click to play';
+    const title = row.error ?? `${row.title}${row.artist ? ` - ${row.artist}` : ''}\n${hint} · Shift-click to select`;
+    if (this.el.title !== title) this.el.title = title;
+    const number = trackNumber(index + 1);
+    if (this.number.textContent !== number) this.number.textContent = number;
+    // Keep the actual click targets and expensive text layout for unchanged rows.
+    const last = this.previous;
+    if (!last || row.title !== last.title || row.artist !== last.artist || row.error !== last.error) {
+      this.text.replaceChildren(h('div', { class: 'track-title' }, row.title));
+      const detail = row.error ?? row.artist;
+      if (detail) this.text.append(h('div', { class: 'track-artist' }, detail));
+    }
+    if (!last || row.duration !== last.duration || row.bpm !== last.bpm) {
+      this.side.replaceChildren(row.duration ? formatTime(row.duration) : '--:--', h('b', null, row.bpm ? `${row.bpm.toFixed(row.bpm % 1 ? 1 : 0)} BPM` : ''));
+    }
+    this.previous = row;
     if (row.rating) this.updateRating(row.rating, active);
     else if (this.controls) {
       this.controls.el.remove();

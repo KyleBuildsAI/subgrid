@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { devicePixelSize, FrameCap, LIT_LEVEL, litShare, cueLook, ease, flashAt, idleDeck, motionBetween, progressAt, selection, slamAmount, StageTicket, WarmClock } from '../src/app/stage-logic';
+import { devicePixelSize, FrameCap, LIT_LEVEL, litShare, cueLook, ease, flashAt, motionBetween, progressAt, selection, slamAmount, StageTicket } from '../src/app/stage-logic';
 import { CUT, TRANSITION_STYLES, type Transition } from '../src/app/visual';
 import { transitionShader } from '../src/app/transition-shaders';
-import { MAX_TAP_DELAY_SECONDS, tapDelaySeconds, type TapTiming } from '../src/milk/pcm-tap';
+import { MAX_TAP_DELAY_SECONDS, tapDelaySeconds, type TapTiming } from '../src/audio/tap-delay';
 
 /** Animation-frame timestamps of a display in milliseconds, with the jitter real timestamps have. */
 function frameTimes(hz: number, seconds: number, jitterMs = 0): number[] {
@@ -83,16 +83,6 @@ describe('FrameCap', () => {
 });
 
 describe('stage requests', () => {
-  it('leaves the visible slot alone and delays allocation of the second deck', () => {
-    expect(idleDeck(undefined)).toBe(0);
-    expect(idleDeck(0)).toBe(1);
-    expect(idleDeck(1)).toBe(0);
-    expect(idleDeck(undefined, 0)).toBe(1);
-    expect(idleDeck(undefined, 1)).toBe(0);
-    expect(idleDeck(1, 0)).toBe(0);
-    expect(idleDeck(0, 1)).toBe(1);
-  });
-
   it('settles a cancelled ticket once even when compilation finishes late', async () => {
     const ticket = new StageTicket<true>();
     ticket.resolve(false);
@@ -151,33 +141,7 @@ describe('transition time', () => {
   });
 });
 
-describe('hidden deck', () => {
-  it.each([60, 144, 240])('runs at 60 Hz behind a %i Hz display, then stops', (hz) => {
-    const clock = new WarmClock();
-    let frames = 0;
-    let quick = 0;
-    const samples: number[] = [];
-    for (const now of frameTimes(hz, 4)) {
-      if (!clock.due(now)) continue;
-      frames++;
-      clock.advance(now);
-      if (!quick && clock.quick) quick = now;
-      if (clock.sample()) samples.push(now);
-    }
-    expect(frames).toBe(151);
-    expect(quick).toBe(1250);
-    expect(samples).toEqual([2000, 2250, 2500, 2750, 3000, 3250, 3500]);
-    expect(clock.done).toBe(true);
-  });
-
-  it('does not count a stall as a quarter second of simulation', () => {
-    const clock = new WarmClock();
-    clock.advance(0);
-    clock.advance(5000);
-    expect(clock.quick).toBe(false);
-    expect(clock.sample()).toBe(false);
-  });
-
+describe('stage sample', () => {
   it('ignores alpha and scores only persistent white, including between kicks', () => {
     const dark = Uint8Array.of(0, 0, 0, 0, 255, 255, 255, 0);
     const light = Uint8Array.of(255, 255, 255, 255, 255, 255, 255, 255);
@@ -245,7 +209,7 @@ describe('tapDelaySeconds', () => {
     expect(tapDelaySeconds(timing)).toBeCloseTo(0.056, 6);
   });
 
-  it('is shortened by the latency of the engine, which differs per motion mode', () => {
+  it('is shortened by the latency of the engine, when there is additional latency', () => {
     expect(tapDelaySeconds({ ...timing, engineLatency: 1 / 60 })).toBeCloseTo(0.056 - 1 / 60, 6);
   });
 

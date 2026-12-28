@@ -87,17 +87,46 @@ async function filters(driver: Driver) {
   await driver.visible(selected);
   assert.equal(await driver.text(selected), 'All');
   const result: string[] = [];
-  for (const mode of ['3D scenes', 'MilkDrop', 'All']) {
+  for (const mode of ['Fast', 'Calm', 'All']) {
     await driver.click(button, '^' + mode + '$');
     await until(mode, () => driver.text(selected), (text) => text === mode);
     const cue = await until('warm ' + mode, () => driver.text('.next-name:not(.is-dim)'), (text) => {
-      const scene = NATIVE_SCENES.some((entry) => entry.name === text);
-      return !!text && (mode === 'All' || (mode === '3D scenes') === scene);
+      const scene = NATIVE_SCENES.find((entry) => entry.name === text);
+      return !!scene && (mode === 'All' || (mode === 'Fast' ? scene.energy >= 0.78 : scene.energy <= 0.45));
     }, 12000);
     result.push(mode + ' ' + cue);
   }
   await driver.click('.topbar button', '^VISUALS$');
   return 'AUTO on, All by default, ready cues ' + result.join(', ');
+}
+
+async function catalogue(driver: Driver) {
+  const time = await driver.time(normalClock);
+  const scenes = NATIVE_SCENES.length;
+  driver.key('p');
+  await driver.visible('.pp-input');
+  assert.equal(Number(await driver.text('.pp-totals b')), scenes);
+  for (const [filter, count] of [
+    ['Fast', NATIVE_SCENES.filter(scene => scene.energy >= 0.78).length],
+    ['Calm', NATIVE_SCENES.filter(scene => scene.energy <= 0.45).length],
+    ['All', scenes],
+  ] as const) {
+    await driver.click('.pp-chip', '^' + filter);
+    await until(filter + ' results', () => driver.text('.pp-count'), text => Number.parseInt(text) === count);
+  }
+  await driver.capture('scenes');
+  // Every individual digit is a valid result, but must not filter out the longer number.
+  await driver.click('.pp-input');
+  for (const digit of String(scenes)) driver.key(digit);
+  const expected = NATIVE_SCENES[scenes - 1].name;
+  await until('last result', () => driver.text('.pp-count'), text => Number.parseInt(text) === 1);
+  driver.key('Enter');
+  await driver.visible('.pp-input', false);
+  await until('last scene', () => driver.text(name), text => text === expected, 12000);
+  assert.equal(await driver.time(normalClock), time);
+  driver.key('1');
+  await until('first scene', () => driver.text(name), text => text === NATIVE_SCENES[0].name, 12000);
+  return 'Fast, Calm and All, selected ' + scenes + ' ' + expected + ', back to scene 1, transport unchanged';
 }
 
 async function cleanOutput(driver: Driver) {
@@ -192,5 +221,6 @@ export async function shortcuts(driver: Driver) {
   await driver.step('Output arrows', () => cleanOutput(driver));
   driver.key('a');
   await driver.visible('button[title^="Change visuals with the music"][aria-pressed="false"]');
+  await driver.step('3D scene browser', () => catalogue(driver));
   await driver.step('Leading DJ arrows', () => djKeys(driver));
 }

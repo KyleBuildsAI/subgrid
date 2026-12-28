@@ -9,23 +9,24 @@ function key(key: string, timeStamp = 0, repeat = false, target: object | null =
 }
 
 describe('the shared show shortcuts', () => {
-  it('cycles all scenes with the brackets and reaches eight by number, including the last MilkDrop preset', () => {
-    const preset = 'lib:last';
-    const ids = [...NATIVE_SCENES.map((scene) => 'scene:' + scene.slug), preset];
+  it('cycles every scene by bracket and reaches the first nine directly', () => {
+    const ids = NATIVE_SCENES.map((scene) => 'scene:' + scene.slug);
     expect(SCENE_COUNT).toBe(ids.length);
     for (const [index, id] of ids.entries()) {
       expect(sceneSlot(id)).toBe(index);
-      if (index < 8) expect(sceneShortcut(String(index + 1), preset, preset)).toBe(id);
-      expect(sceneShortcut(']', id, preset)).toBe(ids[(index + 1) % ids.length]);
-      expect(sceneShortcut('[', id, preset)).toBe(ids[(index + ids.length - 1) % ids.length]);
+      if (index < 9) expect(sceneShortcut(String(index + 1), ids[13])).toBe(id);
+      expect(sceneShortcut(']', id)).toBe(ids[(index + 1) % ids.length]);
+      expect(sceneShortcut('[', id)).toBe(ids[(index + ids.length - 1) % ids.length]);
     }
-    expect(sceneSlot('builtin:ink-storm')).toBe(NATIVE_SCENES.length);
-    expect(sceneShortcut('9', ids[0], preset)).toBe(preset);
-    expect(sceneShortcut('0', preset, preset)).toBeNull();
+    expect(sceneSlot('missing')).toBe(0);
+    expect(sceneShortcut('9', ids[0])).toBe('scene:city');
+    expect(sceneShortcut('0', ids[1])).toBeNull();
     const broken = (id: string) => id === ids[1] || id === ids[2];
-    expect(sceneShortcut(']', ids[0], preset, broken)).toBe(ids[3]);
-    expect(sceneShortcut('[', ids[3], preset, broken)).toBe(ids[0]);
-    expect(sceneShortcut('ArrowLeft', preset, preset)).toBeNull();
+    expect(sceneShortcut(']', ids[0], broken)).toBe(ids[3]);
+    expect(sceneShortcut('[', ids[3], broken)).toBe(ids[0]);
+    expect(sceneShortcut(']', ids[0], () => true)).toBeNull();
+    expect(sceneShortcut('2', ids[0], broken)).toBe(ids[1]);
+    expect(sceneShortcut('ArrowLeft', ids[1])).toBeNull();
   });
 
   it('gives buttons, knobs and empty searches the same arrows as the stage', () => {

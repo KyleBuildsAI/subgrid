@@ -117,6 +117,50 @@ describe('track preparation', () => {
     expect(await loader.regular(track, current)).toEqual(sample);
   });
 
+  it('retries an interrupted waveform once for the selected song without resurrecting an old request', async () => {
+    const { loader, track, platform } = setup();
+    const timeout = new DOMException('Track analysis timed out.', 'AbortError');
+    vi.mocked(analyseInWorker).mockRejectedValueOnce(timeout);
+    expect(await loader.regular(track, current)).toBe(sample);
+    expect(analyseInWorker).toHaveBeenCalledTimes(2);
+    expect(platform.readBytes).toHaveBeenCalledTimes(2);
+    const next = setup();
+    let active = true;
+    vi.mocked(analyseInWorker).mockImplementationOnce(async () => { active = false; throw timeout; });
+    await expect(next.loader.regular(track, () => active)).resolves.toBeUndefined();
+    expect(next.platform.readBytes).toHaveBeenCalledOnce();
+    const last = setup();
+    vi.mocked(analyseInWorker).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout);
+    await expect(last.loader.regular(track, current)).rejects.toThrow('timed out');
+    expect(last.platform.readBytes).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers interrupted DJ analysis without decoding the playback buffer twice', async () => {
+    const { loader, track, ctx } = setup();
+    vi.mocked(analyseInWorker).mockRejectedValueOnce(new DOMException('Worker stopped.', 'AbortError'));
+    const result = await loader.prepare(track, ctx, current);
+    expect(await result!.ready).toBe(sample);
+    expect(ctx.decodeAudioData).toHaveBeenCalledOnce();
+    expect(analyseInWorker).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps returned audio playable and retries a previously failed waveform on the next load', async () => {
+    vi.useFakeTimers();
+    const { loader, track, ctx } = setup();
+    vi.mocked(analyseInWorker).mockRejectedValueOnce(new Error('No waveform.'));
+    const played = (await loader.prepare(track, ctx, current))!;
+    expect(await played.ready).toBeNull();
+    const buffer = { length: 2, duration: 2 / 48000, sampleRate: 48000, numberOfChannels: 1,
+      getChannelData: () => new Float32Array(2) };
+    loader.preload(track, ctx);
+    played.recycle!(buffer);
+    const replay = (await loader.prepare(track, ctx, current))!;
+    expect(replay.buffer).toBe(buffer);
+    expect(await replay.ready).toBe(sample);
+    expect(ctx.decodeAudioData).toHaveBeenCalledOnce();
+    expect(analyseInWorker).toHaveBeenCalledTimes(2);
+  });
+
   it('reuses regular analysis on a DJ deck and remeasures gain at a new output rate', async () => {
     const { loader, track, ctx, make } = setup();
     await loader.regular(track, current);
@@ -150,6 +194,36 @@ describe('track preparation', () => {
     expect(songGain).toHaveBeenCalledOnce();
   });
 
+  it('gets the next deck ready even while the previous waveform is stalled', async () => {
+    vi.useFakeTimers();
+    const { track, loader, ctx, platform } = setup();
+    const queue: Track[] = Array.from({ length: 4 }, (_, id) => ({
+      ...track, id, duration: 12.8, source: { kind: 'path', path: id + '.wav' },
+    }));
+    vi.mocked(platform.trackVersion!).mockImplementation(async source => ({
+      key: source.kind === 'path' ? source.path : 'other', size: 3_386_924,
+    }));
+    let finish!: (result: typeof sample) => void;
+    vi.mocked(analyseInWorker).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    loader.preload(queue, ctx);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(4);
+    const prepared = await loader.prepare(queue[3], ctx, current);
+    expect(prepared?.buffer.sampleRate).toBe(48000);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(4);
+    finish(sample);
+    expect(await prepared?.ready).toEqual(sample);
+  });
+
+  it('does not wait on waveform storage to warm player audio', async () => {
+    vi.useFakeTimers();
+    const { track, loader, store } = setup();
+    vi.mocked(store.read).mockReturnValue(new Promise(() => {}));
+    loader.preload(track);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await loader.takeBlob(track)).toBeInstanceOf(Blob);
+  });
+
   it('keeps all 54 short clips ready for random selections without rereading or decoding them', async () => {
     vi.useFakeTimers();
     const { track, platform, loader, ctx, engine } = setup();
@@ -177,6 +251,86 @@ describe('track preparation', () => {
     expect(ctx.decodeAudioData).toHaveBeenCalledTimes(54);
     await loader.prepare(queue[40], ctx, current);
     expect(ctx.decodeAudioData).toHaveBeenCalledTimes(55);
+  });
+
+  it('reuses a returned deck without another read, checks the version, and never reuses live channels', async () => {
+    vi.useFakeTimers();
+    const { loader, track, ctx, platform, edit } = setup();
+    const played = (await loader.prepare(track, ctx, current))!;
+    expect(played.recycle).toBeTypeOf('function');
+    const channel = new Float32Array([0.37, -0.12]);
+    const returned = { length: 2, duration: 2 / 48000, sampleRate: 48000, numberOfChannels: 1, getChannelData: () => channel };
+    // The same song can be playing on the other deck, so it must be decoded separately.
+    await loader.prepare(track, ctx, current);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(2);
+    loader.preload([track], ctx);
+    played.recycle!(returned);
+    const replay = (await loader.prepare(track, ctx, current))!;
+    expect(platform.readBytes).toHaveBeenCalledTimes(2);
+    expect(replay.buffer.getChannelData(0)).toBe(channel);
+    expect(replay.gain).toBe(played.gain);
+    loader.preload([track], ctx);
+    replay.recycle!(returned);
+    edit();
+    const fresh = await loader.prepare(track, ctx, current);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(3);
+    expect(fresh?.buffer).not.toBe(returned);
+  });
+
+  it('drops returned samples for removed rows, mode changes, cancellation and another device', async () => {
+    vi.useFakeTimers();
+    for (const reason of ['removed', 'mode', 'cancel', 'device']) {
+      const { loader, track, ctx } = setup();
+      const played = (await loader.prepare(track, ctx, current))!;
+      loader.preload(reason === 'removed' ? [] : [track], reason === 'mode' ? undefined : ctx);
+      if (reason === 'cancel') loader.cancelPreload();
+      played.recycle!({ length: 2, duration: 2 / 48000, sampleRate: reason === 'device' ? 44100 : 48000,
+        numberOfChannels: 2, getChannelData: () => new Float32Array(2) });
+      await loader.prepare(track, ctx, current);
+      expect(ctx.decodeAudioData, reason).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('keeps the next song ahead of returned tracks within the same 320 MiB budget', async () => {
+    vi.useFakeTimers();
+    const { loader, track, ctx } = setup();
+    const queue = Array.from({ length: 6 }, (_, i): Track => ({
+      ...track, duration: 260, id: i, source: { kind: 'path', path: 'large' + i + '.wav' },
+    }));
+    const length = 260 * 48000;
+    const channels = { length, duration: 260, numberOfChannels: 2, sampleRate: 48000, getChannelData: () => new Float32Array(8) };
+    const orders = [];
+    for (const t of queue.slice(1)) orders.push((await loader.prepare(t, ctx, current))!);
+    loader.preload(queue, ctx);
+    for (const item of orders) item.recycle!(channels);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(6);
+    const next = await loader.prepare(queue[0], ctx, current);
+    expect(next?.buffer).not.toBe(channels);
+    expect((await loader.prepare(queue[5], ctx, current))?.buffer).toBe(channels);
+    expect((await loader.prepare(queue[4], ctx, current))?.buffer).toBe(channels);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(6);
+    await loader.prepare(queue[3], ctx, current);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(7);
+  });
+
+  it('trims preloads by decoded channel count even if the metadata underestimated the space', async () => {
+    vi.useFakeTimers();
+    const { loader, ctx, track } = setup();
+    const queue = [0, 1, 2].map((id): Track => ({
+      ...track, id, duration: id === 0 ? 150 : 300, source: { kind: 'path', path: id + '.wav' },
+    }));
+    const buffer = (seconds: number, channels: number) => ({ length: seconds * 48000, duration: seconds,
+      sampleRate: 48000, numberOfChannels: channels, getChannelData: () => new Float32Array(8) } as unknown as AudioBuffer);
+    vi.mocked(ctx.decodeAudioData).mockResolvedValueOnce(buffer(300, 2)).mockResolvedValueOnce(buffer(300, 2))
+      .mockResolvedValueOnce(buffer(150, 4));
+    loader.preload(queue.slice(1), ctx);
+    await vi.advanceTimersByTimeAsync(500);
+    loader.preload(queue, ctx);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(3);
+    await loader.prepare(queue[2], ctx, current);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(4);
   });
 
   it('evicts lower priority buffers to fit the DJ memory budget and drops removed rows', async () => {

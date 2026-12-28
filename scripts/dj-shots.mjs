@@ -34,10 +34,13 @@ async function prepare(state, theme, detail, width, shade) {
   }
   const busy = lab.deck.el.querySelector(".dj-deck[data-deck='b']").getAttribute('aria-busy');
   if ((busy === 'true') !== (state === 'loading')) throw new Error('Wrong loading state');
-  const dark = state === 'end-dark';
-  for (const light of [lab.deck.el.querySelector('.dj-wheel'), lab.waves.el.querySelector('.dj-wave-overview')]) {
-    if (light.classList.contains('is-dark') !== dark) throw new Error('Wrong warning phase');
-  }
+  const warning = lab.deck.el.querySelector('.dj-warning');
+  if (!!warning.offsetWidth !== (state === 'end-dark')) throw new Error('Wrong corner warning phase');
+  if (getComputedStyle(lab.deck.el.querySelector('.dj-light-pipe')).opacity === '0' && state === 'end-dark')
+    throw new Error('The ring went dark during the warning');
+  if (lab.waves.el.querySelector('.is-dark')) throw new Error('The waveform blinked');
+  const colour = lab.deck.el.querySelector('.dj-color select');
+  if (!colour.offsetWidth || colour.options.length !== 6) throw new Error('Missing mixer Color FX');
   if (!!lab.deck.settingsPanel.offsetWidth !== (state === 'settings')) throw new Error('Wrong settings state');
   if (!!lab.deck.el.querySelector('.dj-level .round').offsetWidth !== ['phones', 'settings'].includes(state)) throw new Error('Wrong cue state');
   if (lab.engine.decks.a.state.scratching !== (state === 'scratch')) throw new Error('Wrong scratch state');

@@ -10,7 +10,7 @@ import '../styles/app.css';
 import '../styles/controls.css';
 import { version } from '../../package.json';
 import { buildOperatorDom, type OperatorRefs } from '../app/operator-dom';
-import { DEFAULT_VISUAL_SETTINGS, type MilkLibraryStatus, type MilkPresetFailure, type VisualSettings } from '../milk/milk-types';
+import { DEFAULT_VISUAL_SETTINGS, type SceneFailure, type VisualSettings } from '../app/visual';
 import { DEFAULT_SHOW_SETTINGS, type ShowSettings, type VisualEntry } from '../app/visual';
 import { NATIVE_SCENES } from '../viz/scene-info';
 import { ShowKeys, keepsArrow } from '../app/visual-keys';
@@ -38,9 +38,6 @@ import { VisualsMenu } from './visuals-menu';
  * anim=1 runs a moving canvas behind the interface, like the visuals do.
  */
 
-const LAB_FOLDER = 'C:\\Users\\Operator\\AppData\\Roaming\\WACUP\\Plugins\\Milkdrop2\\presets';
-const STATUS_STEP_MS = 100;
-const STATUS_STEP_PRESETS = 137;
 const WINDOW_EXAMPLES = [...EXAMPLES, 'ratings', 'settings'] as const;
 type Example = (typeof WINDOW_EXAMPLES)[number];
 
@@ -52,22 +49,19 @@ interface LabHandle {
   menu: VisualsMenu | null;
   windowButtons: WindowButtons | null;
   entries: VisualEntry[];
-  failures: MilkPresetFailure[];
+  failures: SceneFailure[];
   /** Ids handed to onPick, oldest first. */
   picks: string[];
   /** Times the panel reported closing itself. */
   closes: number;
   /** Settings objects handed to onChange, oldest first. */
   changes: VisualSettings[];
-  folderRequests: string[];
   /** Keys that reached the window, as an app-level shortcut listener would see them. */
   keysReached: string[];
   /** The subset the app's listener would act on (it ignores text fields and sliders itself). */
   keysActed: string[];
   setTheme(id: string): void;
   setFx(reverb: boolean, delay: boolean): void;
-  startConversion(): void;
-  finishConversion(): void;
 }
 
 declare global {
@@ -179,7 +173,7 @@ function labQueue(refs: OperatorRefs) {
 }
 
 /** The whole operator window as the app builds it, with the new parts mounted the way the app is meant to mount them. */
-function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry[], failures: MilkPresetFailure[]): void {
+function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry[], failures: SceneFailure[]): void {
   const refs = buildOperatorDom(root, true, true);
   lab.refs = refs;
   labKnobs(refs);
@@ -226,16 +220,9 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
 
   // VISUALS menu.
   const menu = new VisualsMenu(refs.visualsPanel, {
-    isDesktop: true,
     onShowChange: (changes) => controls.setSettings(changes),
     onChange: (settings) => {
       lab.changes.push(settings);
-    },
-    onChooseFolder: () => {
-      lab.folderRequests.push('choose');
-    },
-    onResetFolder: () => {
-      lab.folderRequests.push('reset');
     },
   });
   menu.set(DEFAULT_VISUAL_SETTINGS);
@@ -277,7 +264,6 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
     if (refs.app.classList.contains('is-stage')) refs.hud.showName(entry.name);
     panel.setCurrent(entry.id);
     refs.readoutExtra.replaceChildren();
-    if (entry.family !== 'scene') refs.readoutExtra.append(h('i', null, '/'), 'MESH ', h('b', null, '96×54'));
     announce(neighbour(1), true);
   }
 
@@ -309,7 +295,7 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
   });
   window.addEventListener('keydown', (event) => keys.handle(event, panel.isOpen || !!refs.app.querySelector('.topbar .menu.is-open')));
 
-  const preset = entries.findIndex((entry) => entry.id === 'builtin:neon-mandala');
+  const preset = entries.findIndex((entry) => entry.id === 'scene:tunnel');
   const long = entries.findIndex((entry) => entry.name.length > 100);
   lab.example = (name) => {
     panel.close();
@@ -322,7 +308,7 @@ function buildWindowView(root: HTMLElement, lab: LabHandle, entries: VisualEntry
       auto: name !== 'off',
       locked: name === 'locked',
       pace: name === 'menu-calm' ? 'calm' : name === 'menu-wild' ? 'wild' : 'flow',
-      mix: name === 'menu-calm' ? 'milkdrop' : name === 'menu-wild' ? 'scenes' : 'all',
+      mix: name === 'menu-calm' ? 'calm' : name === 'menu-wild' ? 'fast' : 'all',
     });
     const index = name === 'long' ? long : ['preset', 'locked', 'stage', 'menu-calm'].includes(name) ? preset : 0;
     select(Math.max(0, index));
@@ -537,7 +523,6 @@ function buildSpecimenView(root: HTMLElement, lab: LabHandle): void {
     const field = h('label', { class: 'pp-search spec-search' }, icon('search'), h('input', { class: 'pp-input', type: 'text', placeholder: 'Search visuals', tabindex: -1 }), h('span', { class: 'pp-count' }, '20,000'));
     return force(field, ...states);
   };
-  const pathWell = pillWell('div', 'vm-path', h('span', null, 'C:\\Users\\Operator\\AppData\\…\\Milkdrop2\\presets'));
 
   const raised = specSheet('RAISED CAPS', [
     specRow('pill', 'Pill', 'button.pill · top bar, queue', 'bar', [
@@ -624,7 +609,6 @@ function buildSpecimenView(root: HTMLElement, lab: LabHandle): void {
       cell(h('div', { class: 'preset spec-preset' }, off(presetWell()))),
     ]),
     specRow('search', 'Search field', '.pp-search · preset panel: rest, hover, in use', 'panel', [wide(2, search()), wide(2, search('hover')), wide(3, search('focus-within'))]),
-    specRow('path', 'Folder path', '.vm-path · VISUALS menu, a display', 'panel', [wide(7, pathWell)]),
     specRow('lens', 'Colour lens', '.swatch · the current palette', 'panel', [
       cell(themed(false)),
       cell(force(themed(false), 'hover')),
@@ -651,7 +635,7 @@ function buildSpecimenView(root: HTMLElement, lab: LabHandle): void {
 function buildOutputView(root: HTMLElement, info: boolean): void {
   installDefs();
   const hud = new Hud({ chip: true });
-  hud.setVisual('builtin:ice-tunnel', 'Ice Tunnel');
+  hud.setVisual('scene:tunnel', 'Tunnel');
   hud.setTrack({ number: 1, title: 'Lab track one', artist: 'Interface Lab', bpm: 174 });
   hud.setFx(true, false);
   const stage = h('section', { class: 'stage lab-output-stage' }, hud.el);
@@ -693,7 +677,6 @@ function buildLabBox(lab: LabHandle): HTMLElement {
       reverb = !reverb;
       lab.setFx(reverb, !reverb);
     }),
-    button('Convert', () => lab.startConversion()),
     keys,
   );
 }
@@ -703,9 +686,6 @@ function startLab(root: HTMLElement): void {
   const requested = Number(params.get('entries') ?? '20000');
   const entries = generateEntries(Number.isFinite(requested) && requested >= 0 ? Math.floor(requested) : 20000);
   const failures = generateFailures(entries);
-  const folderTotal = entries.filter((entry) => entry.family === 'library').length;
-  const status = (converted: number, failed: number, busy: boolean): MilkLibraryStatus => ({ folder: LAB_FOLDER, source: 'wacup', total: folderTotal, converted, failed, busy });
-  let timer = 0;
 
   const lab: LabHandle = {
     examples: WINDOW_EXAMPLES,
@@ -718,7 +698,6 @@ function startLab(root: HTMLElement): void {
     picks: [],
     closes: 0,
     changes: [],
-    folderRequests: [],
     keysReached: [],
     keysActed: [],
     setTheme(id) {
@@ -729,26 +708,6 @@ function startLab(root: HTMLElement): void {
     },
     setFx(reverb, delay) {
       lab.refs?.hud.setFx(reverb, delay);
-    },
-    startConversion() {
-      window.clearInterval(timer);
-      let done = 0;
-      const publish = (): void => {
-        const failed = Math.min(failures.length, Math.round((done / Math.max(1, folderTotal)) * failures.length));
-        const next = status(done - failed, failed, done < folderTotal);
-        lab.panel?.setStatus(next);
-        lab.menu?.setStatus(next);
-        if (done >= folderTotal) window.clearInterval(timer);
-        done = Math.min(folderTotal, done + STATUS_STEP_PRESETS);
-      };
-      publish();
-      timer = window.setInterval(publish, STATUS_STEP_MS);
-    },
-    finishConversion() {
-      window.clearInterval(timer);
-      const next = status(folderTotal - failures.length, failures.length, false);
-      lab.panel?.setStatus(next);
-      lab.menu?.setStatus(next);
     },
   };
   window.__lab = lab;
@@ -775,8 +734,6 @@ function startLab(root: HTMLElement): void {
     lab.setFx(true, false);
   }
   lab.setTheme(params.get('theme') ?? 'acid');
-  if (params.get('busy') === '1') lab.startConversion();
-  else lab.finishConversion();
 }
 
 const root = document.getElementById('root');

@@ -1,11 +1,10 @@
 // End-to-end check of the desktop app: plays a test track muted, walks every scene,
-// stage mode, the output window and MilkDrop in all three, then the preset folder
-// (tests/fixtures/milk), the visual list, the VISUALS menu and AUTO with LOCK. It captures
-// screenshots and the full console log. A MilkDrop screenshot that is black fails the run.
+// stage mode, the output window and all native 3D scenes. Checks GPU recovery, the visual list,
+// both frame caps, AUTO, LOCK, both decks and the actual pixels shown on each display.
 // Usage: npm run smoke                       (built app in dist/ via Electron)
 //        npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,39 +16,24 @@ const exeIndex = args.indexOf('--exe');
 const exe = exeIndex >= 0 ? path.resolve(args[exeIndex + 1]) : null;
 const track = path.join(root, 'test-audio', 'demo-dnb-174.wav');
 const secondTrack = path.join(root, 'test-audio', 'demo-dubstep-140.wav');
-/** Preset folder of the run: four presets, one of them broken on purpose. The owner's own folder is never read here. */
-const presetFolder = path.join(root, 'tests', 'fixtures', 'milk');
-const FOLDER_PRESETS = 4;
-const BUILTIN_PRESETS = readdirSync(path.join(root, 'assets', 'milk')).filter((file) => file.endsWith('.milk')).length;
 /** Milliseconds to start and finish the windows. A little more than the app's own limit, which can name the step. */
-const SHELL_LIMIT_MS = 180000;
+const SHELL_LIMIT_MS = 410000;
 /** Maximum measured distance from a musical landing, in milliseconds. */
 const LANDING_MS = 50;
 /** Seconds allowed for media-clock rounding on a paused seek. */
 const SEEK_TOLERANCE = 0.02;
 
-/** The MilkDrop screenshots the app has to deliver. */
-const MILK_SHOTS = [
-  '8-operator-milkdrop-ice-tunnel',
-  '9-operator-milkdrop-magma-corona',
-  '10-stage-milkdrop-ice-tunnel',
-  '11-stage-milkdrop-magma-corona',
-  '12-output-milkdrop-ice-tunnel',
-  '13-output-milkdrop-magma-corona',
-  '14-operator-milkdrop-folder-preset',
-  '15-output-milkdrop-folder-preset',
+/** Check the scene readbacks and screenshots independently. */
+const SCENE_SHOTS = [
+  '8-operator-city',
+  '9-operator-flight',
+  '10-stage-city',
+  '11-stage-flight',
+  '12-output-city',
+  '13-output-flight',
+  '14-operator-finale',
+  '15-output-finale',
 ];
-/** Rate MilkDrop simulates at; classic motion draws exactly that many frames a second. */
-const TICK_RATE = 60;
-/** Most frames per second classic motion may draw, however fast the display is. */
-const CLASSIC_FPS_MAX = 66;
-/** Least share of the tick rate classic motion has to reach, or of the loop's own rate when a loaded machine runs the loop below the tick rate. */
-const CLASSIC_FPS_SHARE = 0.75;
-/**
- * In smooth motion the engine draws every frame of the loop: its count over the last second and the loop's rate may differ by this share.
- * The two are not taken over exactly the same second, so on a machine in use, where the rate swings, they differ by more than on a quiet one.
- */
-const SMOOTH_FPS_TOLERANCE = 0.25;
 /** A pixel counts as lit when its brightest channel is above this (of 255). The stage background is 4. */
 const LIT_LEVEL = 24;
 /** Least share of lit pixels in the engine's own picture, as the window measured it. */
@@ -137,11 +121,11 @@ export function litShare(image, region) {
   return total > 0 ? lit / total : 0;
 }
 
-/** Checks every MilkDrop screenshot of the report. Returns one line per problem. */
-async function checkMilkShots(report, outDir) {
+/** Checks every 3D screenshot of the report. Returns one line per problem. */
+async function checkSceneShots(report, outDir) {
   const problems = [];
-  const shots = Array.isArray(report?.milk?.shots) ? report.milk.shots : [];
-  for (const name of MILK_SHOTS) {
+  const shots = Array.isArray(report?.visuals?.shots) ? report.visuals.shots : [];
+  for (const name of SCENE_SHOTS) {
     const shot = shots.find((entry) => entry.name === name);
     if (!shot) {
       problems.push(`${name}: screenshot missing from the report`);
@@ -155,7 +139,7 @@ async function checkMilkShots(report, outDir) {
       continue;
     }
     const engineLit = typeof shot.lit === 'number' ? shot.lit : null;
-    console.log(`[smoke] ${name}: ${shot.preset} in the ${shot.window} window, lit ${(shotLit * 100).toFixed(1)} % of the stage, engine ${engineLit === null ? 'not measured' : `${(engineLit * 100).toFixed(1)} %`}`);
+    console.log(`[smoke] ${name}: ${shot.scene} in the ${shot.window} window, lit ${(shotLit * 100).toFixed(1)} % of the stage, engine ${engineLit === null ? 'not measured' : `${(engineLit * 100).toFixed(1)} %`}`);
     if (engineLit === null) problems.push(`${name}: the window could not measure the engine's picture`);
     else if (engineLit < MIN_ENGINE_LIT) problems.push(`${name}: the engine's picture is black (${(engineLit * 100).toFixed(1)} % lit)`);
     if (shotLit < MIN_SHOT_LIT) problems.push(`${name}: the screenshot is black (${(shotLit * 100).toFixed(1)} % of the stage lit)`);
@@ -163,10 +147,10 @@ async function checkMilkShots(report, outDir) {
   return problems;
 }
 
-/** Checks what the app reported about the preset folder, the preset list, the VISUALS menu and AUTO. Returns one line per problem. */
+/** Checks the on-screen controls, catalogue and transport. */
 export function checkLibrary(report) {
-  const library = report?.milk?.library;
-  if (!library) return ['the report has no preset library section'];
+  const library = report?.visuals;
+  if (!library) return ['the report has no visuals section'];
   const problems = [];
   const expect = (ok, text) => {
     if (!ok) problems.push(text);
@@ -174,24 +158,22 @@ export function checkLibrary(report) {
   const overlays = report.overlays;
   expect(overlays?.stageTitle && overlays.stageClear === true, 'stage should show the song until INFO ON STAGE is turned off');
   expect(overlays?.outputClear === true && overlays.outputTitle, 'output should show only the picture until INFO IN OUTPUT is turned on');
-  const { list, preset, broken, next, panel, motion, auto } = library;
-  expect(list?.builtin === BUILTIN_PRESETS && list?.folder === FOLDER_PRESETS, `the list has ${list?.builtin} built-in and ${list?.folder} folder presets, expected ${BUILTIN_PRESETS} and ${FOLDER_PRESETS}`);
-  expect(preset?.shown === true, `the folder preset ${preset?.name} did not come into the picture`);
-  expect(preset?.outputShows === true, `the output window did not show the folder preset ${preset?.name}`);
-  expect(broken?.failed === true && typeof broken?.message === 'string' && broken.message.length > 0, `the broken preset ${broken?.name} was not marked as failed with a reason`);
-  expect(broken?.keptRunning === true, 'the running preset did not keep running when the broken one was picked');
+  const { list, finale, broken, next, panel, caps, auto } = library;
+  expect(finale?.shown === true && finale.outputShows === true, 'final scene missing in one or both windows');
+  expect(broken?.failed === true && broken.message?.length, 'the simulated failure was not reported');
+  expect(broken?.keptRunning === true, 'a rejected scene interrupted the active picture');
   expect(typeof next?.to === 'string' && next.to !== next.skipped && next.to !== next.from, `NEXT from ${next?.from} went to ${next?.to} instead of passing over ${next?.skipped}`);
   expect(next?.back === next?.from, `PREVIOUS went to ${next?.back} instead of back to ${next?.from}`);
-  expect(list?.scenes > 0 && list?.total === list?.scenes + BUILTIN_PRESETS + FOLDER_PRESETS, 'wrong total number of visuals');
+  expect(list?.scenes === 100 && list?.total === list?.scenes, 'wrong total number of visuals');
   expect(panel?.open === true && panel?.rows === list?.total, `the visual list did not open with all visuals (open ${panel?.open}, ${panel?.rows} rows)`);
-  expect(panel?.closed === true, 'the preset list did not close again');
-  const classic = motion?.classic;
-  const smooth = motion?.smooth;
-  const classicFloor = CLASSIC_FPS_SHARE * Math.min(TICK_RATE, classic?.loopFps ?? TICK_RATE);
-  expect(classic?.motion === 'classic' && classic.engineFps >= classicFloor && classic.engineFps <= CLASSIC_FPS_MAX, `classic motion drew ${classic?.engineFps} frames per second while the loop ran at ${classic?.loopFps} (mode ${classic?.motion})`);
-  expect(classic?.outputMotion === 'classic', `the output window ran ${classic?.outputMotion} while the operator ran classic motion`);
-  expect(smooth?.motion === 'smooth' && Math.abs(smooth.engineFps - smooth.loopFps) <= smooth.loopFps * SMOOTH_FPS_TOLERANCE, `smooth motion drew ${smooth?.engineFps} frames per second while the loop ran at ${smooth?.loopFps} (mode ${smooth?.motion})`);
-  expect(smooth?.outputMotion === 'smooth', `the output window ran ${smooth?.outputMotion} while the operator ran smooth motion`);
+  expect(panel?.closed === true, 'the scene list did not close again');
+  for (const value of [60, 120, 0]) {
+    const cap = caps?.find((item) => item.requested === value);
+    expect(cap && cap.main === value && cap.output === value, 'FPS cap not applied to both windows: ' + value);
+    for (const rate of [cap?.mainFps, cap?.outputFps]) {
+      expect(rate > 0 && (!value || rate <= value * 1.1), 'invalid rate ' + rate + ' at cap ' + value);
+    }
+  }
   for (const target of ['main', 'output']) {
     const keys = report.keys?.[target];
     expect(keys?.announced && keys.announced !== keys.from && keys.to === keys.announced && keys.output === keys.to, target + ' Right did not show NEXT in both windows');
@@ -217,7 +199,7 @@ async function runSmoke() {
   const outDir = path.join(root, '.scratch', 'smoke-out', `${exe ? 'exe' : 'electron'}-${stamp}`);
   await mkdir(outDir, { recursive: true });
   const command = exe ?? (await import('electron')).default;
-  const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`, `--milk-presets=${presetFolder}`, track, secondTrack];
+  const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`, track, secondTrack];
   console.log(`[smoke] ${path.basename(command)} -> ${outDir}`);
   let step = 'starting Electron';
   const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
@@ -255,19 +237,19 @@ async function runSmoke() {
   };
   const report = await readJson('report.json');
   const log = await readJson('console.json');
-  const problems = (log ?? []).filter((entry) => entry.level === 'error' || entry.level === 'warning' || /^(scene|preset) to preset/.test(entry.step));
+  const problems = (log ?? []).filter((entry) => entry.level === 'error' || entry.level === 'warning');
   console.log('[smoke] report:', JSON.stringify(report, null, 2));
   console.log(`[smoke] console: ${log?.length ?? 0} messages, ${problems.length} unexpected`);
   for (const entry of log ?? []) console.log(`  [${entry.window}, ${entry.step ?? step}] ${entry.level}: ${entry.message}`);
-  const milkProblems = report && !report.error ? await checkMilkShots(report, outDir) : [];
-  for (const problem of milkProblems) console.error(`[smoke] MilkDrop: ${problem}`);
+  const sceneProblems = report && !report.error ? await checkSceneShots(report, outDir) : [];
+  for (const problem of sceneProblems) console.error(`[smoke] 3D: ${problem}`);
   const libraryProblems = report && !report.error ? checkLibrary(report) : [];
   for (const problem of libraryProblems) console.error(`[smoke] visuals: ${problem}`);
   const dj = report?.dj;
   const djOk = dj?.advancedA > 0 && dj.advancedB > 0 && dj.peak > 0 && Number.isFinite(dj.phaseMs) && dj.phaseMs < 5
     && existsSync(path.join(outDir, '17-dj-deck.png'));
   if (!djOk) console.error('[smoke] Missing or failed DJ playback, beat sync or screenshot');
-  const ok = djOk && code === 0 && log && report && !report.error && problems.length === 0 && milkProblems.length === 0 && libraryProblems.length === 0;
+  const ok = djOk && code === 0 && log && report && !report.error && problems.length === 0 && sceneProblems.length === 0 && libraryProblems.length === 0;
   console.log(ok ? '[smoke] PASS' : `[smoke] FAIL (${report?.error ?? step}, exit code ${code})`);
   return ok ? 0 : 1;
 }

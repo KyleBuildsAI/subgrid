@@ -1,7 +1,6 @@
 import { VisualList } from '../app/visual-list';
 import type { VisualEntry } from '../app/visual';
-import { BUILTIN_PRESETS } from '../milk/builtin';
-import type { MilkPresetFailure } from '../milk/milk-types';
+import type { SceneFailure } from '../app/visual';
 import { NATIVE_SCENES } from '../viz/scene-info';
 
 /** Small deterministic generator, so every run of the lab shows the same list. */
@@ -20,13 +19,13 @@ const AUTHORS = ['Kestrel', 'Novaline', 'Halcyon', 'Mirelle', 'Tessel', 'Quanta'
 const WORDS = ['reaction', 'diffusion', 'tunnel', 'lattice', 'bloom', 'spiral', 'cascade', 'membrane', 'aurora', 'static', 'prism', 'vortex', 'ember', 'glass', 'drift', 'pulse', 'ribbon', 'fractal', 'orbit', 'tide', 'mirror', 'filament', 'halo', 'quartz', 'nebula', 'circuit'];
 const TAILS = ['', '', '', ' (bass mix)', ' (slow)', ' v2', ' (warp remix)', ' [tweaked]', ' - night edit', ' (4k)'];
 const REASONS = [
-  'This preset could not start.',
-  'One of the images this preset needs is missing.',
-  'This preset could not be read.',
-  'The preset file is empty.',
+  'This scene could not start.',
+  'The GPU stopped responding.',
+  'This shader could not compile.',
+  'The scene stopped drawing.',
 ];
 const LAB_GROUPS: [name: string, share: number][] = [
-  ['', 0.6],
+  ['Studio', 0.6],
   ['ambient', 0.075],
   ['fractal', 0.125],
   ['reactive', 0.15],
@@ -34,15 +33,15 @@ const LAB_GROUPS: [name: string, share: number][] = [
 ];
 const LONGEST_NAME = 136;
 
-/** A reproducible library using the production order, with synthetic folder entries. */
+/** Add stress cases after the production catalogue. */
 export function generateEntries(count: number): VisualEntry[] {
   const random = seededRandom(20240);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
-  const entries = BUILTIN_PRESETS.map((preset) => preset.entry);
-  const folderCount = Math.max(0, count - NATIVE_SCENES.length - entries.length);
+  const entries = [...new VisualList().entries];
+  const extra = Math.max(0, count - NATIVE_SCENES.length);
   let made = 0;
   LAB_GROUPS.forEach(([group, share], groupIndex) => {
-    const size = groupIndex === LAB_GROUPS.length - 1 ? folderCount - made : Math.floor(folderCount * share);
+    const size = groupIndex === LAB_GROUPS.length - 1 ? extra - made : Math.floor(extra * share);
     for (let i = 0; i < size; i++) {
       const words = Array.from({ length: 2 + Math.floor(random() * 3) }, () => pick(WORDS));
       let name = `${pick(AUTHORS)}${random() < 0.2 ? ` + ${pick(AUTHORS)}` : ''} - ${words.join(' ')}${pick(TAILS)}`;
@@ -51,24 +50,18 @@ export function generateEntries(count: number): VisualEntry[] {
         while (name.length < LONGEST_NAME) name += ` ${pick(WORDS)}`;
         name = name.slice(0, LONGEST_NAME);
       }
-      entries.push({ id: `lib:${made.toString(36)}`, name, group });
+      entries.push({ id: `stress:${made.toString(36)}`, name, group });
       made++;
     }
   });
-  const list = new VisualList({
-    entries,
-    isFailed: () => false,
-    markFailed: (id, message) => ({ id, message }),
-    clearFailure: () => undefined,
-  });
-  return list.entries.slice(0, count);
+  return entries.slice(0, count);
 }
 
-/** Real group and list indices make failure rows testable without a preset folder. */
-export function generateFailures(entries: readonly VisualEntry[]): MilkPresetFailure[] {
-  const failures: MilkPresetFailure[] = [];
+/** Deterministic failures for keyboard and recovery tests. */
+export function generateFailures(entries: readonly VisualEntry[]): SceneFailure[] {
+  const failures: SceneFailure[] = [];
   entries.forEach((entry, i) => {
-    if (entry.family === 'library' && (i - NATIVE_SCENES.length - BUILTIN_PRESETS.length) % 47 === 2) failures.push({ id: entry.id, message: REASONS[failures.length % REASONS.length] });
+    if (i % 47 === 2) failures.push({ id: entry.id, message: REASONS[failures.length % REASONS.length] });
   });
   return failures;
 }

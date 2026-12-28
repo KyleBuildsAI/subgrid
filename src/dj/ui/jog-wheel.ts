@@ -50,6 +50,7 @@ export class JogWheel {
   private readonly marker: Animation;
   private readonly right: Animation;
   private readonly left: Animation;
+  private readonly warning = h('div', { class: 'dj-warning', 'aria-hidden': 'true' });
   private readonly cue = h('div', { class: 'dj-hub-cue' });
   private readonly bpm = h('span', { class: 'dj-hub-value' });
   private readonly status = h('span', { class: 'dj-hub-status' });
@@ -74,10 +75,13 @@ export class JogWheel {
     );
     const loadTitle = `Load a track on deck ${letter}`;
     this.load = h('button', { type: 'button', class: 'dj-hub-load', title: loadTitle, 'aria-label': loadTitle }, icon('plus'), this.loadLabel);
-    this.load.addEventListener('click', onLoad);
+    this.load.addEventListener('click', (event) => {
+      if (event.detail > 1) return;
+      onLoad();
+    });
     this.el = h('div', { class: 'dj-wheel', role: 'group', 'aria-label': `Deck ${letter}. ${title}`, title },
       h('div', { class: 'dj-platter' }), h('div', { class: 'dj-light-pipe' }), rotor, h('div', { class: 'dj-loading-light' }),
-      h('div', { class: 'dj-reflection' }), h('div', { class: 'dj-hub' }, display, this.load),
+      h('div', { class: 'dj-reflection' }), this.warning, h('div', { class: 'dj-hub' }, display, this.load),
     );
     this.record = rotation(rotor, 360);
     this.marker = rotation(marker, 360);
@@ -93,7 +97,7 @@ export class JogWheel {
   }
 
   update(state: Readonly<DeckState>, lit = true): void {
-    this.el.classList.toggle('is-dark', !lit);
+    if (this.warning.hidden !== lit) this.warning.hidden = lit;
     if (this.loaded !== state.loaded) {
       this.loaded = state.loaded;
       this.el.classList.toggle('is-empty', !this.loaded);

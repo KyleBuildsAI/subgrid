@@ -1,4 +1,4 @@
-// node scripts/ui-shots.mjs. The lab has no audio, GPU stage or preset folder.
+// node scripts/ui-shots.mjs. The lab has no audio or GPU stage.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -32,7 +32,6 @@ export async function inspectExample(name) {
     lit: visible(r.nextPips) ? pips.filter(on).length : null,
     clipped: r.nextName.scrollWidth > r.nextName.clientWidth,
     dots: r.hud.el.querySelectorAll('.scene-dots i').length,
-    scenes: lab.entries.filter((entry) => entry.family === 'scene').length,
     list: lab.panel.isOpen, menu: visible(r.visualsPanel),
     groups: [...lab.panel.el.querySelectorAll('.pp-row.is-head:not([hidden]) .pp-name')].map((row) => row.textContent),
     failure: lab.panel.el.querySelector('.pp-row.is-failed.is-highlight:not([hidden]) .pp-reason')?.textContent,
@@ -45,7 +44,7 @@ export function checkExample(view) {
   const check = (passed, reason) => {
     if (!passed) throw new Error(view.name + ': ' + reason);
   };
-  check(view.dots === view.scenes + 1, 'wrong LED count');
+  check(view.dots === 9, 'wrong LED count');
   check(view.paceLit === view.auto && view.pace === view.menuPace?.toUpperCase(), 'pace disagrees with the menu');
   if (view.name === 'stage') return check(view.label === view.current, 'missing manual label');
   check(view.notchPx > 0 && view.notchPx <= 420, 'notch width ' + view.notchPx);
@@ -57,7 +56,7 @@ export function checkExample(view) {
   check(view.menu === view.name.startsWith('menu-'), 'VISUALS menu visibility');
   check(view.list === (view.name === 'list' || view.name === 'failed'), 'visual list visibility');
   if (view.name === 'long') check(view.clipped, 'long name did not reach the ellipsis');
-  if (view.name === 'list') check(view.groups[0] === '3D SCENES' && view.groups[1] === 'SUBGRID', 'missing scene or built-in group');
+  if (view.name === 'list') check(view.groups[0] === 'ORIGINALS', 'missing original scene group');
   if (view.name === 'failed') check(view.failure, 'missing failure reason');
 }
 

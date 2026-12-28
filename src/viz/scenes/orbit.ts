@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { VizFrame } from '../frame';
-import { Ribbon, setColor } from '../ribbon';
+import { createDotMaterial, Ribbon, setColor } from '../ribbon';
 import { sampleSnapshot, smoothstep, snapshotSpectrum, type CameraPose, type SceneColors, type VizScene } from '../scene-types';
 
 const RINGS = 30;
@@ -33,6 +33,8 @@ export class OrbitScene implements VizScene {
   private readonly ribbons: Ribbon[] = [];
   private readonly rings: RingState[] = [];
   private readonly globe = new THREE.Group();
+  private readonly glow = createDotMaterial(2.2);
+  private readonly corona = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.glow.material);
   private readonly globeMaterials: THREE.LineBasicNodeMaterial[] = [];
   private lastTime = -Infinity;
   private lastBeat = Number.NaN;
@@ -77,7 +79,8 @@ export class OrbitScene implements VizScene {
       addLoop(pts, () => undefined);
     }
     this.globe.position.z = -16;
-    this.group.add(this.globe);
+    this.corona.position.z = -20;
+    this.group.add(this.globe, this.corona);
   }
 
   /** Starts a ring `lead` units along its way. Returns its slot, or -1 when every ring is in flight. */
@@ -154,7 +157,11 @@ export class OrbitScene implements VizScene {
     }
 
     this.globe.rotation.set(0.35 + Math.sin(t * 0.1) * 0.1, t * 0.06, 0);
-    const lineOpacity = fade * (0.14 + 0.25 * f.drop + 0.12 * f.kick * f.intensity);
+    // Keep the orbit centre visible while the first rings are still in the distance.
+    this.corona.scale.setScalar(26 + 2 * Math.sin(t * 0.83) + 3 * f.bass);
+    this.glow.color.value.copy(colors.main).lerp(colors.hot, 0.08);
+    this.glow.opacity.value = fade * (0.085 + 0.035 * f.sub + 0.072 * f.kick);
+    const lineOpacity = fade * (0.24 + 0.25 * f.drop + 0.12 * f.kick * f.intensity);
     for (const m of this.globeMaterials) {
       m.color.copy(colors.main).multiplyScalar(1.4);
       m.opacity = lineOpacity;

@@ -1,22 +1,19 @@
-import '../styles/milk-ui.css';
-import type { VisualEntry } from '../app/visual';
-import type { MilkLibraryStatus, MilkPresetFailure } from '../milk/milk-types';
+import '../styles/scene-browser.css';
+import type { SceneFailure, VisualEntry } from '../app/visual';
 import { pillButton, setPressed } from './controls';
 import { h } from './dom';
 import { icon } from './icons';
 import {
   centreRow,
-  conversionProgress,
   formatCount,
   headerGroup,
   isHighlightKey,
   isRefinement,
   layoutRows,
-  libraryCounts,
   listHeight,
   matchPosition,
   matchRanges,
-  middleEllipsis,
+  speedLabel,
   moveHighlight,
   passPanelArrow,
   PresetIndex,
@@ -44,9 +41,9 @@ const OVERSCAN_ROWS = 6;
 /** List height assumed while the panel has no layout (not mounted, or inside a hidden parent). */
 const FALLBACK_VIEWPORT = 286;
 /** Minimum digits of the visual's place in the list. */
-const NUMBER_DIGITS = 4;
-/** Longest folder path shown in the footer before its middle is cut out. */
-const FOLDER_CHARS = 56;
+const NUMBER_DIGITS = 3;
+const FAST = -2;
+const CALM = -3;
 /** Names longer than this may not fit the row, so they also become its tooltip. */
 const TOOLTIP_NAME_CHARS = 80;
 /** Space kept between a chip that was scrolled into view and the end of the chip row. */
@@ -90,11 +87,8 @@ export class PresetPanel {
   private readonly sizer: HTMLElement;
   private readonly empty: HTMLElement;
   private readonly foot: HTMLElement;
-  private readonly folder: HTMLElement;
   private readonly totalVisuals: HTMLElement;
-  private readonly totalReady: HTMLElement;
   private readonly totalFailed: HTMLElement;
-  private readonly progressBar: HTMLElement;
   private readonly rowIdPrefix: string;
   private readonly pool: RowView[] = [];
   private chipViews: ChipView[] = [];
@@ -104,7 +98,6 @@ export class PresetPanel {
 
   private index = new PresetIndex([]);
   private failures = new Map<string, string>();
-  private status: MilkLibraryStatus | null = null;
   private currentId: string | null = null;
   private currentIndex = -1;
   private opened = false;
@@ -114,8 +107,8 @@ export class PresetPanel {
   /** Search result before the group filter, as entry indices. */
   private found: Int32Array = new Int32Array(0);
   private foundByGroup: Int32Array = new Int32Array(0);
-  /** Group to keep across library refreshes. Null shows every group. */
   private groupKey: string | null = null;
+  private speedFilter = -1;
   /** Entries in the list, after search and group filter. */
   private matches: Int32Array = new Int32Array(0);
   private layout: RowLayout = layoutRows(new Int32Array(0), new Int32Array(0), false);
@@ -126,8 +119,6 @@ export class PresetPanel {
   private scrollTop = 0;
   private viewport = 0;
   private numberDigits = NUMBER_DIGITS;
-  private shownFolder = '';
-  private shownProgress = '';
 
   constructor(options: PresetPanelOptions) {
     this.options = options;
@@ -138,7 +129,7 @@ export class PresetPanel {
     this.input = h('input', {
       class: 'pp-input',
       type: 'text',
-      placeholder: 'Search visuals',
+      placeholder: 'Find a 3D scene by name, group or number',
       spellcheck: 'false',
       autocomplete: 'off',
       role: 'combobox',
@@ -153,17 +144,13 @@ export class PresetPanel {
     this.empty = h('p', { class: 'pp-empty' });
     this.empty.hidden = true;
     this.list = h('div', { class: 'pp-list', id: listId, role: 'listbox', 'aria-label': 'Visuals' }, this.sizer, this.empty);
-    this.folder = h('span', { class: 'pp-folder' });
     this.totalVisuals = h('b');
-    this.totalReady = h('b');
     this.totalFailed = h('b');
-    this.progressBar = h('i');
     this.foot = h(
       'div',
       { class: 'pp-foot' },
-      h('i', { class: 'pp-progress' }, this.progressBar),
-      this.folder,
-      h('span', { class: 'pp-totals' }, this.totalVisuals, ' visuals', h('i', null, '·'), this.totalReady, ' ready', h('i', null, '·'), this.totalFailed, ' failed'),
+      h('span', { class: 'pp-help' }, '↑ ↓ Browse   ·   Enter Select   ·   Esc Close'),
+      h('span', { class: 'pp-totals' }, this.totalVisuals, ' scenes', this.totalFailed),
     );
     this.el = h(
       'div',
@@ -204,6 +191,7 @@ export class PresetPanel {
       this.input.value = '';
       this.query = '';
       this.groupKey = null;
+      this.speedFilter = -1;
       if (this.chipsStale) this.buildChips();
       this.chips.scrollLeft = 0;
       this.search(false);
@@ -254,7 +242,7 @@ export class PresetPanel {
   }
 
   /** Failed visuals stay pickable and show the reason when highlighted. */
-  setFailures(failures: readonly MilkPresetFailure[]): void {
+  setFailures(failures: readonly SceneFailure[]): void {
     this.failures = new Map(failures.map((failure) => [failure.id, failure.message]));
     if (!this.opened) return;
     this.setExpandedRow(this.expandedFor(this.highlight));
@@ -262,17 +250,12 @@ export class PresetPanel {
     this.showStatus();
   }
 
-  setStatus(status: MilkLibraryStatus): void {
-    this.status = status;
-    if (this.opened) this.showStatus();
-  }
-
   // ---------- search and filter ----------
 
   private onQuery(): void {
     const previous = this.query;
     this.query = this.input.value;
-    this.search(isRefinement(previous, this.query));
+    this.search(!/\d/.test(previous + this.query) && isRefinement(previous, this.query));
     // While searching, Enter should take the best hit. Clearing the search goes back to the current visual.
     this.showList(this.terms.length > 0 ? -1 : this.currentIndex);
   }
@@ -281,16 +264,16 @@ export class PresetPanel {
   private search(refine: boolean): void {
     this.terms = searchTerms(this.query);
     this.found = this.index.search(this.terms, refine ? this.found : null);
-    this.foundByGroup = this.index.countByGroup(this.found);
   }
 
   private groupIndex(): number {
-    if (this.groupKey === null) return -1;
+    if (this.groupKey === null) return this.speedFilter;
     return this.index.groups.findIndex((group) => group.key === this.groupKey);
   }
 
   private setGroup(group: number): void {
     const keep = this.highlightedEntry();
+    this.speedFilter = group < 0 ? group : -1;
     this.groupKey = group < 0 ? null : this.index.groups[group].key;
     this.showList(keep >= 0 ? keep : this.currentIndex);
     this.revealChip(group);
@@ -313,7 +296,10 @@ export class PresetPanel {
   private showList(preferEntry: number): void {
     const group = this.groupIndex();
     if (group < 0) this.groupKey = null;
-    this.matches = this.index.filterGroup(this.found, group);
+    this.matches = group === FAST || group === CALM
+      ? this.found.filter((index) => speedLabel(this.index.entries[index]) === (group === FAST ? 'FAST' : 'CALM'))
+      : this.index.filterGroup(this.found, group);
+    this.foundByGroup = this.index.countByGroup(group < -1 ? this.matches : this.found);
     this.layout = layoutRows(this.matches, this.index.groupOf, group < 0 && this.index.groups.length > 1);
     const preferred = preferEntry >= 0 ? matchPosition(this.matches, preferEntry) : -1;
     this.highlight = preferred >= 0 ? preferred : this.matches.length > 0 ? 0 : -1;
@@ -341,7 +327,7 @@ export class PresetPanel {
     const query = this.query.trim();
     if (this.index.entries.length === 0) this.empty.textContent = 'No visuals to show.';
     else if (group >= 0 && this.found.length > 0) this.empty.textContent = `No visual in ${this.index.groups[group].label} matches “${query}”. ${formatCount(this.found.length)} in other groups.`;
-    else this.empty.textContent = `No visual name contains “${query}”.`;
+    else this.empty.textContent = 'No matching scenes. Try another group or clear the search.';
   }
 
   // ---------- group chips ----------
@@ -356,7 +342,7 @@ export class PresetPanel {
       button.addEventListener('click', () => this.setGroup(group));
       return { button, count, group };
     };
-    this.chipViews = [chip('All', -1), ...this.index.groups.map((group, i) => chip(group.label, i))];
+    this.chipViews = [chip('All', -1), chip('Fast', FAST), chip('Calm', CALM), ...this.index.groups.map((group, i) => chip(group.label, i))];
     this.chips.replaceChildren(...this.chipViews.map((view) => view.button));
     this.chips.classList.remove('has-before', 'has-after');
     this.chipEdges.disconnect();
@@ -371,8 +357,11 @@ export class PresetPanel {
   }
 
   private showChips(activeGroup: number): void {
+    const groups = activeGroup < -1 ? this.index.countByGroup(this.found) : this.foundByGroup;
+    const fast = this.found.filter((i) => speedLabel(this.index.entries[i]) === 'FAST').length;
+    const calm = this.found.filter((i) => speedLabel(this.index.entries[i]) === 'CALM').length;
     for (const view of this.chipViews) {
-      const count = view.group < 0 ? this.found.length : this.foundByGroup[view.group];
+      const count = view.group === FAST ? fast : view.group === CALM ? calm : view.group < 0 ? this.found.length : groups[view.group];
       view.count.textContent = formatCount(count);
       setPressed(view.button, view.group === activeGroup);
       view.button.classList.toggle('is-none', count === 0);
@@ -457,6 +446,7 @@ export class PresetPanel {
     el.style.top = `${rowTop(row, ROW_HEIGHT, this.expandedRow, REASON_HEIGHT)}px`;
     if (group >= 0) {
       el.className = 'pp-row is-head';
+      delete el.dataset.speed;
       el.setAttribute('role', 'presentation');
       el.removeAttribute('aria-selected');
       el.removeAttribute('title');
@@ -466,6 +456,7 @@ export class PresetPanel {
       return;
     }
     const entry = this.index.entries[value];
+    el.dataset.speed = speedLabel(entry);
     const failure = this.failures.get(entry.id);
     const isHighlighted = this.layout.matchOfRow[row] === this.highlight;
     el.className = `pp-row${value === this.currentIndex ? ' is-current' : ''}${failure === undefined ? '' : ' is-failed'}${isHighlighted ? ' is-highlight' : ''}`;
@@ -557,24 +548,9 @@ export class PresetPanel {
   // ---------- footer ----------
 
   private showStatus(): void {
-    const status = this.status;
-    const counts = libraryCounts(this.index.entries.length, status, this.failures.size);
-    const folder = status === null ? '' : (status.folder ?? 'No preset folder');
-    if (folder !== this.shownFolder) {
-      this.shownFolder = folder;
-      this.folder.textContent = middleEllipsis(folder, FOLDER_CHARS);
-      this.folder.title = status?.folder ?? '';
-    }
-    this.writeTotal(this.totalVisuals, counts.visuals);
-    this.writeTotal(this.totalReady, counts.ready);
-    this.writeTotal(this.totalFailed, counts.failed);
-    this.totalFailed.classList.toggle('is-bad', counts.failed > 0);
-    const progress = status?.busy ? `${(conversionProgress(status) * 100).toFixed(1)}%` : '';
-    if (progress !== this.shownProgress) {
-      this.shownProgress = progress;
-      this.foot.classList.toggle('is-busy', progress !== '');
-      if (progress !== '') this.progressBar.style.width = progress;
-    }
+    this.writeTotal(this.totalVisuals, this.index.entries.length);
+    this.totalFailed.classList.toggle('is-bad', this.failures.size > 0);
+    this.totalFailed.textContent = this.failures.size ? ' · ' + this.failures.size + ' failed' : '';
   }
 
   private writeTotal(el: HTMLElement, value: number): void {

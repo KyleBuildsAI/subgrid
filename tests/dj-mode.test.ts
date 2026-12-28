@@ -21,6 +21,8 @@ vi.mock('../src/audio/analyze-track', () => ({
 const setLoading = vi.fn();
 const panelTrack = vi.fn();
 const waveTrack = vi.fn();
+const panelUpdate = vi.fn();
+const waveUpdate = vi.fn();
 
 function deferGrid() {
   let finish!: () => void;
@@ -45,6 +47,7 @@ vi.mock('../src/ui/knob', () => ({ Knob: class { el = part(); } }));
 vi.mock('../src/dj/ui/dj-console', () => ({ DjConsole: class {
   el = part();
   setTrack = panelTrack;
+  update = panelUpdate;
   setPhones = vi.fn();
   setLoading = setLoading;
   settingsPanel = {};
@@ -53,7 +56,7 @@ vi.mock('../src/dj/ui/dj-console', () => ({ DjConsole: class {
   settings() { return this.current; }
   constructor(_engine: unknown, callbacks: DjConsoleHandlers) { handlers = callbacks; }
 } }));
-vi.mock('../src/dj/ui/dj-waves', () => ({ DjWaves: class { el = part(); setTrack = waveTrack; } }));
+vi.mock('../src/dj/ui/dj-waves', () => ({ DjWaves: class { el = part(); setTrack = waveTrack; update = waveUpdate; } }));
 
 function setup(current = false, playing = false) {
   const tracks = [1, 2, 3].map((id) => ({
@@ -492,6 +495,18 @@ describe('DJ mode', () => {
     expect(setLoading).toHaveBeenLastCalledWith('b', null);
   });
 
+  it('starts and seeks the loaded deck when B is the only paused song', async () => {
+    const { mode, decks } = setup();
+    await mode.toggle();
+    await mode.load('b', 2);
+    mode.update();
+    mode.togglePlay();
+    mode.seek(5);
+    expect(decks.b.play).toHaveBeenCalledOnce();
+    expect(decks.b.seekBy).toHaveBeenCalledWith(5);
+    expect(decks.a.play).not.toHaveBeenCalled();
+  });
+
   it('loads A first when there is no leader or current song', async () => {
     const { mode } = setup();
     await mode.toggle();
@@ -499,6 +514,56 @@ describe('DJ mode', () => {
     expect(mode.loaded).toEqual({ a: 1, b: null });
     await mode.loadOther(2);
     expect(mode.loaded).toEqual({ a: 1, b: 2 });
+  });
+
+  it('enables deck controls from an audio acknowledgment without waiting for the next visual frame', async () => {
+    const { mode, engine, decks } = setup();
+    await mode.toggle();
+    panelUpdate.mockClear();
+    waveUpdate.mockClear();
+    engine.update.mockClear();
+    let complete!: () => void;
+    const received = new Promise<void>(resolve => { complete = resolve; });
+    let called = false;
+    engine.snapshot = async () => {
+      called = true;
+      await received;
+      return { a: decks.a.state, b: decks.b.state };
+    };
+    const loaded = mode.load('b', 2);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(called).toBe(true);
+    expect(panelUpdate).not.toHaveBeenCalled();
+    complete();
+    await loaded;
+    expect(engine.update).toHaveBeenCalledOnce();
+    expect(panelUpdate).toHaveBeenCalledOnce();
+    expect(waveUpdate).toHaveBeenCalledOnce();
+    expect(setLoading).toHaveBeenLastCalledWith('b', null);
+  });
+
+  it('ignores the acknowledgment for a song that has already been replaced', async () => {
+    const { mode, engine } = setup();
+    await mode.toggle();
+    const snapshot = engine.snapshot;
+    let release!: () => void;
+    const first = new Promise<void>(resolve => { release = resolve; });
+    engine.snapshot = async () => {
+      engine.snapshot = snapshot;
+      await first;
+      return snapshot();
+    };
+    const loading = mode.load('b', 1);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await mode.load('b', 3);
+    expect(mode.loaded.b).toBe(3);
+    panelUpdate.mockClear();
+    waveUpdate.mockClear();
+    release();
+    await loading;
+    expect(mode.loaded.b).toBe(3);
+    expect(panelUpdate).not.toHaveBeenCalled();
+    expect(waveUpdate).not.toHaveBeenCalled();
   });
 
   it('waits for a pending play command before replacing a channel', async () => {

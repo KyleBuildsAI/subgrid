@@ -65,7 +65,7 @@ const song: QueueRow = { id: 8, title: 'Echo', artist: '', duration: 92, bpm: 14
 describe('queue ratings', () => {
   let list: Part;
   let view: QueueView;
-  const handlers = { onPlay: vi.fn(), onSelect: vi.fn(), onRemove: vi.fn(), onRate: vi.fn(), position: () => 69.9 };
+  const handlers = { onPlay: vi.fn(), onLoad: vi.fn(), onSelect: vi.fn(), onRemove: vi.fn(), onRate: vi.fn(), position: () => 69.9 };
   beforeEach(() => {
     focused = null;
     vi.stubGlobal('window', new EventTarget());
@@ -234,7 +234,33 @@ describe('queue ratings', () => {
     expect(handlers.onSelect).not.toHaveBeenCalled();
     expect(handlers.onRemove).not.toHaveBeenCalled();
     row.click();
-    expect(handlers.onSelect).toHaveBeenCalledWith(8);
+    expect(handlers.onPlay).toHaveBeenCalledWith(8);
+    expect(handlers.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('prevents one double-click from confirming a live replacement on either deck', () => {
+    view.render([song], null, null, { a: 2, b: 3 });
+    const buttons = list.find('track-load');
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      button.dispatchEvent(Object.assign(new Event('click'), { detail: 1 }));
+      button.dispatchEvent(Object.assign(new Event('click'), { detail: 2 }));
+      button.dispatchEvent(new Event('dblclick'));
+    }
+    expect(handlers.onLoad.mock.calls).toEqual([['a', song.id], ['b', song.id]]);
+    expect(handlers.onPlay).not.toHaveBeenCalled();
+  });
+
+  it('plays one click once, ignores the second click and allows selection without play', () => {
+    view.render([song], null, null);
+    const row = list.find('track')[0];
+    row.dispatchEvent(Object.assign(new Event('click'), { detail: 1 }));
+    row.dispatchEvent(Object.assign(new Event('click'), { detail: 2 }));
+    row.dispatchEvent(new Event('dblclick'));
+    expect(handlers.onPlay).toHaveBeenCalledExactlyOnceWith(8);
+    row.dispatchEvent(Object.assign(new Event('click'), { shiftKey: true }));
+    expect(handlers.onSelect).toHaveBeenCalledExactlyOnceWith(8);
+    expect(handlers.onPlay).toHaveBeenCalledTimes(1);
   });
 
   it('keeps note shortcuts local and leaves an external edit intact if the draft did not change', () => {

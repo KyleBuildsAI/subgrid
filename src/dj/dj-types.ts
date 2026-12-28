@@ -65,14 +65,22 @@ export interface DeckState {
   loop: DeckLoop | null;
 }
 
+/** The deck only needs sample access. A returned pair can go straight back to the
+ * worklet without making a temporary Web Audio buffer or copying the samples. */
+export interface DeckAudio extends Pick<AudioBuffer, 'sampleRate' | 'numberOfChannels' | 'length' | 'duration'> {
+  getChannelData(index: number): Float32Array;
+}
+export type Recycle = (audio: DeckAudio) => void;
+
 export interface DjDeck {
   readonly id: DeckId;
   readonly state: Readonly<DeckState>;
   /**
    * Replaces the track. The deck stands still at `startAt`, and the cue point is the first beat of the grid.
-   * The samples move to the audio thread: `audio` is empty afterwards.
+   * The audio thread owns the samples until replacement. A cache can accept the
+   * old channels through recycle after both the live reader and its tail are done.
    */
-  load(audio: AudioBuffer, grid: GridOverride | null, startAt?: number): void;
+  load(audio: DeckAudio, grid: GridOverride | null, startAt?: number, recycle?: Recycle): void;
   unload(): void;
   setGrid(grid: GridOverride | null): void;
   play(): void;

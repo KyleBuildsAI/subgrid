@@ -24,7 +24,7 @@ async function settle(): Promise<void> {
 class Stage implements VisualStage {
   readonly cues: string[] = [];
   readonly shows: { id: string; transition: Transition }[] = [];
-  warm: VisualStage['cue'] = async (visual) => visual.kind === 'scene' ? null : GOOD;
+  warm: VisualStage['cue'] = async () => null;
   play: VisualStage['show'] = async () => true;
 
   cue(visual: StageVisual) {
@@ -39,19 +39,12 @@ class Stage implements VisualStage {
 }
 
 function setup(mix: ShowMix = 'all', random = () => 0, failuresChanged?: () => void) {
-  const entries = ['acid-lattice', 'ice-tunnel', 'magma-corona', 'prism-gate', 'violet-halo'].map((name) => ({ name, id: 'builtin:' + name, group: 'SUBGRID' }));
-  entries.push({ id: 'lib:x', name: 'X', group: '' }, { id: 'lib:y', name: 'Y', group: '' }, { id: 'lib:z', name: 'Z', group: 'development' });
-  const failed = new Map<string, string>();
-  const list = new VisualList({
-    entries,
-    markFailed: (id, message) => {
-      failed.set(id, message);
-      failuresChanged?.();
-      return { id, message };
-    },
-    clearFailure: (id) => failed.delete(id),
-    isFailed: (id) => failed.has(id),
-  });
+  const list = new VisualList(failuresChanged);
+  const failed = {
+    get size() { return list.failures().length; },
+    has: (id: string) => list.isFailed(id),
+    set: (id: string, message: string) => list.markFailed(id, message),
+  };
   const scene = list.entries[0].id;
   const stage = new Stage();
   const output = new Stage();
@@ -63,10 +56,8 @@ function setup(mix: ShowMix = 'all', random = () => 0, failuresChanged?: () => v
   const settings: Readonly<ShowSettings>[] = [];
   const loads: string[] = [];
   const visual = (id: string): StageVisual => {
-    const { family, name } = list.entry(id)!;
-    if (family === 'scene') return { kind: 'scene', name, id, scene: list.positionOf(id) - 1 };
-    const flags = { hasWarpShader: false, hasCompShader: false, warpIgnoresMeshUv: false };
-    return { kind: 'preset', name, id, preset: { id, name, textures: [], body: { preset: {}, textures: [], flags } } };
+    const { name } = list.entry(id)!;
+    return { kind: 'scene', name, id, scene: list.positionOf(id) - 1 };
   };
   const source = { load: async (id: string) => visual(id) };
   const show = new Show({
@@ -112,30 +103,30 @@ describe('Arrows and list', () => {
   it('warms and announces the forward visit after going back, even after the transition ends', async () => {
     const { show, stage, start } = setup();
     await start();
-    show.pick('lib:x');
+    show.pick('scene:turbojet');
     await settle();
     show.back();
     await settle();
     show.frame(1, 1, false);
     await settle();
-    expect(show.upcoming).toEqual({ id: 'lib:x', name: 'X', ready: true });
-    expect(stage.cues.at(-1)).toBe('lib:x');
+    expect(show.upcoming).toEqual({ id: 'scene:turbojet', name: 'TURBOJET', ready: true });
+    expect(stage.cues.at(-1)).toBe('scene:turbojet');
     show.next();
     await settle();
-    expect(show.current?.id).toBe('lib:x');
+    expect(show.current?.id).toBe('scene:turbojet');
   });
 
   it('keeps a manual forward visit outside the mix off the AUTO deck', async () => {
-    const { show, stage, start } = setup('scenes');
+    const { show, stage, start } = setup('fast');
     await start();
-    show.pick('lib:z', -1);
+    show.pick('scene:stardust', -1);
     await settle();
     expect(stage.shows.at(-1)?.transition).toMatchObject({ style: 'whip', direction: -1, seconds: 0.45 });
     show.back();
     await settle();
     show.frame(1, 1, true);
     await settle();
-    expect(show.upcoming).toMatchObject({ id: 'lib:z', ready: false });
+    expect(show.upcoming).toMatchObject({ id: 'scene:stardust', ready: false });
     expect(stage.cues.at(-1)).toMatch(/^scene:/);
     show.frame(12, 12, true);
     await settle();
@@ -145,28 +136,28 @@ describe('Arrows and list', () => {
   it('follows history in both directions, skipping failures and replacing the future on a new pick', async () => {
     const { start, show, failed, scene, stage } = setup();
     await start();
-    for (const id of ['lib:x', 'lib:y', 'lib:z']) {
+    for (const id of ['scene:turbojet', 'scene:hairpin', 'scene:stardust']) {
       show.pick(id);
       await settle();
     }
     expect(stage.shows.at(-1)?.transition).toMatchObject({ style: 'zoom', seconds: 0.6 });
-    failed.set('lib:y', 'Stopped');
+    failed.set('scene:hairpin', 'Stopped');
     show.back();
     await settle();
-    expect(show.current?.id).toBe('lib:x');
+    expect(show.current?.id).toBe('scene:turbojet');
     expect(stage.shows.at(-1)?.transition).toMatchObject({ style: 'whip', direction: -1, seconds: 0.45 });
     show.next();
     await settle();
-    expect(show.current?.id).toBe('lib:z');
+    expect(show.current?.id).toBe('scene:stardust');
     show.back();
     show.back();
     await settle();
     expect(show.current?.id).toBe(scene);
-    show.pick('lib:z');
+    show.pick('scene:stardust');
     await settle();
     show.next();
     await settle();
-    expect(show.current?.id).not.toBe('lib:x');
+    expect(show.current?.id).not.toBe('scene:turbojet');
   });
 
   it('keeps over a hundred steps and applies rapid back and forward presses before loads settle', async () => {
@@ -186,7 +177,7 @@ describe('Arrows and list', () => {
   });
 
   it('steps from the newest target and discards superseded successes and failures', async () => {
-    const { start, show, list, scene, errors, source, visual, targets, changes, stage } = setup('milkdrop');
+    const { start, show, list, scene, errors, source, visual, targets, changes, stage } = setup('fast');
     await start();
     const first = hold<StageVisual>();
     const second = hold<StageVisual>();
@@ -212,7 +203,7 @@ describe('Arrows and list', () => {
   });
 
   it.each([50, 400])('takes Right immediately after the press and a %i ms load, once per history step', async (loadMs) => {
-    const { show, start, stage, output, loads, source, visual, targets, changes, scene } = setup('milkdrop');
+    const { show, start, stage, output, loads, source, visual, targets, changes, scene } = setup('fast');
     show.setOutput(output);
     await start();
     show.next();
@@ -275,7 +266,7 @@ describe('Arrows and list', () => {
   });
 
   it('lets a burst of NEXT presses supersede pending warm-ups and keeps the last picture', async () => {
-    const { start, scene, stage, show, targets, errors, changes } = setup('milkdrop');
+    const { start, scene, stage, show, targets, errors, changes } = setup('fast');
     const warm = hold<CueLook | false>();
     const first = hold<boolean>();
     stage.warm = () => warm.promise;
@@ -300,7 +291,7 @@ describe('Arrows and list', () => {
   });
 
   it.each(['dead', 'rejected'])('ignores a late %s cue while a pick is starting', async (result) => {
-    const { show, stage, start, targets, errors, failed, loads } = setup('milkdrop');
+    const { show, stage, start, targets, errors, failed, loads } = setup('fast');
     const warm = hold<CueLook>();
     const started = hold<boolean>();
     stage.warm = () => warm.promise;
@@ -325,7 +316,7 @@ describe('Arrows and list', () => {
 
 describe('Off-screen checks and recovery', () => {
   it('redraws once if marking a failed cue also refreshes the library synchronously', async () => {
-    const { start, show, stage, loads, failed } = setup('milkdrop', () => 0, () => show.refresh());
+    const { start, show, stage, loads, failed } = setup('fast', () => 0, () => show.refresh());
     stage.warm = async () => {
       if (stage.cues.length === 1) throw new Error('Preset unavailable.');
       return GOOD;
@@ -337,7 +328,7 @@ describe('Off-screen checks and recovery', () => {
   });
 
   it('retires a cancelled warm-up without blacklisting it or spinning on the same frame', async () => {
-    const { start, show, stage, failed } = setup('milkdrop');
+    const { start, show, stage, failed } = setup('fast');
     stage.warm = async () => false;
     await start();
     expect(stage.cues).toHaveLength(1);
@@ -350,15 +341,15 @@ describe('Off-screen checks and recovery', () => {
   });
 
   it('recovers a broken picture if a pending hand selection also fails', async () => {
-    const { start, show, source, visual } = setup('milkdrop');
+    const { start, show, source, visual } = setup('fast');
     await start();
     show.next();
     await settle();
     const stopped = show.current!.id;
     const pending = hold<StageVisual>();
-    source.load = (id) => id === 'lib:z' ? pending.promise : Promise.resolve(visual(id));
+    source.load = (id) => id === 'scene:stardust' ? pending.promise : Promise.resolve(visual(id));
     show.setSettings({ auto: false });
-    show.pick('lib:z');
+    show.pick('scene:stardust');
     show.stopped({ id: stopped, message: 'Stopped.' });
     pending.reject(new Error('Unavailable.'));
     await settle();
@@ -367,7 +358,7 @@ describe('Off-screen checks and recovery', () => {
   });
 
   it.each([{ lit: 0.019 }, { white: 0.851 }, { motion: 0.0009 }])('silently replaces a dead cue during playback, keeping it available by hand (%o)', async (bad) => {
-    const { start, stage, show, failed, errors, changes } = setup('milkdrop');
+    const { start, stage, show, failed, errors, changes } = setup('fast');
     stage.warm = async () => stage.cues.length === 1 ? { ...GOOD, ...bad } : GOOD;
     show.frame(0, 0, true);
     await start();
@@ -388,7 +379,7 @@ describe('Off-screen checks and recovery', () => {
   });
 
   it('goes back to a visual AUTO had passed over once it was picked by hand', async () => {
-    const { start, stage, show } = setup('milkdrop');
+    const { start, stage, show } = setup('fast');
     stage.warm = async () => stage.cues.length === 1 ? { ...GOOD, lit: 0 } : GOOD;
     show.frame(0, 0, true);
     await start();
@@ -402,8 +393,8 @@ describe('Off-screen checks and recovery', () => {
     expect(show.current?.id).toBe(skipped);
   });
 
-  it('does not judge a preset that warmed up without music', async () => {
-    const { start, stage, show } = setup('milkdrop');
+  it('does not judge a scene that warmed up without music', async () => {
+    const { start, stage, show } = setup('fast');
     stage.warm = async () => {
       show.frame(0, 0.1, false);
       show.frame(0, 0.2, true);
@@ -418,26 +409,26 @@ describe('Off-screen checks and recovery', () => {
   it('draws something new when Right follows a pick that is still loading, and keeps the way back', async () => {
     const { start, source, show, visual } = setup();
     await start();
-    for (const id of ['lib:x', 'lib:y']) {
+    for (const id of ['scene:turbojet', 'scene:hairpin']) {
       show.pick(id);
       await settle();
     }
     show.back();
     await settle();
-    source.load = (id) => id === 'lib:z' ? new Promise(() => undefined) : Promise.resolve(visual(id));
-    show.pick('lib:z');
+    source.load = (id) => id === 'scene:stardust' ? new Promise(() => undefined) : Promise.resolve(visual(id));
+    show.pick('scene:stardust');
     show.next();
     await settle();
-    expect(['lib:x', 'lib:y', 'lib:z']).not.toContain(show.current?.id);
+    expect(['scene:turbojet', 'scene:hairpin', 'scene:stardust']).not.toContain(show.current?.id);
     show.back();
     await settle();
-    expect(show.current?.id).toBe('lib:x');
+    expect(show.current?.id).toBe('scene:turbojet');
   });
 
   it('moves along the history when AUTO takes the forward visit', async () => {
     const { start, show } = setup();
     await start();
-    for (const id of ['lib:x', 'lib:y']) {
+    for (const id of ['scene:turbojet', 'scene:hairpin']) {
       show.pick(id);
       await settle();
     }
@@ -446,17 +437,17 @@ describe('Off-screen checks and recovery', () => {
     await settle();
     show.frame(1, 1, false);
     await settle();
-    expect(show.upcoming).toMatchObject({ id: 'lib:x', ready: true });
+    expect(show.upcoming).toMatchObject({ id: 'scene:turbojet', ready: true });
     show.stopped({ id: show.current!.id, message: 'Stopped.' });
     await settle();
-    expect(show.current).toMatchObject({ id: 'lib:x', automatic: true });
+    expect(show.current).toMatchObject({ id: 'scene:turbojet', automatic: true });
     show.next();
     await settle();
-    expect(show.current?.id).toBe('lib:y');
+    expect(show.current?.id).toBe('scene:hairpin');
   });
 
   it('judges the look when it arrives and accepts the exact thresholds', async () => {
-    const { show, stage, start } = setup('milkdrop');
+    const { show, stage, start } = setup('fast');
     const warm = hold<CueLook>();
     stage.warm = () => warm.promise;
     show.frame(0, 0, true);
@@ -476,13 +467,13 @@ describe('Off-screen checks and recovery', () => {
   });
 
   it('marks failed loads, cues and shows but only reports an explicit pick and rolls its name back', async () => {
-    const { show, stage, scene, start, source, visual, failed, errors, targets, loads } = setup('milkdrop');
+    const { show, stage, scene, start, source, visual, failed, errors, targets, loads } = setup('fast');
     source.load = async (id) => {
-      if (loads.length === 2) throw new Error('Could not convert this preset.');
+      if (loads.length === 2) throw new Error('Could not load this scene.');
       return visual(id);
     };
     stage.warm = async () => {
-      if (stage.cues.length === 1) throw new Error('Could not warm this preset.');
+      if (stage.cues.length === 1) throw new Error('Could not warm this scene.');
       return GOOD;
     };
     await start();
@@ -490,7 +481,7 @@ describe('Off-screen checks and recovery', () => {
     expect(show.upcoming?.ready).toBe(true);
     expect(errors).toEqual([]);
     stage.play = async () => {
-      if (stage.shows.length === 2) throw new Error('Could not show this preset.');
+      if (stage.shows.length === 2) throw new Error('Could not show this scene.');
       return true;
     };
     show.next();
@@ -499,13 +490,13 @@ describe('Off-screen checks and recovery', () => {
     expect(show.current?.id).not.toBe(scene);
     expect(errors).toEqual([]);
     const running = show.current;
-    const id = 'lib:z';
-    source.load = () => { throw new Error('Invalid preset.'); };
+    const id = 'scene:stardust';
+    source.load = () => { throw new Error('Invalid scene.'); };
     show.pick(id);
     await settle();
     expect(show.current).toEqual(running);
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain('Z');
+    expect(errors[0]).toContain('STARDUST');
     expect(targets.at(-1)).toEqual(running);
     expect(failed.has(id)).toBe(true);
     source.load = async (key) => visual(key);
@@ -515,19 +506,20 @@ describe('Off-screen checks and recovery', () => {
     expect(failed.has(id)).toBe(false);
   });
 
-  it('cannot spin when every allowed preset fails', async () => {
-    const { show, stage, start, failed, loads, errors } = setup('milkdrop');
+  it('cannot spin when every allowed scene fails', async () => {
+    const { show, stage, start, failed, loads, errors } = setup('fast');
     stage.warm = async () => { throw new Error('Unavailable.'); };
     await start();
-    await settle();
+    for (let i = 0; i < 10; i++) await settle();
     expect(show.upcoming).toBeNull();
-    expect(failed.size).toBe(7);
-    expect(loads).toHaveLength(8);
+    expect(failed.size).toBe(56);
+    expect(loads).toHaveLength(57);
+    expect(new Set(loads).size).toBe(57);
     expect(errors).toEqual([]);
   });
 
-  it('replaces a stopped preset with the cue immediately, even when locked', async () => {
-    const { show, stage, start, failed } = setup('milkdrop');
+  it('replaces a stopped scene with the cue immediately, even when locked', async () => {
+    const { show, stage, start, failed } = setup('fast');
     await start();
     show.next();
     await settle();
@@ -539,7 +531,7 @@ describe('Off-screen checks and recovery', () => {
     await settle();
     const cue = show.upcoming!;
     expect(cue.ready).toBe(false);
-    show.stopped({ id: stopped, message: 'This preset stopped working.' });
+    show.stopped({ id: stopped, message: 'This scene stopped working.' });
     expect(stage.shows.at(-1)?.id).toBe(cue.id);
     expect(stage.shows.at(-1)?.transition.seconds).toBeLessThan(0.45);
     warm.resolve(false);
@@ -554,11 +546,11 @@ describe('Off-screen checks and recovery', () => {
 
 describe('Stages, settings and AUTO', () => {
   it('cues the output alongside a pick, step, back and forward, then shows only on primary acceptance', async () => {
-    const { show, stage, output, start, targets } = setup('milkdrop');
+    const { show, stage, output, start, targets } = setup('fast');
     show.setOutput(output);
     await start();
     const actions = [
-      () => show.pick('lib:x'),
+      () => show.pick('scene:turbojet'),
       () => show.step(1),
       () => show.back(),
       () => show.next(),
@@ -582,11 +574,11 @@ describe('Stages, settings and AUTO', () => {
       expect(output.shows).toEqual(stage.shows);
       warming.resolve(false);
     }
-    expect(stage.shows.slice(1).map((call) => call.id)).toEqual(['lib:x', 'lib:y', 'lib:x', 'lib:y']);
+    expect(stage.shows.slice(1).map((call) => call.id)).toEqual(['scene:turbojet', 'scene:hairpin', 'scene:turbojet', 'scene:hairpin']);
   });
 
   it('takes a queued output cue immediately while an older output show is pending', async () => {
-    const { show, stage, output, start } = setup('milkdrop');
+    const { show, stage, output, start } = setup('fast');
     await start();
     const opening = hold<boolean>();
     const starting = hold<boolean>();
@@ -613,9 +605,9 @@ describe('Stages, settings and AUTO', () => {
     stage.play = () => starting.promise;
     output.warm = async () => { throw new Error('Cannot prepare.'); };
     output.play = async () => { throw new Error('Cannot show.'); };
-    show.pick('lib:x');
+    show.pick('scene:turbojet');
     await settle();
-    expect(output.cues.at(-1)).toBe('lib:x');
+    expect(output.cues.at(-1)).toBe('scene:turbojet');
     expect(errors).toEqual([]);
     starting.resolve(accepts);
     await settle();
@@ -631,23 +623,23 @@ describe('Stages, settings and AUTO', () => {
     const showing = hold<boolean>();
     const load = hold<StageVisual>();
     stage.play = () => showing.promise;
-    source.load = (id) => id === 'lib:z' ? load.promise : Promise.resolve(visual(id));
-    show.pick('lib:x');
+    source.load = (id) => id === 'scene:stardust' ? load.promise : Promise.resolve(visual(id));
+    show.pick('scene:turbojet');
     await settle();
-    show.pick('lib:z');
+    show.pick('scene:stardust');
     if (loadFirst) load.reject(new Error('Unavailable.'));
     else showing.resolve(true);
     await settle();
     if (loadFirst) showing.resolve(true);
     else load.reject(new Error('Unavailable.'));
     await settle();
-    expect(show.current?.id).toBe('lib:x');
-    expect(output.shows.at(-1)?.id).toBe('lib:x');
+    expect(show.current?.id).toBe('scene:turbojet');
+    expect(output.shows.at(-1)?.id).toBe('scene:turbojet');
     expect(show.upcoming).toBeNull();
   });
 
   it('does not report a rejected output cue if the primary also rejects it', async () => {
-    const { show, stage, output, errors, start, failed } = setup('milkdrop');
+    const { show, stage, output, errors, start, failed } = setup('fast');
     const refused = hold<CueLook>();
     stage.warm = async () => stage.cues.length === 1 ? refused.promise : GOOD;
     output.warm = async () => {
@@ -687,11 +679,11 @@ describe('Stages, settings and AUTO', () => {
     expect(errors).toEqual([]);
   });
 
-  it('reports only once when the output refuses both cue and show and never marks the preset failed', async () => {
-    const { show, start, output, failed, errors } = setup('milkdrop');
+  it('reports only once when the output refuses both cue and show and never marks the scene failed', async () => {
+    const { show, start, output, failed, errors } = setup('fast');
     output.warm = () => { throw new Error('Rejected.'); };
     output.play = async (visual) => {
-      if (visual.kind === 'preset') throw new Error('Rejected again.');
+      if (visual.id !== 'scene:magnetic') throw new Error('Rejected again.');
       return true;
     };
     show.setOutput(output);
@@ -709,10 +701,10 @@ describe('Stages, settings and AUTO', () => {
     show.setOutput(output);
     await start();
     const delayed = hold<boolean>();
-    stage.play = (visual) => visual.id === 'lib:x' ? delayed.promise : Promise.reject(new Error('Not available.'));
-    show.pick('lib:x');
+    stage.play = (visual) => visual.id === 'scene:turbojet' ? delayed.promise : Promise.reject(new Error('Not available.'));
+    show.pick('scene:turbojet');
     await settle();
-    show.pick('lib:y');
+    show.pick('scene:hairpin');
     await settle();
     delayed.resolve(true);
     await settle();
@@ -722,15 +714,15 @@ describe('Stages, settings and AUTO', () => {
   });
 
   it('redraws only when necessary, ignoring superseded loads after changing mix', async () => {
-    const { show, stage, start, settings, failed, source, visual } = setup('milkdrop');
+    const { show, stage, start, settings, failed, source, visual, list } = setup('fast');
     const old = hold<StageVisual>();
-    source.load = (id) => id.startsWith('builtin:') ? old.promise : Promise.resolve(visual(id));
+    source.load = (id) => list.allows(list.entry(id)!, 'fast') ? old.promise : Promise.resolve(visual(id));
     await start();
     expect(show.upcoming?.ready).toBe(false);
-    show.setSettings({ mix: 'scenes' });
+    show.setSettings({ mix: 'calm' });
     await settle();
     const next = show.upcoming!;
-    expect(next.id).toMatch(/^scene:/);
+    expect(list.allows(list.entry(next.id)!, 'calm')).toBe(true);
     expect(next.ready).toBe(true);
     show.setSettings({ mix: 'all', pace: 'wild' });
     show.setSettings({ pace: 'wild' });
@@ -743,11 +735,11 @@ describe('Stages, settings and AUTO', () => {
   });
 
   it('selects the closer of two distinct candidates, leaving the other one in the round', async () => {
-    const { show, director, start } = setup('milkdrop');
+    const { show, director, start } = setup('all');
     director.setTrack({ bpm: 120, beatOffset: 0, downbeat: 0, duration: 60, intensity: Float32Array.of(0.1), drops: new Float32Array() });
     show.frame(0, 0, true);
     await start();
-    expect(show.upcoming?.id).toBe('builtin:ice-tunnel');
+    expect(show.upcoming?.id).toBe('scene:orbit');
     const played = new Set<string>();
     for (let i = 0; i < 5; i++) {
       show.next();
@@ -755,7 +747,7 @@ describe('Stages, settings and AUTO', () => {
       played.add(show.current!.id);
     }
     expect(played.size).toBe(5);
-    expect(played.has('builtin:acid-lattice')).toBe(true);
+    expect(played.has('scene:grid')).toBe(true);
   });
 
   it('runs AUTO from fresh defaults through both filters and back to mixed visuals', async () => {
@@ -764,25 +756,17 @@ describe('Stages, settings and AUTO', () => {
     expect(show.settings).toMatchObject({ auto: true, mix: 'all', locked: false });
     await start();
     show.frame(0, 0, true);
-    // Force each family at both ends of the switch. A filtered draw must
-    // exclude an already warm visual too, even when the ticket favours it.
+    // A speed change must discard a warm scene outside the new mix.
     const steps = [
-      ['all', 'scene', 0.45],
-      ['all', 'builtin', 0.95],
-      ['scenes', 'scene', 0.95],
-      ['scenes', 'scene', 0],
-      ['milkdrop', 'builtin', 0.95],
-      ['milkdrop', 'library', 0],
-      ['all', 'builtin', 0],
-      ['all', 'scene', 0.95],
-      ['all', 'library', 0],
+      ['all', 0.45], ['all', 0.95], ['fast', 0.95], ['fast', 0],
+      ['calm', 0.95], ['calm', 0], ['all', 0], ['all', 0.95], ['all', 0],
     ] as const;
-    for (const [index, [mix, family, nextTicket]] of steps.entries()) {
+    for (const [index, [mix, nextTicket]] of steps.entries()) {
       show.setSettings({ mix });
       await settle();
       const cue = show.upcoming!;
       expect(cue.ready).toBe(true);
-      expect(list.entry(cue.id)?.family).toBe(family);
+      expect(list.allows(list.entry(cue.id)!, mix)).toBe(true);
       const time = (index + 1) * 12;
       show.frame(time, time, true);
       await settle();
@@ -794,16 +778,27 @@ describe('Stages, settings and AUTO', () => {
     expect(errors).toEqual([]);
   });
 
-  it('renormalizes family shares with a missing family and never draws excluded groups', async () => {
-    for (const [ticket, family] of [[0.42, 'builtin'], [0.43, 'library']] as const) {
-      const { show, start, list } = setup('milkdrop', () => ticket);
-      await start();
-      for (let i = 0; i < 10; i++) {
+  it.each(['all', 'fast', 'calm'] as const)('exhausts %s without repeating, then starts a fresh round', async (mix) => {
+    const { show, start, list, scene } = setup(mix, () => 0.43);
+    const allowed = list.entries.filter((entry) => list.allows(entry, mix));
+    const seen = new Set<string>();
+    if (list.allows(list.entry(scene)!, mix)) seen.add(scene);
+    await start();
+    const order = list.entries.map(({ id }) => id);
+    for (let i = 0; i < 2; i++) {
+      while (seen.size < allowed.length) {
+        const previous = show.current!.id;
         show.next();
         await settle();
-        expect(list.entry(show.current!.id)?.family).toBe(family);
-        expect(show.current!.id).not.toBe('lib:z');
+        const id = show.current!.id;
+        expect(id).not.toBe(previous);
+        expect(seen.has(id)).toBe(false);
+        expect(list.allows(list.entry(id)!, mix)).toBe(true);
+        seen.add(id);
       }
+      expect(seen).toEqual(new Set(allowed.map((entry) => entry.id)));
+      expect(list.entries.map(({ id }) => id)).toEqual(order);
+      seen.clear();
     }
   });
 
@@ -828,7 +823,7 @@ describe('Stages, settings and AUTO', () => {
   });
 
   it('delays an unready phrase by one bar and uses the same cue on that bar', async () => {
-    const { show, stage, director, start } = setup('milkdrop');
+    const { show, stage, director, start } = setup('fast');
     const warm = hold<CueLook>();
     stage.warm = () => warm.promise;
     director.setTrack({ bpm: 120, beatOffset: 0, downbeat: 0, duration: 60, intensity: new Float32Array(), drops: new Float32Array() });
@@ -846,8 +841,8 @@ describe('Stages, settings and AUTO', () => {
     expect(stage.cues).toEqual([cue]);
   });
 
-  it.each(['all', 'milkdrop'] as const)('uses a scene for an unready drop only when allowed by %s', async (mix) => {
-    const { show, stage, start, director, failed } = setup(mix, () => 0.9);
+  it.each(['all', 'fast', 'calm'] as const)('uses a scene for an unready drop only when allowed by %s', async (mix) => {
+    const { show, stage, start, director, failed, list } = setup(mix, () => 0.9);
     const warm = hold<CueLook>();
     stage.warm = () => warm.promise;
     director.setTrack({ bpm: 120, beatOffset: 0, downbeat: 0, duration: 60, intensity: new Float32Array(), drops: Float32Array.of(5) });
@@ -855,13 +850,9 @@ describe('Stages, settings and AUTO', () => {
     show.frame(0, 0, true);
     show.frame(4.6, 4.6, true);
     await settle();
-    if (mix === 'all') {
-      expect(stage.shows.at(-1)).toMatchObject({ id: expect.stringMatching(/^scene:/), transition: { style: 'slam' } });
-      warm.reject(new Error('Superseded.'));
-    } else {
-      expect(stage.shows).toHaveLength(1);
-      warm.resolve(GOOD);
-    }
+    expect(stage.shows.at(-1)).toMatchObject({ id: expect.stringMatching(/^scene:/), transition: { style: 'slam' } });
+    expect(list.allows(list.entry(stage.shows.at(-1)!.id)!, mix)).toBe(true);
+    warm.reject(new Error('Superseded.'));
     await settle();
     expect(failed.size).toBe(0);
     expect(director.plan?.time).toBe(22);

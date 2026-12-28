@@ -1,18 +1,11 @@
-import { MILK_TICK_RATE, type FpsCap } from '../milk/milk-types';
 import { RateGate } from '../ui/frame-pacing';
 import { NATIVE_SCENES } from '../viz/scene-info';
-import type { StagePreset } from './link';
-import type { CueLook, StageVisual, Transition, TransitionStyle } from './visual';
+import type { FpsCap, CueLook, StageVisual, Transition, TransitionStyle } from './visual';
 
 /** The selector and the output link still address scenes by index. */
 export function nativeVisual(scene: number): StageVisual {
   const entry = NATIVE_SCENES[scene];
   return { kind: 'scene', id: `scene:${entry.slug}`, name: entry.name, scene };
-}
-
-/** Keep the transferred files with their preset, outside the stage readout. */
-export function presetVisual(preset: StagePreset): StageVisual {
-  return { kind: 'preset', id: preset.id, name: preset.name, preset };
 }
 
 /** Seconds for a direct selection in either window. */
@@ -21,11 +14,6 @@ export const PICK_SECONDS = 0.6;
 /** Identical choices in both windows until the director sends transitions over the link. */
 export function selection(seconds = PICK_SECONDS): Transition {
   return { style: seconds > PICK_SECONDS ? 'melt' : 'zoom', seconds, landing: 0.5, direction: 1, seed: 0.5 };
-}
-
-/** Protect B first. When B is native, keep a live preset in A moving too. */
-export function idleDeck(incoming: number | undefined, outgoing?: number): 0 | 1 {
-  return (incoming ?? outgoing) === 0 ? 1 : 0;
 }
 
 /** Overtaking resolves the old request immediately, even when a driver is still compiling. */
@@ -80,47 +68,6 @@ export function flashAt(p: number, transition: Transition): number {
   return 0.5 * Math.max(0, 1 - age / FLASH_SECONDS) ** 2;
 }
 
-/** Seconds before the outgoing trails have decayed enough to judge a preset. */
-export const WARM_SECONDS = 2.5;
-/** Seconds a direct request must give the feedback loop before putting it on screen. */
-export const QUICK_SECONDS = 0.25;
-/** Delay between looks, in seconds. Start in the last 1.5 s, after the seed has faded. */
-const GLANCE_INTERVAL = 0.25;
-const FIRST_GLANCE = WARM_SECONDS - 6 * GLANCE_INTERVAL;
-/** Timestamps in milliseconds can have sub-microsecond rounding error. */
-const ROUNDING_MS = 0.00001;
-
-/** Accumulate only time the engine can actually simulate, never a pause or a stalled tab. */
-export class WarmClock {
-  private readonly gate = new RateGate(MILK_TICK_RATE);
-  private lastMs = Number.NaN;
-  private elapsedMs = 0;
-  private nextGlance = FIRST_GLANCE * 1000;
-
-  get started(): boolean { return Number.isFinite(this.lastMs); }
-  get quick(): boolean { return this.elapsedMs + ROUNDING_MS >= QUICK_SECONDS * 1000; }
-  get done(): boolean { return this.elapsedMs + ROUNDING_MS >= WARM_SECONDS * 1000; }
-
-  due(nowMs: number): boolean {
-    return !this.done && this.gate.due(nowMs);
-  }
-
-  advance(nowMs: number): void {
-    if (this.started) this.elapsedMs += Math.max(0, Math.min(nowMs - this.lastMs, 2000 / MILK_TICK_RATE));
-    this.lastMs = nowMs;
-  }
-
-  sample(): boolean {
-    if (this.elapsedMs + ROUNDING_MS < this.nextGlance) return false;
-    this.nextGlance += GLANCE_INTERVAL * 1000;
-    return true;
-  }
-}
-
-/** All three channels must be within the top six percent to count as blown out. */
-const WHITE_LEVEL = 240;
-
-/** Mean absolute RGB change, ignoring alpha, in units of full scale. */
 export function motionBetween(a: ArrayLike<number>, b: ArrayLike<number>): number {
   const length = Math.min(a.length, b.length);
   let total = 0;
@@ -200,6 +147,8 @@ export function devicePixelSize(entry: ObservedBox, devicePixelRatio: number): P
 
 /** A pixel counts as lit when its brightest channel is above this (of 255). The stage background is 4. */
 export const LIT_LEVEL = 24;
+const WHITE_LEVEL = 240;
+const ROUNDING_MS = 0.00001;
 
 /** Share of the pixels of an RGBA image that are lit, 0..1. A black picture gives 0. */
 export function litShare(rgba: ArrayLike<number>): number {

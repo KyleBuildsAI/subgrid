@@ -492,7 +492,30 @@ describe('DJ console', () => {
     expect(cue.hidden).toBe(true);
   });
 
-  it('blinks only the warning deck and reads each waveform colour from its strip', () => {
+  it('chooses Color FX in the mixer and keeps each deck amount and the saved selector in sync', () => {
+    const { root, settings, view, changed, find, engine } = setup();
+    const selector = root.find('Color FX')[0];
+    const saved = settings.find('Color FX')[0];
+    expect(selector.children).toHaveLength(6);
+    selector.selectedIndex = 3;
+    selector.send('change');
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(saved.selectedIndex).toBe(3);
+    expect(engine.mixer.colorFx).toBe('crush');
+    expect(view.settings().colorFx).toBe('crush');
+    find('Deck A color').send('keydown', { key: 'ArrowUp' });
+    expect(engine.mixer.channels.a.color).toBeGreaterThan(0);
+    expect(engine.mixer.channels.b.color).toBe(0);
+    saved.selectedIndex = 4;
+    saved.send('change');
+    expect(selector.selectedIndex).toBe(4);
+    view.applySettings({ colorFx: 'space' });
+    expect(selector.selectedIndex).toBe(1);
+    expect(saved.selectedIndex).toBe(1);
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it('flashes only the stationary warning arcs and keeps both waveforms readable', () => {
     const { engine, view, find } = setup();
     const style = vi.fn((part: Part) => ({ getPropertyValue: () => part.getAttribute('data-deck') === 'b' ? '74,168,255' : '157,255,30' }));
     vi.stubGlobal('getComputedStyle', style);
@@ -510,12 +533,15 @@ describe('DJ console', () => {
     frame(40);
     expect(style.mock.calls.map(([part]) => part.getAttribute('data-deck'))).toEqual(['a', 'b']);
     frame(641);
-    expect(find('dj-wheel', 1).className).toContain('is-dark');
-    expect(strips[1].find('dj-wave-overview')[0].className).toContain('is-dark');
+    expect(find('dj-wheel', 1).find('dj-warning')[0].hidden).toBe(false);
+    expect(find('dj-wheel', 0).find('dj-warning')[0].hidden).toBe(true);
+    expect(find('dj-wheel', 1).className).not.toContain('is-dark');
+    expect(strips[1].find('dj-wave-overview')[0].className).not.toContain('is-dark');
     expect(strips[1].find('dj-wave-detail')[0].className).not.toContain('is-dark');
     expect(strips[0].find('dj-wave-overview')[0].className).not.toContain('is-dark');
     engine.decks.b.pause();
     frame(665);
+    expect(find('dj-wheel', 1).find('dj-warning')[0].hidden).toBe(true);
     expect(find('dj-wheel', 1).className).not.toContain('is-dark');
     expect(strips[1].find('dj-wave-overview')[0].className).not.toContain('is-dark');
     expect(style).toHaveBeenCalledTimes(2);

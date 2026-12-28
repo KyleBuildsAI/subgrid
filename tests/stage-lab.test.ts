@@ -7,7 +7,7 @@ describe('stage lab', () => {
   it('plans all 27 strips or exactly the requested subset', () => {
     const plan = stripPlan(null, null);
     expect(plan.pairs.length * plan.styles.length).toBe(27);
-    expect(stripPlan('melt', 'scene-preset')).toEqual({ pairs: ['scene-preset'], styles: ['melt'] });
+    expect(stripPlan('melt', 'grid-flight')).toEqual({ pairs: ['grid-flight'], styles: ['melt'] });
     expect(() => stripPlan('invalid', null)).toThrow('--style');
     expect(() => stripPlan(null, 'invalid')).toThrow('--pair');
   });

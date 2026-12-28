@@ -8,6 +8,7 @@ import '@fontsource/barlow/400.css';
 import '@fontsource/barlow/500.css';
 import './styles/app.css';
 import './styles/controls.css';
+import { prepareAnalysisWorker } from './audio/analyze-track';
 import { OperatorApp } from './app/operator';
 import { startOutput } from './app/output';
 import { createPlatform, type Platform } from './app/platform';
@@ -40,6 +41,7 @@ function showFatal(error: unknown, platform: Platform): void {
 if (root) {
   const platform = createPlatform();
   const view = new URLSearchParams(location.search).get('view');
+  if (view !== 'output') prepareAnalysisWorker();
   const starting = view === 'output' ? startOutput(root, platform) : OperatorApp.start(root, platform);
   starting.catch((error: unknown) => showFatal(error, platform));
 }

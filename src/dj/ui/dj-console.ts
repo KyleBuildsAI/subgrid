@@ -241,13 +241,13 @@ function deckEffects(id: DeckId, mixer: DjMixer) {
     return dial.el;
   });
   const filter = new Knob({
-    label: 'FILTER', size: 'sm', min: -1, value: 0, defaultValue: 0, bipolar: true,
+    label: 'COLOR', size: 'sm', min: -1, value: 0, defaultValue: 0, bipolar: true,
     centreIsOff: true, isCentre: (amount) => Math.abs(amount) < 0.001,
     format: (amount) => Math.round(amount * 100) ? (amount > 0 ? '+' : '') + Math.round(amount * 100) : 'OFF',
     onInput: (amount) => mixer.setColor(id, amount),
   });
-  filter.el.title = name + ' filter · Choose the effect in Settings · Double-click to reset';
-  filter.el.setAttribute('aria-label', name + ' filter');
+  filter.el.title = name + ' color · Choose Color FX in the mixer · Double-click to reset';
+  filter.el.setAttribute('aria-label', name + ' color');
   filter.el.classList.add('dj-filter');
   return { filter: filter.el, row: h('div', { class: 'dj-effects' }, ...dials) };
 }
@@ -279,7 +279,10 @@ class DeckPanel {
     const letter = id.toUpperCase();
     const load = () => handlers.onLoadRequest(id);
     const track = h('button', { class: 'dj-title', type: 'button', title: `Load a track on deck ${letter}` }, this.title, this.artist);
-    track.addEventListener('click', load);
+    track.addEventListener('click', (event) => {
+      if (event.detail > 1) return;
+      load();
+    });
     this.pads = hotPads(deck, (index) => this.pendingCues.add(index));
     this.wheel = new JogWheel(deck, load);
     this.transport = new Transport(deck);

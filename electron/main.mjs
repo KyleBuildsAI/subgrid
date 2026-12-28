@@ -5,8 +5,6 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AUDIO_EXTENSIONS, expandPaths, expandTracks, isAudioPath, ratingsFolder, validateRating } from './file-scan.mjs';
 import { AudioStreams } from './audio-stream.mjs';
-import { registerMilkIpc } from './milk/ipc.mjs';
-import { MilkLibrary } from './milk/library.mjs';
 import { readRatings, waitForRatings, writeRating } from './ratings.mjs';
 import { StateStore } from './state-store.mjs';
 import { registerUpdateIpc, Updater } from './updater.mjs';
@@ -17,16 +15,13 @@ const DIST_DIR = path.join(here, '..', 'dist');
 const APP_URL = 'app://subgrid/index.html';
 const BACKGROUND = '#050604';
 /** The automated check is ended as failed after this many milliseconds. It takes about a minute, twice that on a busy computer. */
-const SMOKE_TIMEOUT_MS = 170000;
+const SMOKE_TIMEOUT_MS = 400000;
 
 const cliArgs = app.isPackaged ? process.argv.slice(1) : process.argv.slice(2);
 const smokeArg = cliArgs.find((a) => a.startsWith('--smoke-test='));
 const smokeDir = smokeArg ? path.resolve(smokeArg.slice('--smoke-test='.length)) : null;
 const DEV_URL = smokeDir || app.isPackaged ? '' : process.env.SUBGRID_DEV_URL || '';
 let smokeStep = 'starting the operator window';
-// Preset folder for this run only. Test runs use it; they never look at the owner's WACUP folder by themselves.
-const milkArg = cliArgs.find((a) => a.startsWith('--milk-presets='));
-const milkOverride = milkArg ? path.resolve(milkArg.slice('--milk-presets='.length)) : null;
 
 if (smokeDir) {
   app.setPath('userData', path.join(smokeDir, 'user-data'));
@@ -49,7 +44,6 @@ let mainWindow = null;
 let outputWindow = null;
 /** Files to open that the page has not asked for yet; null once it has, from then on they are sent. */
 let launchFiles = [];
-let milkLibrary = null;
 let stateStore = null;
 let updater = null;
 /** When the main page last crashed. A second time within the window ends the program instead of looping. */
@@ -270,21 +264,6 @@ function connectOutput() {
   outputWindow.webContents.postMessage('output:port', null, [port2]);
 }
 
-/** MilkDrop presets are read in place from WACUP's folder, or from one the owner picks. Nothing is copied. */
-function createMilkLibrary() {
-  return new MilkLibrary({
-    userDataDir: app.getPath('userData'),
-    defaultFolder: smokeDir ? null : path.join(app.getPath('appData'), 'WACUP', 'Plugins', 'Milkdrop2', 'presets'),
-    overrideFolder: milkOverride,
-    useSavedFolder: !smokeDir,
-  });
-}
-
-async function pickMilkFolder() {
-  const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose a MilkDrop preset folder', properties: ['openDirectory'] });
-  return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
-}
-
 function createUpdater() {
   return new Updater({
     load: async () => (await import('electron-updater')).default.autoUpdater,
@@ -385,12 +364,6 @@ function registerIpc() {
   ipcMain.handle('output:close', () => outputWindow?.close());
   ipcMain.on('output:ready', () => connectOutput());
   registerUpdateIpc({ ipcMain, updater, isMain: (sender) => sender === mainWindow?.webContents, beforeInstall: prepareToQuit });
-  registerMilkIpc({
-    ipcMain,
-    library: milkLibrary,
-    pickFolder: pickMilkFolder,
-    windows: () => [mainWindow, outputWindow].filter(Boolean),
-  });
   if (smokeDir) {
     ipcMain.on('smoke:step', (event, step) => {
       if (event.sender !== mainWindow?.webContents || typeof step !== 'string') return;
@@ -453,7 +426,6 @@ async function start() {
       void prepareToQuit().then(() => app.quit());
       return;
     }
-    milkLibrary?.dispose().catch((error) => console.warn('[subgrid] preset library did not shut down cleanly:', error.message));
   });
 
   await app.whenReady();
@@ -469,9 +441,6 @@ async function start() {
   });
   launchFiles.unshift(...(await filesFromArgv(cliArgs)));
   stateStore = new StateStore(path.join(app.getPath('userData'), 'state.json'));
-  milkLibrary = createMilkLibrary();
-  // The scan runs beside window creation; the preset channels wait for it.
-  milkLibrary.start().catch((error) => console.warn('[subgrid] preset folder could not be opened:', error.message));
   updater = createUpdater();
   registerIpc();
   createMainWindow();

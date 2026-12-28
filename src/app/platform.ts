@@ -5,7 +5,6 @@
 
 import type { ExpandedTrack } from '../../electron/file-scan.mjs';
 import type { Rating, RatingChanges } from '../../electron/ratings.mjs';
-import type { MilkLibraryStatus, MilkPresetBody, MilkPresetEntry, MilkPresetFailure, MilkTextureFile } from '../milk/milk-types';
 
 export interface TrackMeta {
   title: string | null;
@@ -85,14 +84,6 @@ interface DesktopBridge {
   updateDownload(): Promise<void>;
   updateInstall(): Promise<void>;
   onUpdateStatus(callback: (status: UpdateStatus) => void): void;
-  milkStatus(): Promise<MilkLibraryStatus>;
-  milkList(): Promise<MilkPresetEntry[]>;
-  milkLoad(id: string): Promise<{ ok: true; body: MilkPresetBody } | { ok: false; message: string }>;
-  milkTextures(names: string[]): Promise<{ name: string; bytes: Uint8Array; mime: string }[]>;
-  milkChooseFolder(): Promise<MilkLibraryStatus | null>;
-  milkResetFolder(): Promise<MilkLibraryStatus>;
-  onMilkStatus(callback: (status: MilkLibraryStatus) => void): () => void;
-  milkFailures(): Promise<MilkPresetFailure[]>;
   windowMinimize(): void;
   windowToggleMaximize(): void;
   windowClose(): void;
@@ -143,21 +134,6 @@ export interface Platform {
   /** Closes the program, installs the downloaded version and starts it. */
   updateInstall(): Promise<void>;
   onUpdateStatus(callback: (status: UpdateStatus) => void): void;
-  /** The MilkDrop preset folder the shell found or the owner chose. Empty in the browser. */
-  milkStatus(): Promise<MilkLibraryStatus>;
-  milkList(): Promise<MilkPresetEntry[]>;
-  /** Converted preset for an id from milkList. Rejects with the converter's message when it does not convert. */
-  milkLoad(id: string): Promise<MilkPresetBody>;
-  /** Image files for the texture names of a preset; names without a file are left out. */
-  milkTextures(names: string[]): Promise<MilkTextureFile[]>;
-  /** Null when the folder dialog is cancelled. */
-  milkChooseFolder(): Promise<MilkLibraryStatus | null>;
-  /** Back to auto-detection. */
-  milkResetFolder(): Promise<MilkLibraryStatus>;
-  /** Scan and conversion progress. Returns a function that stops listening. */
-  onMilkStatus(listener: (status: MilkLibraryStatus) => void): () => void;
-  /** Presets of the current folder that did not convert, with ids from milkList. Empty in the browser. */
-  milkFailures(): Promise<MilkPresetFailure[]>;
   /**
    * True when the page draws the minimise / maximise / close buttons itself and the window calls
    * below act on a real window (desktop shell). False in the browser, where they do nothing.
@@ -305,18 +281,6 @@ function desktopPlatform(bridge: DesktopBridge): Platform {
     updateDownload: () => bridge.updateDownload(),
     updateInstall: () => bridge.updateInstall(),
     onUpdateStatus: (callback) => bridge.onUpdateStatus(callback),
-    milkStatus: () => bridge.milkStatus(),
-    milkList: () => bridge.milkList(),
-    async milkLoad(id) {
-      const result = await bridge.milkLoad(id);
-      if (!result.ok) throw new Error(result.message);
-      return result.body;
-    },
-    milkTextures: async (names) => (await bridge.milkTextures(names)).map(({ name, bytes, mime }) => ({ name, bytes: toArrayBuffer(bytes), mime })),
-    milkChooseFolder: () => bridge.milkChooseFolder(),
-    milkResetFolder: () => bridge.milkResetFolder(),
-    onMilkStatus: (listener) => bridge.onMilkStatus(listener),
-    milkFailures: () => bridge.milkFailures(),
     hasWindowButtons: true,
     windowMinimize: () => bridge.windowMinimize(),
     windowToggleMaximize: () => bridge.windowToggleMaximize(),
@@ -345,9 +309,6 @@ function pickWithInput(options: { folder: boolean }): Promise<TrackSource[]> {
 }
 
 const STORAGE_KEY = 'subgrid-state';
-
-/** The browser has no preset folder: only the built-in presets exist there. */
-const NO_MILK_LIBRARY: MilkLibraryStatus = { folder: null, source: 'none', total: 0, converted: 0, failed: 0, busy: false };
 
 /**
  * A browser tab is never a maximised app window: the listener hears "not maximised" once, after
@@ -428,16 +389,6 @@ function browserPlatform(): Platform {
     updateDownload: async () => undefined,
     updateInstall: async () => undefined,
     onUpdateStatus: () => undefined,
-    milkStatus: async () => ({ ...NO_MILK_LIBRARY }),
-    milkList: async () => [],
-    milkLoad: async () => {
-      throw new Error('The preset folder needs the desktop app.');
-    },
-    milkTextures: async () => [],
-    milkChooseFolder: async () => null,
-    milkResetFolder: async () => ({ ...NO_MILK_LIBRARY }),
-    onMilkStatus: () => () => undefined,
-    milkFailures: async () => [],
     hasWindowButtons: false,
     windowMinimize: () => undefined,
     windowToggleMaximize: () => undefined,

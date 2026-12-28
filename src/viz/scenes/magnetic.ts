@@ -97,7 +97,9 @@ export class MagneticScene implements VizScene {
 
   update(f: VizFrame, t: number, colors: SceneColors, fade: number): void {
     if (f.kickCount !== this.lastKick) {
-      this.morph += 0.5 * Math.min(1, f.kick);
+      // Phase follows the hit, not how far its envelope decayed before this display refreshed.
+      // The radius still follows the live kick envelope.
+      this.morph += 0.5 * Math.min(4, Math.max(0, f.kickCount - this.lastKick));
       this.lastKick = f.kickCount;
     }
     const energy = 0.45 + 0.55 * f.intensity;

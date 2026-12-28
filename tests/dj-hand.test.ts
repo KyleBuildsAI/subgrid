@@ -96,6 +96,73 @@ describe('the hand at 48 kHz', () => {
     expect(delay).toBeLessThan(0.036);
   });
 
+  it.each([44100, 48000])('smooths a slow 70 px radius turn with irregular mouse packets at %i Hz', rate => {
+    const hand = new Hand(rate);
+    const speed = 0.2;
+    const secondsPerRad = 1.8 / (2 * Math.PI);
+    let last = 0;
+    let angle = 0;
+    let tick = 1;
+    let error = 0;
+    let count = 0;
+    let travel = 0;
+    let requested = 0;
+    for (let block = 0; block < rate * 2.2; block += 128) {
+      // A mouse sends no event until either axis crosses a whole pixel.
+      while (tick <= 2000 && (tick + Math.abs(jitter[tick % jitter.length])) * rate / 1000 <= block) {
+        const turn = speed * tick / 1000 / secondsPerRad;
+        const next = Math.atan2(Math.round(70 * Math.sin(turn)), Math.round(70 * Math.cos(turn)));
+        if (next !== angle) {
+          const distance = (next - angle) * secondsPerRad * rate;
+          hand.push(distance, (tick - last) * rate / 1000);
+          requested += distance;
+          angle = next;
+          last = tick;
+        }
+        tick++;
+      }
+      for (let i = 0; i < 128; i++) {
+        const v = hand.step();
+        travel += v;
+        if (block < rate * 0.2 || block > rate * 1.99) continue;
+        count++;
+        error += (speed - v) ** 2;
+      }
+    }
+    expect(travel).toBeCloseTo(requested, 5);
+    expect(Math.sqrt(error / count) / speed).toBeLessThan(0.09);
+    expect(hand.moving).toBe(false);
+  });
+
+  it('spreads equal timestamps over their actual interval rather than adding fake time', () => {
+    const hand = new Hand(RATE);
+    let movement = 0;
+    for (let frame = 0; frame < RATE * 0.25; frame++) {
+      if (frame % 384 === 0) {
+        for (let i = 0; i < 8; i++) hand.push(48, i === 0 ? 384 : 0);
+      }
+      const speed = hand.step();
+      if (frame >= RATE * 0.1) expect(speed).toBeCloseTo(1, 4);
+      movement += speed;
+    }
+    while (hand.moving) movement += hand.step();
+    expect(movement).toBeCloseTo(32 * 384, 4);
+  });
+
+  it('avoids a short burst of speed when a report spans a 45 ms frame', () => {
+    const hand = new Hand(RATE);
+    hand.push(RATE * 0.045, RATE * 0.045);
+    let peak = 0;
+    let distance = 0;
+    for (let frame = 0; frame < RATE * 0.15; frame++) {
+      const v = hand.step();
+      peak = Math.max(peak, v);
+      distance += v;
+    }
+    expect(peak).toBeLessThanOrEqual(1.001);
+    expect(distance).toBeCloseTo(RATE * 0.045, 4);
+  });
+
   it.each([[1, 0.06], [0.5, 0.12]])('turns whole pixels of a 1000 Hz mouse into an even speed of %f', (speed, limit) => {
     // The ring of a wheel in a small window: 82 pixels from the spindle.
     const radius = 82;

@@ -1,44 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Mixer } from '../src/app/mixer';
-import { nativeVisual, presetVisual, selection } from '../src/app/stage-logic';
+import { nativeVisual, selection } from '../src/app/stage-logic';
 import { StageView } from '../src/app/stage-view';
 import { CUT } from '../src/app/visual';
-import { MilkEngine } from '../src/milk/milk-engine';
-import type { MilkTextureFile } from '../src/milk/milk-types';
 import { createFrame } from '../src/viz/frame';
 import { NATIVE_SCENES } from '../src/viz/scene-info';
 import { Visualizer } from '../src/viz/visualizer';
 
 // Keep all scheduling, cancellation, canvas switching and sampling in the real StageView.
 vi.mock('../src/app/mixer', () => ({ Mixer: { create: vi.fn() } }));
-vi.mock('../src/milk/milk-engine', () => ({ MilkEngine: { create: vi.fn() } }));
 vi.mock('../src/viz/visualizer', () => ({ Visualizer: { create: vi.fn() } }));
-
-function preset(name: string, textures: MilkTextureFile[] = []) {
-  return presetVisual({
-    id: `builtin:${name}`, name, textures,
-    body: {
-      preset: { name }, textures: textures.map((texture) => texture.name),
-      flags: { hasWarpShader: false, hasCompShader: false, warpIgnoresMeshUv: false },
-    },
-  });
-}
 
 function canvas(): HTMLCanvasElement {
   return { style: {}, width: 960, height: 540, after: vi.fn(), remove: vi.fn() } as unknown as HTMLCanvasElement;
-}
-
-function deck(element: HTMLCanvasElement) {
-  return {
-    canvas: element, contextLost: false,
-    onContextLost: null as (() => void) | null,
-    onContextRestored: null as ((error: Error | null) => void) | null,
-    onPresetError: null as ((error: Error) => void) | null,
-    frame: vi.fn(() => true), loadPreset: vi.fn(async () => undefined),
-    startFrom: vi.fn(), resume: vi.fn(), requestPresent: vi.fn(), setTextures: vi.fn(),
-    glance: vi.fn(async () => new Uint8Array([255, 255, 255, 255])),
-    gpuDone: vi.fn(async () => undefined), dispose: vi.fn(),
-  };
 }
 
 /** Drain loader tasks without advancing the stage clock or waiting for real timers. */
@@ -54,7 +28,6 @@ async function setup(drawFirst = true) {
     observe = vi.fn();
     disconnect = vi.fn();
   });
-  const decks: ReturnType<typeof deck>[] = [];
   const viz = {
     canvas: canvas(), sceneNames: NATIVE_SCENES.map(({ name }) => name), onLost: null as (() => void) | null,
     setPalette: vi.fn(),
@@ -70,15 +43,10 @@ async function setup(drawFirst = true) {
     return mixer as unknown as Mixer;
   });
   vi.mocked(Visualizer.create).mockResolvedValue(viz as unknown as Visualizer);
-  vi.mocked(MilkEngine.create).mockImplementation(async (element) => {
-    const engine = deck(element);
-    decks.push(engine);
-    return engine as unknown as MilkEngine;
-  });
   const host = { getBoundingClientRect: () => ({ width: 960, height: 540 }) } as unknown as HTMLElement;
-  const stage = await StageView.create(host, { maxPixelRatio: 1, sampleRate: () => 48000 });
+  const stage = await StageView.create(host, { maxPixelRatio: 1 });
   const frame = createFrame();
-  const source = { features: vi.fn(() => frame), pcm: vi.fn(() => null) };
+  const source = { features: vi.fn(() => frame) };
   const step = (ms: number) => stage.step(ms, source);
   if (drawFirst) {
     step(-1);
@@ -88,14 +56,7 @@ async function setup(drawFirst = true) {
   const frames = (startMs: number, count: number) => {
     for (let i = 0; i < count; i++) step(startMs + i * 1000 / 240);
   };
-  const showFirst = async () => {
-    const shown = stage.show(preset('first'), CUT);
-    await settled();
-    frames(0, 62);
-    expect(await shown).toBe(true);
-    return decks[0];
-  };
-  return { stage, decks, viz, mixer, source, step, frames, showFirst };
+  return { stage, viz, mixer, source, step, frames };
 }
 
 afterEach(() => {
@@ -125,77 +86,71 @@ describe('StageView with simulated renderers', () => {
     expect(step(10)).toBe(mixer.canvas);
   });
 
-  it('posts each startup step after two more presented frames and never ticks the decks', async () => {
-    const { stage, decks, viz, step, source } = await setup(false);
+  it('posts each startup step after two more presented frames and compiles all 100 on request', async () => {
+    const { stage, viz, step, source } = await setup(false);
     const ready = stage.prepareAll();
     expect(stage.prepareAll()).toBe(ready);
     await settled();
-    expect(decks).toHaveLength(0);
-    const steps = () => decks.length + viz.compileScene.mock.calls.length;
-    for (let i = 0; i < 2 + stage.sceneCount; i++) {
+    for (let i = 0; i < stage.sceneCount; i++) {
       step(2 * i);
-      expect(steps()).toBe(i);
+      expect(viz.compileScene).toHaveBeenCalledTimes(i);
       await settled();
-      expect(steps()).toBe(i + 1);
+      expect(viz.compileScene).toHaveBeenCalledTimes(i + 1);
       step(2 * i + 1);
       await settled();
-      expect(steps()).toBe(i + 1);
+      expect(viz.compileScene).toHaveBeenCalledTimes(i + 1);
     }
     await ready;
-    expect(decks).toHaveLength(2);
     expect(viz.compileScene.mock.calls.flat()).toEqual(NATIVE_SCENES.map((_, i) => i));
-    for (const deck of decks) expect(deck.frame).not.toHaveBeenCalled();
-    expect(source.pcm).not.toHaveBeenCalled();
+    expect(source.features).toHaveBeenCalledTimes(200);
   });
 
-  it('shares in-flight startup work and yields to a show through its last mixed frame', async () => {
-    const { stage, decks, step, frames } = await setup(false);
-    let finish!: () => void;
-    vi.mocked(MilkEngine.create).mockImplementationOnce((element) => {
-      const engine = deck(element);
-      decks.push(engine);
-      return new Promise((resolve) => { finish = () => resolve(engine as unknown as MilkEngine); });
-    });
-    const ready = stage.prepareAll();
+  it('limits initial compilation to four nearby scenes, wrapping from scene 100', async () => {
+    const { stage, viz, step } = await setup(false);
+    await stage.show(nativeVisual(99), CUT);
+    viz.compileScene.mockClear();
+    const ready = stage.prepareAll(4);
+    for (let i = 0; i < 14; i++) {
+      step(i);
+      await settled();
+    }
+    await ready;
+    expect(viz.compileScene.mock.calls.flat()).toEqual([99, 0, 1, 2]);
+  });
+
+  it('yields to a manual show through its last mixed frame', async () => {
+    const { stage, viz, step, frames } = await setup(false);
+    const ready = stage.prepareAll(4);
     step(0);
     await settled();
-    const show = stage.show(preset('first'), selection());
-    expect(MilkEngine.create).toHaveBeenCalledOnce();
-    finish();
-    await settled();
-    frames(10, 61);
+    const show = stage.show(nativeVisual(37), selection());
     expect(await show).toBe(true);
-    step(270);
+    frames(10, 61);
     await settled();
-    expect(decks).toHaveLength(1);
-    step(870);
+    expect(viz.compileScene.mock.calls.flat()).toEqual([0, 37]);
+    step(610);
     await settled();
-    expect(decks).toHaveLength(2);
+    expect(viz.compileScene.mock.calls.flat()).toEqual([0, 37, 38]);
     stage.dispose();
     await ready;
   });
 
   it('leaves failed startup steps available to retry without rejecting prepareAll', async () => {
-    const { stage, decks, viz, step } = await setup(false);
-    vi.mocked(MilkEngine.create).mockRejectedValueOnce(new Error('context'));
+    const { stage, viz, step } = await setup(false);
     viz.compileScene.mockRejectedValueOnce(new Error('pipeline'));
-    const ready = stage.prepareAll();
-    for (let i = 0; i < 2 * (stage.sceneCount + 2); i++) {
+    const ready = stage.prepareAll(2);
+    for (let i = 0; i < 4; i++) {
       step(i);
       await settled();
     }
     await ready;
-    expect(decks).toHaveLength(1);
     await stage.cue(nativeVisual(0));
     expect(viz.compileScene.mock.calls.filter(([index]) => index === 0)).toHaveLength(2);
-    const retry = stage.cue(preset('first'));
-    await settled();
-    expect(decks).toHaveLength(2);
     stage.dispose();
-    expect(await retry).toBe(false);
   });
+
   it('uses one native draw at rest and switches visibility on the exact endpoint frames', async () => {
-    const { stage, viz, mixer, decks, step, source } = await setup();
+    const { stage, viz, mixer, step, source } = await setup();
     expect(step(10)).toBe(viz.canvas);
     expect(viz.renderFrame.mock.calls[0][2]).toBe(0);
     expect(mixer.draw).not.toHaveBeenCalled();
@@ -216,8 +171,7 @@ describe('StageView with simulated renderers', () => {
     expect(mixer.draw.mock.lastCall?.[1]).toBe(1);
     expect(mixer.canvas.style.visibility).toBe('hidden');
     expect(viz.canvas.style.visibility).toBe('visible');
-    expect(decks).toHaveLength(0);
-    expect(source.pcm).not.toHaveBeenCalled();
+    expect(source.features).toHaveBeenCalledTimes(4);
   });
 
   it('resolves overtaken requests before their driver returns and ignores stale completions', async () => {
@@ -236,81 +190,6 @@ describe('StageView with simulated renderers', () => {
     step(0);
     expect(stage.cued).toBeNull();
     expect(stage.showing?.id).toBe(nativeVisual(3).id);
-  });
-
-  it('warms off screen at 60 Hz, samples the warm picture, then spends nothing until show', async () => {
-    const { stage, decks, viz, mixer, step, frames, source } = await setup();
-    const target = preset('first');
-    const cue = stage.cue(target);
-    await settled();
-    expect(stage.wantsPcm).toBe(true);
-    const engine = decks[0];
-    engine.glance.mockResolvedValueOnce(new Uint8Array([0, 0, 0, 255]));
-    frames(0, 601);
-    expect(await cue).toEqual({ lit: 1, white: 0, motion: 1 });
-    expect(engine.startFrom).toHaveBeenCalledExactlyOnceWith(viz.canvas);
-    expect(engine.frame).toHaveBeenCalledTimes(151);
-    expect(engine.glance).toHaveBeenCalledTimes(7);
-    expect(stage.cued).toBe(target.id);
-    expect(stage.wantsPcm).toBe(false);
-    source.pcm.mockClear();
-    step(9000);
-    expect(source.pcm).not.toHaveBeenCalled();
-    expect(engine.frame).toHaveBeenCalledTimes(151);
-    expect(await stage.show(target, selection())).toBe(true);
-    expect(stage.cued).toBeNull();
-    expect(engine.resume).toHaveBeenCalledTimes(1);
-    expect(step(9010)).toBe(mixer.canvas);
-    mixer.copy.mockClear();
-    engine.frame.mockReturnValueOnce(false);
-    step(9014);
-    expect(mixer.copy).toHaveBeenCalledExactlyOnceWith(0, viz.canvas);
-    await stage.gpuDone();
-    expect(engine.gpuDone).toHaveBeenCalledTimes(1);
-    expect(mixer.gpuDone).toHaveBeenCalledTimes(1);
-    expect(step(9610)).toBe(engine.canvas);
-    expect(engine.requestPresent).toHaveBeenCalled();
-    vi.clearAllMocks();
-    frames(10000, 60);
-    expect(engine.frame).toHaveBeenCalledTimes(60);
-    expect(viz.renderFrame).not.toHaveBeenCalled();
-    expect(mixer.draw).not.toHaveBeenCalled();
-    expect(mixer.copy).not.toHaveBeenCalled();
-    expect(source.pcm).toHaveBeenCalledTimes(60);
-  });
-
-  it('promotes a partly warm preset at a quarter second and queues warming until the mix ends', async () => {
-    const { stage, decks, frames, step, mixer } = await setup();
-    const first = preset('first');
-    const cue = stage.cue(first);
-    await settled();
-    frames(0, 24);
-    const show = stage.show(first, selection());
-    expect(await cue).toBe(false);
-    const next = stage.cue(preset('second'));
-    frames(100, 36);
-    expect(stage.transitioning).toBe(false);
-    step(250);
-    expect(await show).toBe(true);
-    expect(stage.transitioning).toBe(true);
-    expect(step(260)).toBe(mixer.canvas);
-    step(850);
-    expect(decks).toHaveLength(1);
-    step(860);
-    await settled();
-    expect(decks).toHaveLength(2);
-    frames(900, 601);
-    await next;
-    expect(decks[1].startFrom).toHaveBeenCalledWith(decks[0].canvas);
-    expect(await stage.show(preset('second'), CUT)).toBe(true);
-    step(3450);
-    const third = stage.show(preset('third'), CUT);
-    await settled();
-    frames(3500, 62);
-    expect(await third).toBe(true);
-    expect(decks).toHaveLength(2);
-    expect(decks[0].startFrom).toHaveBeenLastCalledWith(decks[1].canvas);
-    expect(step(3800)).toBe(decks[0].canvas);
   });
 
   it('keeps both scenes moving until the requested scene has compiled', async () => {
@@ -333,84 +212,6 @@ describe('StageView with simulated renderers', () => {
     expect(mixer.draw.mock.lastCall?.[1]).toBe(0);
   });
 
-  it('borrows A immediately, keeps B alive, and holds only at the third preset handoff', async () => {
-    const { stage, decks, step, showFirst, frames, mixer } = await setup();
-    const a = await showFirst();
-    const second = stage.show(preset('second'), selection(2));
-    await settled();
-    frames(300, 61);
-    await second;
-    const b = decks[1];
-    step(560);
-    step(1160);
-    vi.clearAllMocks();
-    let finish!: () => void;
-    a.loadPreset.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(undefined); }));
-    const third = stage.show(preset('third'), selection());
-    step(1165);
-    await settled();
-    step(1170);
-    expect(a.frame).not.toHaveBeenCalled();
-    expect(b.frame).toHaveBeenCalledTimes(2);
-    expect(mixer.copy.mock.calls.map((call) => call[0])).toEqual([1, 1]);
-    expect(mixer.hold).not.toHaveBeenCalled();
-    finish();
-    await settled();
-    frames(1200, 60);
-    expect(a.startFrom).toHaveBeenCalledExactlyOnceWith(mixer.canvas);
-    expect(b.frame).toHaveBeenCalledTimes(62);
-    expect(mixer.hold).not.toHaveBeenCalled();
-    expect(stage.showing?.id).toBe('builtin:second');
-    step(1450);
-    expect(await third).toBe(true);
-    expect(mixer.hold).toHaveBeenCalledOnce();
-    expect(mixer.draw.mock.lastCall?.[1]).toBeCloseTo(0.445);
-    step(1455);
-    expect(mixer.draw.mock.lastCall?.[1]).toBe(0);
-    expect(step(2055)).toBe(a.canvas);
-    expect(stage.showing?.id).toBe('builtin:third');
-  });
-
-  it('copies A before reusing it and lets B run alone if its transition finishes first', async () => {
-    const { stage, decks, step, showFirst, frames, mixer } = await setup();
-    const a = await showFirst();
-    const second = stage.show(preset('second'), selection(0.1));
-    await settled();
-    frames(300, 61);
-    await second;
-    const b = decks[1];
-    const third = stage.show(preset('third'), selection());
-    await settled();
-    expect(a.loadPreset).toHaveBeenCalledTimes(1);
-    step(560);
-    expect(mixer.copy).toHaveBeenCalledWith(0, a.canvas);
-    await settled();
-    expect(a.loadPreset).toHaveBeenCalledTimes(2);
-    frames(570, 24);
-    expect(step(670)).toBe(b.canvas);
-    expect(stage.transitioning).toBe(false);
-    frames(675, 40);
-    expect(await third).toBe(true);
-    expect(mixer.hold).not.toHaveBeenCalled();
-    step(845);
-    expect(mixer.copy).toHaveBeenCalledWith(0, b.canvas);
-  });
-
-  it('uses the free deck when B is native and keeps the outgoing preset drawing', async () => {
-    const { stage, decks, step, showFirst, mixer } = await setup();
-    const a = await showFirst();
-    await stage.show(nativeVisual(2), selection());
-    step(300);
-    const pending = stage.show(preset('third'), selection());
-    await settled();
-    a.frame.mockClear();
-    step(350);
-    expect(a.frame).toHaveBeenCalledOnce();
-    expect(decks[1].startFrom).toHaveBeenCalledWith(mixer.canvas);
-    stage.dispose();
-    expect(await pending).toBe(false);
-  });
-
   it('starts each rapid show on the last displayed mix and never recopies an older A', async () => {
     const { stage, mixer, viz, step } = await setup();
     for (let i = 0; i < 10; i++) {
@@ -428,47 +229,6 @@ describe('StageView with simulated renderers', () => {
     expect(stage.transitioning).toBe(false);
   });
 
-  it('falls back to native during a lost deck, cuts while the mixer is lost and resumes on restore', async () => {
-    const { stage, viz, mixer, showFirst, step } = await setup();
-    const engine = await showFirst();
-    engine.contextLost = true;
-    engine.onContextLost?.();
-    expect(step(300)).toBe(viz.canvas);
-    engine.contextLost = false;
-    engine.onContextRestored?.(null);
-    expect(step(400)).toBe(engine.canvas);
-    mixer.ready = false;
-    await stage.show(nativeVisual(1), selection());
-    expect(step(500)).toBe(viz.canvas);
-    expect(stage.transitioning).toBe(false);
-    mixer.ready = true;
-    await stage.show(nativeVisual(2), selection());
-    expect(step(600)).toBe(mixer.canvas);
-    mixer.ready = false;
-    expect(step(610)).toBe(viz.canvas);
-    expect(stage.transitioning).toBe(false);
-  });
-
-  it('keeps warming from a timer while the window presents one frame a second', async () => {
-    const { stage, decks, step } = await setup();
-    const pcm = vi.fn(() => null);
-    const cue = stage.cue(preset('hidden'));
-    await settled();
-    stage.warmHidden(900, pcm);
-    expect(decks[0].frame).not.toHaveBeenCalled();
-    step(1000);
-    expect(decks[0].startFrom).toHaveBeenCalledOnce();
-    for (let ms = 1033; ms < 9000 && !stage.cued; ms += 33) {
-      stage.warmHidden(ms, pcm);
-      await Promise.resolve();
-      await Promise.resolve();
-    }
-    await settled();
-    expect(await cue).not.toBe(false);
-    expect(stage.cued).toBe('builtin:hidden');
-    expect(decks[0].startFrom).toHaveBeenCalledOnce();
-  });
-
   it('replaces the native renderer after its graphics device is lost, trying again when that fails', async () => {
     const { stage, viz, source, step } = await setup();
     stage.start(source);
@@ -483,35 +243,126 @@ describe('StageView with simulated renderers', () => {
     expect(fresh.onLost).toBeTypeOf('function');
   });
 
-  it('distinguishes failure of a hidden deck from failure of a preset in the picture', async () => {
-    const { stage, decks, showFirst, step } = await setup();
-    const first = await showFirst();
-    const failure = vi.fn();
-    stage.onPresetFailure = failure;
-    const cue = stage.cue(preset('broken'));
-    await settled();
-    decks[1].onPresetError?.(new Error('Internal shader diagnostic'));
-    await expect(cue).rejects.toThrow('This preset could not start.');
-    expect(failure).not.toHaveBeenCalled();
-    expect(step(300)).toBe(first.canvas);
-    first.onPresetError?.(new Error('Internal shader diagnostic'));
-    expect(failure).toHaveBeenCalledExactlyOnceWith({ id: 'builtin:first', message: 'This preset stopped drawing.' });
+  it('promotes a pending cue without compiling it twice, keeping the following cue in order', async () => {
+    const { stage, viz } = await setup();
+    let finish!: () => void;
+    viz.compileScene.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
+    const cue = stage.cue(nativeVisual(99));
+    const show = stage.show(nativeVisual(99), selection());
+    const stale = stage.cue(nativeVisual(16));
+    const next = stage.cue(nativeVisual(66));
+    expect(await cue).toBe(false);
+    expect(await stale).toBe(false);
+    expect(viz.compileScene.mock.calls.flat()).toEqual([99]);
+    finish();
+    expect(await show).toBe(true);
+    expect(await next).toBeNull();
+    expect(stage.cued).toBe(nativeVisual(66).id);
+    expect(viz.compileScene.mock.calls.flat()).toEqual([99, 66]);
   });
 
-  it('closes the replaced preset bitmap and cancels an unfinished cue on disposal', async () => {
-    const { stage, decks } = await setup();
-    const bitmap = { close: vi.fn() };
-    vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
-    const cue = stage.cue(preset('image', [{ name: 'map', bytes: new ArrayBuffer(1), mime: 'image/png' }]));
+  it('keeps the visible scene when another fails to compile and allows a manual retry', async () => {
+    const { stage, viz } = await setup();
+    viz.compileScene.mockRejectedValueOnce(new Error('shader'));
+    await expect(stage.show(nativeVisual(83), selection())).rejects.toThrow('could not start');
+    expect(stage.showing).toEqual(nativeVisual(0));
+    expect(await stage.show(nativeVisual(83), CUT)).toBe(true);
+    expect(stage.showing).toEqual(nativeVisual(83));
+  });
+
+  it('distinguishes a failing outgoing scene from the valid destination', async () => {
+    const { stage, viz, step } = await setup();
+    const failures = vi.fn();
+    stage.onSceneFailure = failures;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await stage.show(nativeVisual(99), selection());
+      viz.renderFrame.mockImplementationOnce(() => { throw new Error('outgoing shader'); });
+      expect(step(0)).toBe(viz.canvas);
+      expect(stage.transitioning).toBe(false);
+      expect(failures).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeVisual(0).id }));
+      expect(viz.renderFrame.mock.lastCall?.[2]).toBe(99);
+      step(20);
+      expect(viz.renderFrame.mock.lastCall?.[2]).toBe(99);
+    } finally { log.mockRestore(); }
+  });
+
+  it('keeps a visible fallback during a live scene failure until a valid replacement arrives', async () => {
+    const { stage, viz, step } = await setup();
+    const failures = vi.fn();
+    stage.onSceneFailure = failures;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await stage.show(nativeVisual(21), CUT);
+      viz.renderFrame.mockImplementationOnce(() => { throw new Error('shader'); });
+      step(0);
+      step(16);
+      expect(failures).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeVisual(21).id }));
+      expect(viz.renderFrame.mock.lastCall?.[2]).toBe(0);
+      await stage.show(nativeVisual(63), selection());
+      expect(step(32)).toBe(viz.canvas);
+      expect(viz.renderFrame.mock.lastCall?.[2]).toBe(63);
+      expect(stage.transitioning).toBe(false);
+    } finally { log.mockRestore(); }
+  });
+
+  it('cuts to the new scene when the compositor fails without blaming either shader', async () => {
+    const { stage, viz, mixer, step } = await setup();
+    const failures = vi.fn();
+    stage.onSceneFailure = failures;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await stage.show(nativeVisual(68), selection());
+      mixer.draw.mockImplementationOnce(() => { throw new Error('compositor lost'); });
+      expect(step(120)).toBe(viz.canvas);
+      expect(stage.transitioning).toBe(false);
+      expect(failures).not.toHaveBeenCalled();
+      expect(viz.renderFrame.mock.lastCall?.[2]).toBe(68);
+      expect(log).toHaveBeenCalledOnce();
+    } finally { log.mockRestore(); }
+  });
+
+  it('rebuilds the cued pipeline on a fresh device before it is needed', async () => {
+    const { stage, viz } = await setup();
+    await stage.cue(nativeVisual(99));
+    const fresh = { ...viz, canvas: canvas(), compileScene: vi.fn(async () => undefined) };
+    vi.mocked(Visualizer.create).mockResolvedValueOnce(fresh as unknown as Visualizer);
+    viz.onLost?.();
     await settled();
-    expect(bitmap.close).not.toHaveBeenCalled();
-    const next = stage.cue(preset('replacement'));
-    expect(await cue).toBe(false);
-    await settled();
-    expect(bitmap.close).toHaveBeenCalledTimes(1);
+    expect(fresh.compileScene).toHaveBeenCalledExactlyOnceWith(99);
+    expect(await stage.show(nativeVisual(99), selection())).toBe(true);
+    expect(fresh.compileScene).toHaveBeenCalledTimes(1);
+  });
+
+  it('cuts cleanly through mixer context loss and blends again after restore', async () => {
+    const { stage, viz, mixer, step } = await setup();
+    await stage.show(nativeVisual(2), selection());
+    expect(step(0)).toBe(mixer.canvas);
+    mixer.ready = false;
+    expect(step(16)).toBe(viz.canvas);
+    expect(stage.transitioning).toBe(false);
+    await stage.show(nativeVisual(9), selection());
+    expect(step(32)).toBe(viz.canvas);
+    mixer.ready = true;
+    await stage.show(nativeVisual(71), selection());
+    expect(step(48)).toBe(mixer.canvas);
+  });
+
+  it('cancels active and queued work, outstanding reads, and late driver responses on disposal', async () => {
+    const { stage, viz, mixer } = await setup();
+    let finish!: () => void;
+    viz.compileScene.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
+    const showing = stage.show(nativeVisual(71), selection());
+    const cue = stage.cue(nativeVisual(0));
+    const first = stage.measureLit(), second = stage.measureLit();
     stage.dispose();
-    expect(await next).toBe(false);
-    expect(decks[0].dispose).toHaveBeenCalledTimes(1);
-    expect(bitmap.close).toHaveBeenCalledTimes(1);
+    expect(await Promise.all([showing, cue, first, second])).toEqual([false, false, 0, 0]);
+    expect(viz.dispose).toHaveBeenCalledOnce();
+    expect(mixer.dispose).toHaveBeenCalledOnce();
+    finish();
+    await settled();
+    expect(stage.showing).toBeNull();
+    expect(stage.cued).toBeNull();
+    expect(await stage.show(nativeVisual(52), CUT)).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import type { VisualEntry } from '../app/visual';
-import { MILK_BUILTIN_GROUP, type MilkLibraryStatus } from '../milk/milk-types';
+import { inMix } from '../app/visual-list';
 
 /**
  * The visual list's logic, kept free of the DOM so it runs under Node: search, group filter,
@@ -9,9 +9,7 @@ import { MILK_BUILTIN_GROUP, type MilkLibraryStatus } from '../milk/milk-types';
 
 /** Name shown for a group in headers and chips. */
 export function groupLabel(group: string): string {
-  if (group === MILK_BUILTIN_GROUP) return 'SUBGRID';
-  if (group === '') return 'FOLDER';
-  return group;
+  return group || 'OTHER';
 }
 
 /** Lower-case words of a search query; an empty list matches everything. */
@@ -27,9 +25,11 @@ export function matchesTerms(lowerName: string, terms: readonly string[]): boole
 
 /**
  * True when every name that matches `next` also matches `previous`, so the new search may run
- * over the previous result instead of the whole list. That holds when text was only appended.
+ * over the previous result instead of the whole list. A number selects an exact
+ * scene, so typing 10 after 1 must search beyond the previous one-row result.
  */
 export function isRefinement(previous: string, next: string): boolean {
+  if (/(?:^|\s)\d+$/.test(previous) && next.length > previous.length) return false;
   return previous.length > 0 && next.length >= previous.length && next.toLowerCase().startsWith(previous.toLowerCase());
 }
 
@@ -54,7 +54,7 @@ export function matchRanges(lowerName: string, terms: readonly string[]): number
 
 /** A filter pill and the header for the same group in the list. */
 export interface PresetGroupInfo {
-  /** A folder can have the same name as one of the built-in groups. */
+  /** Stable key shared by the header and filter. */
   key: string;
   /** Group name as it arrives in the entries. */
   name: string;
@@ -74,12 +74,12 @@ export class PresetIndex {
 
   constructor(entries: readonly VisualEntry[]) {
     this.entries = entries;
-    this.lowerNames = entries.map((entry) => entry.name.toLowerCase());
+    this.lowerNames = entries.map((entry) => [entry.name, groupLabel(entry.group), speedLabel(entry)].join(' ').toLowerCase());
     this.groupOf = new Int32Array(entries.length);
     const groups: PresetGroupInfo[] = [];
     const groupIndex = new Map<string, number>();
     entries.forEach((entry, i) => {
-      const key = `${entry.family}:${entry.group}`;
+      const key = entry.group;
       let index = groupIndex.get(key);
       if (index === undefined) {
         index = groups.length;
@@ -104,9 +104,11 @@ export class PresetIndex {
     const source = within ?? allIndices(this.entries.length);
     const out = new Int32Array(source.length);
     let count = 0;
+    const termsByNumber = terms.filter((term) => /^\d+$/.test(term)).map(Number);
+    const words = terms.filter((term) => !/^\d+$/.test(term));
     for (let i = 0; i < source.length; i++) {
       const index = source[i];
-      if (matchesTerms(this.lowerNames[index], terms)) out[count++] = index;
+      if (termsByNumber.every((n) => n === index + 1) && matchesTerms(this.lowerNames[index], words)) out[count++] = index;
     }
     return out.slice(0, count);
   }
@@ -288,31 +290,9 @@ export function middleEllipsis(text: string, maxChars: number): string {
   return `${text.slice(0, head)}…${text.slice(text.length - (keep - head))}`;
 }
 
-/** Totals for the footer, independent of the current search. */
-export interface LibraryCounts {
-  /** Entries in the list, scenes and built-ins included. */
-  visuals: number;
-  /** Entries that can be loaded now. */
-  ready: number;
-  failed: number;
-  /** Folder presets not converted yet. */
-  pending: number;
-}
-
-/**
- * Footer counts. The status counts the folder only, the list also holds scenes and built-ins, and the
- * failure list can name presets the engine refused after they converted.
- */
-export function libraryCounts(entryCount: number, status: MilkLibraryStatus | null, failureCount: number): LibraryCounts {
-  const failed = Math.max(status?.failed ?? 0, failureCount);
-  const pending = status ? Math.max(0, status.total - status.converted - status.failed) : 0;
-  return { visuals: entryCount, ready: Math.max(0, entryCount - failed - pending), failed, pending };
-}
-
-/** Fraction of the folder the background conversion has worked through, 0..1. */
-export function conversionProgress(status: MilkLibraryStatus | null): number {
-  if (!status || status.total <= 0) return 0;
-  return Math.max(0, Math.min(1, (status.converted + status.failed) / status.total));
+/** The same cutoffs drive AUTO, the speed filters and the row labels. */
+export function speedLabel(entry: VisualEntry): 'FAST' | 'CALM' | 'FLOW' {
+  return inMix(entry, 'fast') ? 'FAST' : inMix(entry, 'calm') ? 'CALM' : 'FLOW';
 }
 
 /** Thousands separated with a thin space, as on the deck's readout. */

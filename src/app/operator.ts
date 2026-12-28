@@ -4,9 +4,6 @@ import { ClockCheck } from '../audio/clock-check';
 import { AudioEngine, DELAY_DIVISIONS, eqKnobToDb, type EqBand } from '../audio/engine';
 import { FeatureExtractor, type GridOverride } from '../audio/features';
 import { addTap, analysedGrid, gridFromTaps, MAX_BPM, MIN_BPM, sameGrid, scaleGrid, TAP_PAUSE_MS, TAPS_NEEDED, type Tap } from '../audio/tempo';
-import type { MilkPcm, VisualSettings } from '../milk/milk-types';
-import { createMilkPcm } from '../milk/pcm-tap';
-import { PresetLibrary, type LibraryChange } from '../milk/preset-library';
 import { pillWell } from '../ui/controls';
 import { formatClock, formatTime, h } from '../ui/dom';
 import { FeedWatchdog, RateGate } from '../ui/frame-pacing';
@@ -31,11 +28,11 @@ import { Ratings } from './ratings';
 import { sceneShortcut } from './scene-order';
 import { Show, type Showing } from './show';
 import { StageView } from './stage-view';
-import { DEFAULT_MILK_PRESET, DEFAULT_STATE, sanitizeState, type PersistedState } from './state';
-import type { ShowSettings } from './visual';
+import { DEFAULT_STATE, sanitizeState, type PersistedState } from './state';
+import type { ShowSettings, VisualSettings } from './visual';
 import { runShowKey, ShowKeys, type ShowKey } from './visual-keys';
 import { VisualList } from './visual-list';
-import { loadVisual, restoreVisual } from './visual-loader';
+import { loadVisual } from './visual-loader';
 import { TrackLoader } from './track-loader';
 import { VisualSync } from './visual-sync';
 import { wireWindowButtons } from './window-buttons';
@@ -112,7 +109,6 @@ export class OperatorApp {
   private readonly queueView: QueueView;
   private readonly dj: DjMode;
   private readonly ratings: Ratings;
-  private readonly library: PresetLibrary;
   private readonly list: VisualList;
   private readonly presetPanel: PresetPanel;
   private readonly visualsMenu: VisualsMenu;
@@ -127,6 +123,7 @@ export class OperatorApp {
   private currentId: number | null = null;
   private selectedId: number | null = null;
   private loadToken = 0;
+  private opening: number | null = null;
   private cuePoint: number | null = null;
   private port: MessagePort | null = null;
   private stageOn = false;
@@ -135,7 +132,6 @@ export class OperatorApp {
   private timeText = '';
   private stepKey = '';
   private queueRestored = false;
-  private presetsRead = false;
   private queueTimer = 0;
   private saveTimer = 0;
   private idleTimer = 0;
@@ -145,16 +141,11 @@ export class OperatorApp {
   /** Feeds the output window from a timer while this window gets no animation frames (minimised). */
   private readonly outputFeed = new FeedWatchdog(() => {
     const now = performance.now();
-    this.sendFrame(this.sampleFrame(now), now);
-    this.stage?.warmHidden(now, (nowMs) => this.readPcm(nowMs));
+    this.sendFrame(this.sampleFrame(now));
   });
   private readonly loads: TrackLoader;
   private readonly clockCheck = new ClockCheck(this.engine, async (snippet, searchSeconds) =>
     this.analysis && !this.dj.active ? this.loads.locate(snippet, searchSeconds) : null);
-  /** Samples for the MilkDrop engines of both windows, refilled from the audio tap at most once per frame. */
-  private readonly pcm: MilkPcm = createMilkPcm();
-  private pcmStamp = Number.NaN;
-  private tapActive = false;
   private output: OutputStage | null = null;
   private readonly frameMessage: Extract<LinkMessage, { type: 'frame' }> = { type: 'frame', frame: createFrame() };
   private readonly statsRequests = new Map<number, (stats: OutputStats) => void>();
@@ -163,7 +154,6 @@ export class OperatorApp {
   private linkCost: { ms: number; messages: number } | null = null;
   private readoutFps = '';
   private readoutSize = '';
-  private readoutMesh = '';
   private analysis: TrackAnalysis | null = null;
   private analysisMs = 0;
   private reverbOn = false;
@@ -187,12 +177,7 @@ export class OperatorApp {
     );
     // Wired before the GPU starts: the window has no frame, so these are its only buttons from the first moment on.
     if (this.refs.windowButtons) wireWindowButtons(this.refs.windowButtons, platform);
-    this.library = new PresetLibrary({
-      source: platform,
-      onChange: (change) => this.onLibraryChange(change),
-      onError: () => this.toast('Could not refresh the preset folder.', true),
-    });
-    this.list = new VisualList(this.library, () => this.onLibraryChange('failures'));
+    this.list = new VisualList(() => this.presetPanel.setFailures(this.list.failures()));
     this.display = new VisualDisplay(this.refs);
     this.presetPanel = new PresetPanel({
       onPick: (id) => this.show.pick(id),
@@ -208,11 +193,8 @@ export class OperatorApp {
       true,
     );
     this.visualsMenu = new VisualsMenu(this.refs.visualsPanel, {
-      isDesktop: platform.isDesktop,
       onChange: (settings) => this.applyVisuals(settings),
       onShowChange: (changes) => this.show.setSettings(changes),
-      onChooseFolder: () => void this.changePresetFolder(true),
-      onResetFolder: () => void this.changePresetFolder(false),
     });
     this.waveform = new WaveformView(this.refs.wave);
     this.ratings = new Ratings(platform, (source) => this.refreshRatings(source), (message) => this.toast(message, true));
@@ -240,7 +222,12 @@ export class OperatorApp {
       notify: (message, error) => this.toast(message, error),
     });
     this.queueView = new QueueView(this.refs.queueList, this.refs.queueCount, {
-      onPlay: (id) => void (this.dj.active ? this.dj.loadOther(id) : this.playTrack(id, true)),
+      onPlay: (id) => {
+        if (!this.dj.active) return void this.playTrack(id, true);
+        this.selectedId = id;
+        void this.dj.loadOther(id);
+        this.renderQueue();
+      },
       onLoad: (deck, id) => void this.dj.load(deck, id),
       onSelect: (id) => {
         this.selectedId = id;
@@ -263,24 +250,27 @@ export class OperatorApp {
   }
 
   private async init(): Promise<void> {
-    const stage = await StageView.create(this.refs.stage, { maxPixelRatio: 1.5, sampleRate: () => this.engine.ctx.sampleRate });
+    const stage = await StageView.create(this.refs.stage, { maxPixelRatio: 1.5 });
     this.stage = stage;
     this.show = new Show({
       stage, director: this.director, list: this.list, settings: this.state.show, random: Math.random,
-      load: (id) => loadVisual(id, this.list, this.library),
+      load: (id) => loadVisual(id, this.list),
       onTarget: (target) => { this.target = target; },
       onChange: (change) => this.onVisualChange(change),
       onUpcoming: (next) => this.display.upcoming(next),
       onSettings: (settings) => this.onSettings(settings),
       onFailure: (message) => this.toast(message, true),
     });
-    stage.onPresetFailure = (failure) => {
+    stage.onSceneFailure = (failure) => {
       this.toast(failure.message, true);
       this.show.stopped(failure);
     };
     this.engine.setVolume(this.state.volume);
     this.engine.setDelayDivision(this.state.division);
-    this.engine.onEnded = () => { if (!this.dj.active) void this.next(true); };
+    this.engine.onEnded = () => {
+      // The old source may end while the next file's grant is still in flight.
+      if (!this.dj.active && this.opening === null && this.engine.element.ended) void this.next(true);
+    };
     this.engine.onJump = () => { if (!this.dj.active) this.clockCheck.start(); };
     this.buildKnobs();
     this.bindControls();
@@ -292,17 +282,16 @@ export class OperatorApp {
     this.visualsMenu.set(this.state.visuals);
     this.onSettings(this.show.settings);
     this.refs.hud.setVisual(this.list.entries[0].id);
-    this.onLibraryChange('entries');
-    this.library.start().catch(() => this.toast('Could not read the preset folder.', true));
-    void this.library.ready.then(() => { this.presetsRead = true; });
-    void restoreVisual(this.state.visual, this.library.ready, () => !!this.target, (id) => this.show.start(id));
+    this.presetPanel.setEntries(this.list.entries);
+    this.presetPanel.setCurrent(this.list.entries[0].id);
+    this.show.start(this.state.visual);
     void this.visualSync.refresh();
     this.refs.hud.setFx(false, false);
     this.renderQueue();
 
     stage.onFrame = (frame, now) => this.onFrame(frame, now);
-    stage.start({ features: (now) => this.sampleFrame(now), pcm: (now) => this.readPcm(now) });
-    void stage.prepareAll();
+    stage.start({ features: (now) => this.sampleFrame(now) });
+    void stage.prepareAll(4);
 
     const launch = await this.platform.launchInfo();
     this.refs.settings.setVersion(launch.version);
@@ -319,7 +308,7 @@ export class OperatorApp {
     if (launch.smoke) {
       const { runSmoke } = await import('./smoke');
       void runSmoke({
-        stage, dj: this.dj, show: this.show, director: this.director, list: this.list, library: this.library,
+        stage, dj: this.dj, show: this.show, director: this.director, list: this.list,
         engine: this.engine, features: this.features, refs: this.refs, presetPanel: this.presetPanel,
         analysis: () => this.analysis, analysisMs: () => this.analysisMs,
         outputShowing: () => this.output?.rendering?.id ?? null,
@@ -490,11 +479,8 @@ export class OperatorApp {
         return;
       }
       if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
-      const preset = this.library.entry(this.state.lastPreset)?.id ?? DEFAULT_MILK_PRESET;
-      const visual = sceneShortcut(key, this.target?.id ?? this.state.visual, preset, (id) => this.list.isFailed(id));
-      // The remembered preset is in the folder, and falling back now would forget it.
-      if (visual === preset && !this.presetsRead && this.state.lastPreset.startsWith('lib:')) this.toast('Still reading the preset folder.');
-      else if (visual) this.show.pick(visual, key === '[' ? -1 : 1);
+      const visual = sceneShortcut(key, this.target?.id ?? this.state.visual, (id) => this.list.isFailed(id));
+      if (visual) this.show.pick(visual, key === '[' ? -1 : 1);
       else if (key === ',') this.show.step(-1);
       else if (key === '.') this.show.step(1);
       else if (key === 'p' || key === 'P') this.togglePresetPanel();
@@ -553,7 +539,6 @@ export class OperatorApp {
       this.port = null;
       this.output = null;
       this.show.setOutput(null);
-      this.syncTap();
       this.statsRequests.clear();
       this.refs.outputButton.classList.remove('is-on');
       this.outputFeed.stop();
@@ -734,6 +719,7 @@ export class OperatorApp {
     this.cuePoint = null;
     this.waveform.setCue(null);
     this.refs.cueButton.classList.remove('is-on');
+    this.opening = null;
     return ++this.loadToken;
   }
 
@@ -768,6 +754,7 @@ export class OperatorApp {
     const track = this.tracks.find((t) => t.id === id);
     if (!track) return;
     const token = this.resetTransport();
+    this.opening = token;
     this.selectedId = id;
     this.waveform.setLoading(track.duration ?? 0);
     // A long mix can have a saved grid even though it gets no analysis.
@@ -782,6 +769,8 @@ export class OperatorApp {
     } catch (error) {
       if (token === this.loadToken) this.failTrack(track, error);
       return;
+    } finally {
+      if (this.opening === token) this.opening = null;
     }
     if (token !== this.loadToken) return;
     track.duration = this.engine.duration;
@@ -789,24 +778,29 @@ export class OperatorApp {
     this.waveform.setDuration(track.duration);
     this.renderQueue();
     this.persist();
-    if (autoplay) await this.play();
-    if (token === this.loadToken) await this.analyse(track, bytes, token);
+    if (autoplay) await this.play(token);
+    if (token !== this.loadToken) return;
+    await this.analyse(track, bytes, token);
   }
 
   private failTrack(track: Track, error: unknown): void {
     console.error('[subgrid] could not play', track.name, error);
+    this.engine.unload();
+    this.loads.releasePlayback();
     track.error = `Can't play: ${errorText(error)}`;
+    this.preloadNext(track);
     this.waveform.setLive(0, 'CANNOT PLAY THIS FILE');
     this.renderQueue();
     this.toast(`${track.name}: ${errorText(error)}`, true);
   }
 
   private async analyse(track: Track, bytes: ArrayBuffer | undefined, token: number): Promise<void> {
+    // Don't make the next song wait for this one's waveform.
+    this.preloadNext(track);
     const duration = this.engine.duration;
     // 0 means the file does not say how long it is. Decoding hours of audio at once would exhaust the memory.
     if (duration <= 0 || duration > MAX_ANALYSIS_SECONDS) {
       this.waveform.setLive(duration, duration > 0 ? 'LONG MIX · LIVE ANALYSIS' : 'LIVE ANALYSIS');
-      this.preloadNext(track);
       return;
     }
     const started = performance.now();
@@ -827,16 +821,15 @@ export class OperatorApp {
       console.error('[subgrid] analysis failed', error);
       this.toast('Track analysis failed, using live beat detection', true);
       this.waveform.setLive(duration, 'LIVE ANALYSIS');
-    } finally {
-      if (token === this.loadToken) this.preloadNext(track);
     }
   }
 
-  private async play(): Promise<void> {
+  private async play(token = this.loadToken): Promise<void> {
     if (!this.engine.hasTrack) return;
     try {
       await this.engine.play();
     } catch (error) {
+      if (token !== this.loadToken) return;
       console.info('[subgrid] playback needs a click first', error);
       this.toast('Press play to start audio');
     }
@@ -981,30 +974,11 @@ export class OperatorApp {
 
   private onVisualChange(change: Showing): void {
     this.state.visual = change.id;
-    if (this.library.entry(change.id)) this.state.lastPreset = change.id;
     this.display.current(change.id, change.name, change.place, this.list.entries.length, change.direction);
     if (this.stageOn && !change.automatic) this.refs.hud.showName(change.name);
     this.presetPanel.setCurrent(change.id);
     this.sendDot();
-    this.syncTap();
     this.persist();
-  }
-
-  private onLibraryChange(change: LibraryChange): void {
-    const library = this.library;
-    if (change === 'entries') {
-      const entries = this.list.entries;
-      const current = this.show.current ?? entries[0];
-      this.display.rail(current.name, this.list.positionOf(current.id), entries.length);
-      this.presetPanel.setEntries(entries);
-      this.presetPanel.setCurrent(current.id);
-    } else if (change === 'failures') {
-      this.presetPanel.setFailures(this.list.failures(library.failures));
-    } else if (library.status) {
-      this.presetPanel.setStatus(library.status);
-      this.visualsMenu.setStatus(library.status);
-    }
-    if (change !== 'status') this.show.refresh();
   }
 
   private togglePresetPanel(): void {
@@ -1021,45 +995,11 @@ export class OperatorApp {
     this.refs.presetWell.classList.remove('is-open');
   }
 
-  /** Another preset folder (the folder dialog), or back to the one that is found automatically. */
-  private async changePresetFolder(choose: boolean): Promise<void> {
-    try {
-      const status = choose ? await this.platform.milkChooseFolder() : await this.platform.milkResetFolder();
-      // Null: the dialog was cancelled.
-      if (status) await this.library.refresh();
-    } catch {
-      this.toast('Could not change the preset folder.', true);
-    }
-  }
-
-  /** Applies the VISUALS settings to this window, the output window, the audio tap and the saved state. */
   private applyVisuals(settings: VisualSettings): void {
     this.state.visuals = settings;
     this.stage?.setVisuals(settings);
     this.sendVisuals();
-    this.syncTap();
     this.persist();
-  }
-
-  private needsPcm(): boolean {
-    return !!(this.stage?.wantsPcm || this.output?.wantsPcm);
-  }
-
-  /** Lines the live sound up with what is heard. A second window can still be crossfading or warming after this one is done. */
-  private syncTap(): void {
-    this.engine.syncLiveLevels();
-    this.tapActive = this.needsPcm();
-    this.engine.pcmTap.setActive(this.tapActive);
-    if (this.tapActive) this.engine.syncPcmTap(this.stage?.milkLatencySeconds ?? 0);
-  }
-
-  /** The newest samples from the tap; read once per frame however many consumers ask. */
-  private readPcm(nowMs: number): MilkPcm {
-    if (this.pcmStamp !== nowMs) {
-      this.pcmStamp = nowMs;
-      this.engine.pcmTap.read(this.pcm);
-    }
-    return this.pcm;
   }
 
   private applyPalette(id: string): void {
@@ -1080,7 +1020,6 @@ export class OperatorApp {
     this.refs.syncInput.value = String(ms);
     this.refs.syncOutput.textContent = `${ms} ms`;
     this.refs.syncInput.title = label === null ? 'Output unidentified. Adjustment lasts for this session.' : `Visual sync for ${label || 'this output'}`;
-    this.syncTap();
   }
 
   private setFx(reverb: boolean, delay: boolean): void {
@@ -1139,12 +1078,11 @@ export class OperatorApp {
   }
 
   /** Reuse the envelope. postMessage snapshots it before the next frame. */
-  private sendFrame(frame: VizFrame, nowMs: number): void {
+  private sendFrame(frame: VizFrame): void {
     const port = this.port;
     if (!port) return;
     const message = this.frameMessage;
     message.frame = frame;
-    message.pcm = this.tapActive ? this.readPcm(nowMs) : undefined;
     const cost = this.linkCost;
     if (!cost) {
       port.postMessage(message);
@@ -1157,14 +1095,13 @@ export class OperatorApp {
   }
 
   private sendVisuals(): void {
-    this.send({ type: 'visuals', settings: this.state.visuals, sampleRate: this.engine.ctx.sampleRate });
+    this.send({ type: 'visuals', settings: this.state.visuals });
   }
 
   private onReply(reply: LinkReply): void {
     if (!this.output) return;
     if (reply.type === 'rendering') {
       this.output.rendered(reply);
-      this.syncTap();
     } else if (reply.type === 'visual-failed') {
       const name = this.output.failed(reply.id);
       if (name) this.toast('The output window could not show ' + name + '.', true);
@@ -1225,14 +1162,13 @@ export class OperatorApp {
     const frame = this.features.compute(now);
     if (this.dj.active) frame.bpm = this.dj.bpm;
     if (this.target) this.show.frame(frame.time, now / 1000, frame.playing);
-    if (this.tapActive !== this.needsPcm()) this.syncTap();
     return frame;
   }
 
   /** Runs once per presented frame, after the stage has been drawn. `now` is the frame's timestamp. */
   private onFrame(f: VizFrame, now: number): void {
     this.outputFeed.frame();
-    this.sendFrame(f, now);
+    this.sendFrame(f);
     this.display.countdown(this.director.progress);
     // Everything else writes to the DOM. Nobody can read more than 60 updates a second there,
     // and at 240 Hz the main thread has about 4 ms per frame for the visuals.
@@ -1253,7 +1189,7 @@ export class OperatorApp {
     r.play.setKick(f.kick);
   }
 
-  /** Presented frame rate, backing size of the canvas in the picture and, in MilkDrop, the warp mesh. Reads no layout. */
+  /** Presented frame rate and backing size of the canvas. Reads no layout. */
   private updateReadout(): void {
     const stage = this.stage;
     if (!stage) return;
@@ -1267,14 +1203,6 @@ export class OperatorApp {
       this.readoutSize = size;
       this.refs.readoutSize.textContent = size;
     }
-    const meshSize = stage.meshSize();
-    const mesh = meshSize ? `${meshSize[0]}${TIMES}${meshSize[1]}` : '';
-    if (mesh !== this.readoutMesh) {
-      this.readoutMesh = mesh;
-      this.refs.readoutExtra.replaceChildren(...(mesh ? [h('i', null, '/'), 'MESH ', h('b', null, mesh)] : []));
-    }
-    // The output latency follows the audio device; this keeps the live sound with it.
-    this.syncTap();
   }
 
   private updateSteps(f: VizFrame): void {

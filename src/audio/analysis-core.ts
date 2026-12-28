@@ -74,15 +74,31 @@ export function biquad(type: FilterType, frequency: number, q: number, sampleRat
   return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: (-2 * cosW) / a0, a2: (1 - alpha) / a0 };
 }
 
+/** The worker runs to completion. When a worker cannot start, the player
+ * can yield between the same operations without changing sample order. */
+function finish<T>(steps: Generator<void, T>): T {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
 export function applyBiquad(input: Float32Array, c: BiquadCoeffs, output = new Float32Array(input.length)): Float32Array {
+  return finish(filterBlocks(input, c, output));
+}
+
+function* filterBlocks(input: Float32Array, c: BiquadCoeffs, output = new Float32Array(input.length)): Generator<void, Float32Array> {
   let z1 = 0;
   let z2 = 0;
-  for (let i = 0; i < input.length; i++) {
-    const x = input[i];
-    const y = c.b0 * x + z1;
-    z1 = c.b1 * x - c.a1 * y + z2;
-    z2 = c.b2 * x - c.a2 * y;
-    output[i] = y;
+  for (let i = 0; i < input.length;) {
+    const end = Math.min(input.length, i + 32768);
+    for (; i < end; i++) {
+      const x = input[i];
+      const y = c.b0 * x + z1;
+      z1 = c.b1 * x - c.a1 * y + z2;
+      z2 = c.b2 * x - c.a2 * y;
+      output[i] = y;
+    }
+    yield;
   }
   return output;
 }
@@ -93,22 +109,36 @@ export interface Bands {
   high: Float32Array;
 }
 
+/** Each band has two stages. Read a sample before overwriting it in the
+ * second stage, so one array can hold either the intermediate or the result. */
+function filters(mono: Float32Array, sampleRate: number) {
+  const pass = (a: BiquadCoeffs, b = a) => function* (out = new Float32Array(mono.length)) {
+    yield* filterBlocks(mono, a, out);
+    return yield* filterBlocks(out, b, out);
+  };
+  return {
+    low: pass(biquad('lowpass', 150, 0.707, sampleRate)),
+    mid: pass(biquad('highpass', 1200, 0.707, sampleRate), biquad('lowpass', 5000, 0.707, sampleRate)),
+    high: pass(biquad('highpass', 7000, 0.707, sampleRate)),
+    sub: pass(biquad('lowpass', 100, 0.707, sampleRate)),
+  };
+}
+
 /** Kick/sub band, snare/clap crack band, hat/air band. */
 export function splitBands(mono: Float32Array, sampleRate: number): Bands {
-  const lp = biquad('lowpass', 150, 0.707, sampleRate);
-  const low = applyBiquad(applyBiquad(mono, lp), lp);
-  const hpMid = biquad('highpass', 1200, 0.707, sampleRate);
-  const lpMid = biquad('lowpass', 5000, 0.707, sampleRate);
-  const mid = applyBiquad(applyBiquad(mono, hpMid), lpMid);
-  const hpHigh = biquad('highpass', 7000, 0.707, sampleRate);
-  const high = applyBiquad(applyBiquad(mono, hpHigh), hpHigh);
-  return { low, mid, high };
+  const band = filters(mono, sampleRate);
+  return { low: finish(band.low()), mid: finish(band.mid()), high: finish(band.high()) };
 }
 
 export function frameRms(signal: Float32Array, hop: number): Float32Array {
+  return finish(rmsBlocks(signal, hop));
+}
+
+function* rmsBlocks(signal: Float32Array, hop: number): Generator<void, Float32Array> {
   const frames = Math.floor(signal.length / hop);
   const out = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
+    if (f % 128 === 0) yield;
     let sum = 0;
     const start = f * hop;
     for (let i = start; i < start + hop; i++) sum += signal[i] * signal[i];
@@ -123,22 +153,35 @@ export function frameRms(signal: Float32Array, hop: number): Float32Array {
  * with the waveform's phase.
  */
 export function frameRmsWindow(signal: Float32Array, hop: number, window: number): Float32Array {
+  return finish(windowBlocks(signal, hop, window));
+}
+
+function* windowBlocks(signal: Float32Array, hop: number, window: number): Generator<void, Float32Array> {
   const frames = Math.floor(signal.length / hop);
-  const sq = new Float64Array(signal.length + 1);
-  for (let i = 0; i < signal.length; i++) sq[i + 1] = sq[i] + signal[i] * signal[i];
+  // Accumulate the same two prefixes in input order without storing an
+  // eight-byte prefix for every sample of a potentially 30-minute mix.
+  let leading = 0, trailing = 0, head = 0, tail = 0;
   const out = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
+    if (f % 128 === 0) yield;
     const end = (f + 1) * hop;
     const start = Math.max(0, end - window);
-    out[f] = Math.sqrt(Math.max(0, sq[end] - sq[start]) / (end - start));
+    for (; head < end; head++) leading += signal[head] * signal[head];
+    for (; tail < start; tail++) trailing += signal[tail] * signal[tail];
+    out[f] = Math.sqrt(Math.max(0, leading - trailing) / (end - start));
   }
   return out;
 }
 
 export function framePeak(signal: Float32Array, hop: number): Float32Array {
+  return finish(peakBlocks(signal, hop));
+}
+
+function* peakBlocks(signal: Float32Array, hop: number): Generator<void, Float32Array> {
   const frames = Math.floor(signal.length / hop);
   const out = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
+    if (f % 128 === 0) yield;
     let peak = 0;
     const start = f * hop;
     for (let i = start; i < start + hop; i++) {
@@ -274,6 +317,10 @@ function uniqueTempos(values: number[]): number[] {
  * bass-music range. Returns null when the onset function is flat (ambient, silence).
  */
 export function estimateTempo(odf: Float32Array, frameRate: number): TempoEstimate | null {
+  return finish(estimateSteps(odf, frameRate));
+}
+
+function* estimateSteps(odf: Float32Array, frameRate: number): Generator<void, TempoEstimate | null> {
   const minBpm = 55;
   const maxBpm = 200;
   const lagMin = Math.floor((60 * frameRate) / maxBpm);
@@ -295,6 +342,7 @@ export function estimateTempo(odf: Float32Array, frameRate: number): TempoEstima
 
   const acf = new Float32Array(maxLag + 1);
   for (let lag = 1; lag <= maxLag; lag++) {
+    if (lag % 4 === 0) yield;
     let acc = 0;
     for (let i = 0; i + lag < n; i++) acc += centred[i] * centred[i + lag];
     acf[lag] = acc / (n - lag) / (energy / n);
@@ -367,6 +415,10 @@ function bestPhase(odf: Float32Array, period: number, step: number): { phase: nu
  * grid can be fitted globally.
  */
 export function fitBeatGrid(odf: Float32Array, frameRate: number, bpmGuess: number): BeatGrid {
+  return finish(fitSteps(odf, frameRate, bpmGuess));
+}
+
+function* fitSteps(odf: Float32Array, frameRate: number, bpmGuess: number): Generator<void, BeatGrid> {
   const smooth = gaussianSmooth(odf, 1.5);
   const evaluate = (bpm: number, phaseStep: number) => {
     const period = (60 * frameRate) / bpm;
@@ -376,11 +428,13 @@ export function fitBeatGrid(odf: Float32Array, frameRate: number, bpmGuess: numb
   let best = evaluate(bpmGuess, 0.5);
   const coarseSpan = bpmGuess * 0.012;
   for (let b = bpmGuess - coarseSpan; b <= bpmGuess + coarseSpan; b += 0.02) {
+    yield;
     const r = evaluate(b, 0.5);
     if (r.score > best.score) best = r;
   }
   const fineCentre = best.bpm;
   for (let b = fineCentre - 0.03; b <= fineCentre + 0.03; b += 0.003) {
+    yield;
     const r = evaluate(b, 0.25);
     if (r.score > best.score) best = r;
   }
@@ -409,17 +463,21 @@ export function metricalScore(odf: Float32Array, frameRate: number, grid: BeatGr
 
 /** Fits every candidate tempo and keeps the one with the best metrical score. */
 export function chooseBeatGrid(odf: Float32Array, frameRate: number, candidates: number[]): BeatGrid {
+  return finish(chooseSteps(odf, frameRate, candidates));
+}
+
+function* chooseSteps(odf: Float32Array, frameRate: number, candidates: number[]): Generator<void, BeatGrid> {
   let best: BeatGrid | null = null;
   let bestScore = -Infinity;
   for (const candidate of candidates) {
-    const grid = fitBeatGrid(odf, frameRate, candidate);
+    const grid = yield* fitSteps(odf, frameRate, candidate);
     const s = metricalScore(odf, frameRate, grid);
     if (s > bestScore * 1.0001) {
       bestScore = s;
       best = grid;
     }
   }
-  return best ?? fitBeatGrid(odf, frameRate, candidates[0]);
+  return best ?? (yield* fitSteps(odf, frameRate, candidates[0]));
 }
 
 /**
@@ -535,8 +593,12 @@ export function pickOnsets(odf: Float32Array, frameRate: number, opts: PeakOptio
 
 /** Section energy curve 0..1 at INTENSITY_RATE, robust to mastering loudness. */
 export function intensityCurve(mono: Float32Array, sampleRate: number): Float32Array {
+  return finish(intensitySteps(mono, sampleRate));
+}
+
+function* intensitySteps(mono: Float32Array, sampleRate: number): Generator<void, Float32Array> {
   const block = Math.round(sampleRate / INTENSITY_RATE);
-  const rms = frameRms(mono, block);
+  const rms = yield* rmsBlocks(mono, block);
   const db = new Float32Array(rms.length);
   for (let i = 0; i < rms.length; i++) db[i] = 20 * Math.log10(rms[i] + 1e-6);
   const lo = quantile(db, 0.05, -119);
@@ -588,12 +650,21 @@ export interface AnalyseOptions {
 
 /** Full pipeline: mono signal in, everything the player and visuals need out. */
 export function analyseMono(mono: Float32Array, sampleRate: number, options: AnalyseOptions = {}): TrackAnalysis {
+  return finish(analysisSteps(mono, sampleRate, options));
+}
+
+export function* analysisSteps(mono: Float32Array, sampleRate: number, options: AnalyseOptions = {}): Generator<void, TrackAnalysis> {
   const frameRate = sampleRate / HOP;
-  const bands = splitBands(mono, sampleRate);
-  const lowEnv = frameRmsWindow(bands.low, HOP, Math.round(sampleRate * 0.035));
-  const midEnv = frameRms(bands.mid, HOP);
-  const highEnv = frameRms(bands.high, HOP);
-  const peak = framePeak(mono, HOP);
+  // A band is no longer needed once its envelope is measured. Reuse the
+  // same scratch space for every pass, keeping the input for clock alignment.
+  const band = filters(mono, sampleRate);
+  const scratch = new Float32Array(mono.length);
+  const window = Math.round(sampleRate * 0.035);
+  const lowEnv = yield* windowBlocks(yield* band.low(scratch), HOP, window);
+  const midEnv = yield* rmsBlocks(yield* band.mid(scratch), HOP);
+  const highEnv = yield* rmsBlocks(yield* band.high(scratch), HOP);
+  const peak = yield* peakBlocks(mono, HOP);
+  yield;
 
   const lowOdf = onsetEnvelope(lowEnv);
   const midOdf = onsetEnvelope(midEnv);
@@ -607,8 +678,7 @@ export function analyseMono(mono: Float32Array, sampleRate: number, options: Ana
   for (let i = 0; i < tempoOdf.length; i++) tempoOdf[i] = lowC[i] + 0.8 * midC[i] + 0.25 * highC[i];
 
   // Sub-100 Hz envelope: kicks jump here, snare bodies and hats do not.
-  const subLp = biquad('lowpass', 100, 0.707, sampleRate);
-  const subEnv = frameRmsWindow(applyBiquad(applyBiquad(mono, subLp), subLp), HOP, Math.round(sampleRate * 0.035));
+  const subEnv = yield* windowBlocks(yield* band.sub(scratch), HOP, window);
   const subOdf = linearOnset(subEnv);
   const midLinOdf = linearOnset(midEnv);
 
@@ -618,16 +688,17 @@ export function analyseMono(mono: Float32Array, sampleRate: number, options: Ana
   let tempoConfidence = 0;
   let gridForDrops: { period: number; firstBar: number } | null = null;
 
-  const estimate = estimateTempo(tempoOdf, frameRate);
+  yield;
+  const estimate = yield* estimateSteps(tempoOdf, frameRate);
   if (estimate) {
     const hint = options.bpmHint;
     let grid: BeatGrid;
     if (hint && hint > 40 && hint < 300) {
       const related = [estimate.bpm, estimate.bpm * 2, estimate.bpm / 2, (estimate.bpm * 3) / 2, (estimate.bpm * 2) / 3];
       const closest = related.reduce((a, b) => (Math.abs(b - hint) < Math.abs(a - hint) ? b : a));
-      grid = fitBeatGrid(tempoOdf, frameRate, Math.abs(closest - hint) / hint < 0.03 ? closest : hint);
+      grid = yield* fitSteps(tempoOdf, frameRate, Math.abs(closest - hint) / hint < 0.03 ? closest : hint);
     } else {
-      grid = chooseBeatGrid(tempoOdf, frameRate, estimate.candidates);
+      grid = yield* chooseSteps(tempoOdf, frameRate, estimate.candidates);
     }
     const period = (60 * frameRate) / grid.bpm;
     bpm = grid.bpm;
@@ -637,6 +708,7 @@ export function analyseMono(mono: Float32Array, sampleRate: number, options: Ana
     gridForDrops = { period, firstBar: grid.phase + downbeat * period };
   }
 
+  yield;
   const hitOptions = { windowSeconds: 0.75, sensitivity: 1.5, minRelative: 0.45 };
   // Timing comes from the 150 Hz band (catches the attack); the gate uses the sub band.
   const kicks = pickOnsets(linearOnset(lowEnv), frameRate, {
@@ -644,8 +716,10 @@ export function analyseMono(mono: Float32Array, sampleRate: number, options: Ana
     refractorySeconds: 0.15,
     minJump: { envelope: subEnv, ratio: 1.5 },
   });
+  yield;
   const snares = pickOnsets(midLinOdf, frameRate, { ...hitOptions, refractorySeconds: 0.1 });
 
+  yield;
   return {
     sampleRate,
     hop: HOP,
@@ -660,7 +734,7 @@ export function analyseMono(mono: Float32Array, sampleRate: number, options: Ana
     snares: snares.times,
     snareStrength: snares.strengths,
     drops: findDrops(lowEnv, frameRate, gridForDrops),
-    intensity: intensityCurve(mono, sampleRate),
+    intensity: yield* intensitySteps(mono, sampleRate),
     wavePeak: normalise(peak, quantile(peak, 0.995, 0)),
     waveLow: normalise(lowEnv, quantile(lowEnv, 0.995, 0)),
     waveMid: normalise(midEnv, quantile(midEnv, 0.995, 0)),

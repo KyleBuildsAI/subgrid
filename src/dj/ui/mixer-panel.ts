@@ -72,7 +72,7 @@ function channel(id: DeckId, mixer: DjMixer) {
 }
 
 function settings(phones: HTMLSelectElement, change: (partial: Partial<MixerSettings>) => void) {
-  const color = choice('Filter knob effect', COLOR_FX, 0, (index) => change({ colorFx: COLOR_FX[index] }));
+  const color = choice('Color FX', COLOR_FX, 0, (index) => change({ colorFx: COLOR_FX[index] }));
   const mix = knob('MIX', 'Headphones mix from cue to master', (value) => change({ phonesMix: value }));
   const level = knob('LEVEL', 'Headphones level', (value) => change({ phonesLevel: value }));
   const curve = pillButton('SMOOTH', 'Switch the crossfader curve between smooth and sharp');
@@ -83,7 +83,7 @@ function settings(phones: HTMLSelectElement, change: (partial: Partial<MixerSett
     h('div', { class: 'menu-title' }, 'DJ DECK'),
     h('div', { class: 'dj-phones' }, h('div', null, label('HEADPHONES'), well(phones)), mix.el, level.el),
     h('div', { class: 'dj-setting' }, label('CROSSFADER'), curve),
-    h('div', { class: 'dj-setting' }, label('FILTER KNOB'), well(color)),
+    h('div', { class: 'dj-setting' }, label('COLOR FX'), well(color)),
   );
   return { el, curve, color, mix, level };
 }
@@ -125,15 +125,18 @@ function mixControls(assistant: DjAssistant, handlers: DjConsoleHandlers, change
   const twice = action('×2', 'Double the mix length', () => step(1));
   const smart = ledButton('SMART', { title: 'Assist manual crossfades with tempo, bass and echo' });
   smart.addEventListener('click', () => change({ smart: smart.getAttribute('aria-pressed') !== 'true' }));
+  const color = choice('Color FX', COLOR_FX, 0, (index) => change({ colorFx: COLOR_FX[index] }));
+  color.title = 'Choose the effect for both COLOR knobs';
   const el = h('div', { class: 'dj-mix' },
     h('div', { class: 'dj-mix-cap' }, button, ring), status,
     h('div', { class: 'dj-mix-length' }, half, bars, twice), smart,
+    h('label', { class: 'dj-color' }, h('span', { class: 'dj-caption' }, 'COLOR FX'), well(color)),
   );
   let lastProgress = 0;
   let lastBeat: number | null = null;
   let flashUntil = 0;
   return {
-    el,
+    el, color,
     /** While a deck waits for a new song, MIX would start the old one that is still on it. */
     setLoading(id: DeckId | null) {
       loading = id;
@@ -222,7 +225,7 @@ export class MixerPanel {
     }
     if (next.colorFx !== previous.colorFx) {
       mixer.setColorFx(next.colorFx);
-      controls.color.selectedIndex = COLOR_FX.indexOf(next.colorFx);
+      this.mix.color.selectedIndex = controls.color.selectedIndex = COLOR_FX.indexOf(next.colorFx);
     }
     if (next.smart !== previous.smart) this.mix.setSmart(next.smart);
     if (next.mixBars !== previous.mixBars) this.mix.setLength(next.mixBars);

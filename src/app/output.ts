@@ -1,4 +1,4 @@
-import type { MilkPcm, VisualSettings } from '../milk/milk-types';
+import type { VisualSettings } from './visual';
 import { installDefs, windowButtons } from '../ui/controls';
 import { h } from '../ui/dom';
 import { RateGate } from '../ui/frame-pacing';
@@ -19,8 +19,6 @@ const HUD_HZ = 60;
 /** Per-second decay of the last frame once the operator stops sending (0.9 and 0.92 per frame at 60 Hz). */
 const STALE_KICK_DECAY = 60 * Math.log(0.9);
 const STALE_SPECTRUM_DECAY = 60 * Math.log(0.92);
-/** Sample rate assumed for the PCM until the operator has said what it is. */
-const DEFAULT_SAMPLE_RATE = 44100;
 
 type LookMessage = Extract<LinkMessage, { type: 'look' }>;
 
@@ -30,8 +28,7 @@ function wait(ms: number): Promise<void> {
 
 /**
  * Clean visuals window for a second screen, projector or OBS window capture.
- * It plays no audio and has no preset folder: features, PCM, settings and presets all arrive
- * from the operator window, and it runs the same StageView on them.
+ * The operator sends audio features and selection changes over a private port.
  */
 export async function startOutput(root: HTMLElement, platform: Platform): Promise<void> {
   const hud = new Hud({ chip: true });
@@ -64,15 +61,11 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
   // What the operator sent last. Messages can arrive before the GPU has started; they are applied once the stage exists.
   let look: LookMessage | null = null;
   let visuals: VisualSettings | null = null;
-  let sampleRate = DEFAULT_SAMPLE_RATE;
   let latest: VizFrame = createFrame();
-  let latestPcm: MilkPcm | null = null;
   let lastMessage = 0;
-  let lastPcm = 0;
   let lastRender = performance.now();
   // Counted for the operator's measurements.
   let frameMessages = 0;
-  let pcmMessages = 0;
   let fullscreen = false;
   const hudGate = new RateGate(HUD_HZ);
 
@@ -94,21 +87,18 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
 
   const measure = async (view: StageView, request: number, ms: number) => {
     frameMessages = 0;
-    pcmMessages = 0;
     const started = performance.now();
     view.beginCapture();
     await wait(ms);
     const stats = view.endCapture();
     const seconds = Math.max(0.001, (performance.now() - started) / 1000);
     const perSecond = (count: number) => Math.round((count / seconds) * 10) / 10;
-    const rates = { messagesPerSecond: perSecond(frameMessages), pcmPerSecond: perSecond(pcmMessages) };
-    const milk = view.showing?.kind === 'preset';
-    const lit = milk ? await view.measureLit() : null;
+    const rates = { messagesPerSecond: perSecond(frameMessages) };
     const size = view.canvasSize();
     reply({
       type: 'stats',
       request,
-      stats: { ...stats, hudVisible: hud.el.checkVisibility(), visibleTitle: hud.visibleTitle, canvas: `${size.width}x${size.height}`, motion: milk ? (view.milkMode()?.motion ?? null) : null, lit, ...rates },
+      stats: { ...stats, hudVisible: hud.el.checkVisibility(), visibleTitle: hud.visibleTitle, lit: await view.measureLit(), fpsCap: view.visualSettings.fpsCap, canvas: `${size.width}x${size.height}`, ...rates },
     });
   };
 
@@ -118,11 +108,6 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
         latest = message.frame;
         lastMessage = performance.now();
         frameMessages++;
-        if (message.pcm) {
-          latestPcm = message.pcm;
-          lastPcm = lastMessage;
-          pcmMessages++;
-        }
         break;
       case 'track':
         hud.setTrack(message.track);
@@ -134,7 +119,6 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
         break;
       case 'visuals':
         visuals = message.settings;
-        sampleRate = message.sampleRate;
         applyVisuals();
         break;
       case 'dot':
@@ -160,17 +144,17 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
   window.addEventListener('keydown', (event) => keys.handle(event));
   platform.outputReady();
 
-  const view = await StageView.create(stageEl, { maxPixelRatio: 2, sampleRate: () => sampleRate });
+  const view = await StageView.create(stageEl, { maxPixelRatio: 2 });
   stage = view;
   view.setPalette(paletteById('acid'));
-  view.onPresetFailure = (failure) => reply({ type: 'visual-failed', id: failure.id });
+  view.onSceneFailure = (failure) => reply({ type: 'visual-failed', id: failure.id });
   applyVisuals();
   applyLook();
   player.start(view);
 
   view.onFrame = (frame, now) => {
     if (hudGate.due(now)) hud.update(frame);
-    if (view.showing) player.frame(view.showing.id, view.wantsPcm, view.transitioning);
+    if (view.showing) player.frame(view.showing.id, view.transitioning);
   };
   view.start({
     features: (now) => {
@@ -185,10 +169,8 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
       }
       return latest;
     },
-    // Without fresh samples the engine gets silence, so the picture calms down instead of freezing on a loud moment.
-    pcm: () => (performance.now() - lastPcm > STALE_MS ? null : latestPcm),
   });
-  void view.prepareAll();
+  void view.prepareAll(4);
 
   const setFullscreen = (on: boolean) => void platform.setFullscreen(on);
   platform.onFullscreenChanged((on) => {

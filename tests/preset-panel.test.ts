@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { VisualEntry } from '../src/app/visual';
-import type { MilkLibraryStatus } from '../src/milk/milk-types';
-import { NATIVE_SCENES } from '../src/viz/scene-info';
+import { VisualList } from '../src/app/visual-list';
 import {
   centreRow,
-  conversionProgress,
   formatCount,
   groupLabel,
   headerGroup,
   isRefinement,
   layoutRows,
-  libraryCounts,
+  speedLabel,
   listHeight,
   matchesTerms,
   matchPosition,
@@ -26,16 +24,16 @@ import {
   visibleWindow,
 } from '../src/ui/preset-list';
 
-const entry = (id: string, name: string, group: string): VisualEntry => ({ id, name, group, family: id.startsWith('builtin:') ? 'builtin' : 'library' });
+const entry = (id: string, name: string, group: string): VisualEntry => ({ id, name, group });
 
 const SAMPLE: VisualEntry[] = [
-  entry('builtin:a', 'Acid Lattice', 'SUBGRID'),
-  entry('builtin:b', 'Ice Tunnel', 'SUBGRID'),
-  entry('lib:1', 'Grove - Reaction Diffusion 2', ''),
-  entry('lib:2', 'Flexi - mindblob mix', ''),
-  entry('lib:3', 'Ronstad - Fractania (Space Mix)', ''),
-  entry('lib:4', 'marlow - reaction to the tunnel', 'development'),
-  entry('lib:5', 'Unchained - Rewop', 'misc'),
+  entry('scene:a', 'Acid Lattice', 'SUBGRID'),
+  entry('scene:b', 'Ice Tunnel', 'SUBGRID'),
+  entry('scene:1', 'Grove - Reaction Diffusion 2', ''),
+  entry('scene:2', 'Flexi - mindblob mix', ''),
+  entry('scene:3', 'Ronstad - Fractania (Space Mix)', ''),
+  entry('scene:4', 'marlow - reaction to the tunnel', 'development'),
+  entry('scene:5', 'Unchained - Rewop', 'misc'),
 ];
 
 describe('search', () => {
@@ -73,7 +71,7 @@ describe('search', () => {
 
   it('gives the same result refined as searched from scratch', () => {
     const names = ['alpha beta', 'beta gamma', 'gamma delta', 'alpha gamma', 'delta alpha beta'];
-    const index = new PresetIndex(names.map((name, i) => entry(`lib:${i}`, name, '')));
+    const index = new PresetIndex(names.map((name, i) => entry(`scene:${i}`, name, '')));
     const queries = ['a', 'al', 'alp', 'alpha', 'alpha ', 'alpha b', 'alpha be'];
     let previous = '';
     let result: Int32Array | null = null;
@@ -107,29 +105,44 @@ describe('match marking', () => {
 });
 
 describe('groups', () => {
-  it('searches scenes and presets together and keeps each filter in list order', () => {
-    const scenes: VisualEntry[] = NATIVE_SCENES.map(({ slug, name }) => ({ id: `scene:${slug}`, name, family: 'scene', group: '3D SCENES' }));
-    const index = new PresetIndex([...scenes, ...SAMPLE]);
-    expect(index.groups.map((group) => group.label)).toEqual(['3D SCENES', 'SUBGRID', 'FOLDER', 'development', 'misc']);
-    expect(index.groups[0].size).toBe(scenes.length);
-    const matches = index.search(searchTerms('Tunnel'));
-    expect(Array.from(matches, (i) => index.entries[i].id)).toEqual(['scene:tunnel', 'builtin:b', 'lib:4']);
-    expect(Array.from(index.filterGroup(matches, 0))).toEqual([index.indexOf('scene:tunnel')]);
-    expect(Array.from(index.countByGroup(matches))).toEqual([1, 1, 0, 1, 0]);
-    expect(index.indexOf('builtin:a')).toBe(scenes.length);
-    expect(libraryCounts(index.entries.length, null, 1).ready).toBe(scenes.length + SAMPLE.length - 1);
+  it('uses one-based numbers, group, speed and name together in catalogue order', () => {
+    const index = new PresetIndex(new VisualList().entries);
+    const ids = (query: string) => Array.from(index.search(searchTerms(query)), (i) => index.entries[i].id);
+    expect(index.groups[0]).toMatchObject({ name: 'ORIGINALS', size: 16 });
+    expect(index.groups.slice(1).map((g) => g.size)).toEqual(Array(12).fill(7));
+    expect(ids('17')).toEqual(['scene:turbojet']);
+    expect(ids('001')).toEqual(['scene:magnetic']);
+    expect(ids('0')).toEqual([]);
+    expect(ids('101')).toEqual([]);
+    expect(ids('1 10')).toEqual([]);
+    expect(ids('Fast Rush TURBO')).toEqual(['scene:turbojet']);
+    expect(ids('ice calm finales')).toEqual([]);
+    expect(ids('100 fast')).toEqual(['scene:lightspeed']);
+    expect(ids('CALM originals')).toEqual(['scene:orbit', 'scene:chrome', 'scene:tempest', 'scene:fractal']);
+    expect(ids('fast')).toHaveLength(56);
+    expect(ids('calm')).toHaveLength(21);
+    expect(ids('flow')).toContain('scene:magnetic');
+    expect(speedLabel(entry('scene:unknown', 'No rating', ''))).toBe('FLOW');
   });
 
-  it('keeps a folder named after a built-in group separate from that group', () => {
-    const index = new PresetIndex([...SAMPLE, entry('lib:6', 'Reflections', 'SUBGRID')]);
-    expect(Array.from(index.filterGroup(index.search([]), 0))).toEqual([0, 1]);
-    expect(index.groups.at(-1)?.size).toBe(1);
+  it('restarts the numeric lookup as the user types 1 then 10 then 100', () => {
+    const index = new PresetIndex(new VisualList().entries);
+    let result: Int32Array | null = null;
+    let previous = '';
+    for (const query of ['1', '10', '100', '100 f', '100 fast']) {
+      const scope: Int32Array | null = isRefinement(previous, query) ? result : null;
+      result = index.search(searchTerms(query), scope);
+      expect(Array.from(result)).toEqual([parseInt(query, 10) - 1]);
+      previous = query;
+    }
+    expect(isRefinement('fast 1', 'fast 10')).toBe(false);
   });
 
-  it('names the built-ins, the folder root and subfolders', () => {
+  it('handles an absent group, and keeps repeated sections together', () => {
+    const index = new PresetIndex([...SAMPLE, entry('scene:other', 'Reflections', 'SUBGRID')]);
+    expect(Array.from(index.filterGroup(index.search([]), 0))).toEqual([0, 1, 7]);
     expect(groupLabel('SUBGRID')).toBe('SUBGRID');
-    expect(groupLabel('')).toBe('FOLDER');
-    expect(groupLabel('require_fast_gpu')).toBe('require_fast_gpu');
+    expect(groupLabel('')).toBe('OTHER');
   });
 
   it('lists groups in order of appearance with their sizes', () => {
@@ -140,8 +153,8 @@ describe('groups', () => {
       ['development', 1],
       ['misc', 1],
     ]);
-    expect(index.indexOf('lib:3')).toBe(4);
-    expect(index.indexOf('lib:missing')).toBe(-1);
+    expect(index.indexOf('scene:3')).toBe(4);
+    expect(index.indexOf('scene:missing')).toBe(-1);
     expect(index.indexOf(null)).toBe(-1);
   });
 
@@ -181,13 +194,13 @@ describe('rows', () => {
   });
 
   it('handles 20000 entries in under 50 ms', () => {
-    const many = Array.from({ length: 20000 }, (_, i) => entry(`lib:${i}`, `Author ${i % 97} - preset number ${i} with a long name`, `group ${Math.floor(i / 2500)}`));
+    const many = Array.from({ length: 20000 }, (_, i) => entry(`scene:${i}`, `Author-${i % 97} - scene number ${i} with a long name`, `group ${Math.floor(i / 2500)}`));
     const big = new PresetIndex(many);
     let fastest = Infinity;
     // Other programs can hold up any single run, so the best of five is what the code itself needs.
     for (let run = 0; run < 5; run++) {
       const started = performance.now();
-      const matches = big.search(searchTerms('author 5 long'));
+      const matches = big.search(searchTerms('author-5 long'));
       const layout = layoutRows(matches, big.groupOf, true);
       fastest = Math.min(fastest, performance.now() - started);
       expect(matches.length).toBeGreaterThan(0);
@@ -299,31 +312,15 @@ describe('highlight', () => {
 });
 
 describe('footer', () => {
-  const status = (fields: Partial<MilkLibraryStatus>): MilkLibraryStatus => ({ folder: 'C:\\x', source: 'wacup', total: 0, converted: 0, failed: 0, busy: false, ...fields });
-
   it('shortens a path in the middle', () => {
-    const path = 'C:\\Users\\Someone\\AppData\\Roaming\\WACUP\\Plugins\\Milkdrop2\\presets';
+    const path = 'C:\\Users\\Someone\\AppData\\Roaming\\SUBGRID\\Playback\\Scene\\settings';
     const short = middleEllipsis(path, 36);
     expect(short).toHaveLength(36);
     expect(short.startsWith('C:\\Users\\')).toBe(true);
-    expect(short.endsWith('Milkdrop2\\presets')).toBe(true);
+    expect(short.endsWith('Scene\\settings')).toBe(true);
     expect(short).toContain('…');
     expect(middleEllipsis('short', 30)).toBe('short');
     expect(middleEllipsis('abcdef', 1)).toBe('…');
-  });
-
-  it('counts built-ins as ready and pending presets as not', () => {
-    expect(libraryCounts(1521, status({ total: 1516, converted: 1487, failed: 29 }), 29)).toEqual({ visuals: 1521, ready: 1492, failed: 29, pending: 0 });
-    expect(libraryCounts(1521, status({ total: 1516, converted: 400, failed: 6, busy: true }), 0)).toEqual({ visuals: 1521, ready: 405, failed: 6, pending: 1110 });
-    expect(libraryCounts(5, null, 0)).toEqual({ visuals: 5, ready: 5, failed: 0, pending: 0 });
-    expect(libraryCounts(1521, status({ total: 1516, converted: 1487, failed: 29 }), 31)).toEqual({ visuals: 1521, ready: 1490, failed: 31, pending: 0 });
-  });
-
-  it('reports conversion progress', () => {
-    expect(conversionProgress(null)).toBe(0);
-    expect(conversionProgress(status({ total: 0 }))).toBe(0);
-    expect(conversionProgress(status({ total: 200, converted: 90, failed: 10 }))).toBe(0.5);
-    expect(conversionProgress(status({ total: 10, converted: 12 }))).toBe(1);
   });
 
   it('separates thousands', () => {

@@ -143,7 +143,7 @@ export function buildOperatorDom(root: HTMLElement, isDesktop: boolean, hasWindo
       h('p', { class: 'menu-note' }, 'Raise this if hits look early. Bluetooth adds a delay that Windows does not report, often 100 to 300 ms.'),
       h('div', { class: 'menu-title', style: 'margin-top:14px' }, 'KEYS'),
       h('p', { class: 'menu-note' }, 'Left / Right back and next visual · , / . list order · A auto · L lock · P visual list'),
-      h('p', { class: 'menu-note' }, '1 to ' + SCENE_KEYS + ' scenes · 9 last MilkDrop preset · [ ] cycle scenes and MilkDrop'),
+      h('p', { class: 'menu-note' }, '1 to ' + SCENE_KEYS + ' select scenes · [ ] cycle all · P search by name or number'),
       h('p', { class: 'menu-note' }, 'D DJ deck · Space play / pause · Shift + Left / Right seek 5 s · PgUp / PgDn track · F or F11 stage · Esc leave · T tap tempo'),
       h('p', { class: 'menu-note' }, 'Up / Down browse list · Enter choose · Ctrl+O add files · Delete remove track'),
     ),

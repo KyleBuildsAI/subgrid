@@ -125,18 +125,6 @@ contextBridge.exposeInMainWorld('subgrid', {
   updateDownload: () => ipcRenderer.invoke('update:download'),
   updateInstall: () => ipcRenderer.invoke('update:install'),
   onUpdateStatus: (callback) => ipcRenderer.on('update:status-changed', (_event, status) => callback(status)),
-  milkStatus: () => ipcRenderer.invoke('milk:status'),
-  milkList: () => ipcRenderer.invoke('milk:list'),
-  milkFailures: () => ipcRenderer.invoke('milk:failures'),
-  milkLoad: (id) => ipcRenderer.invoke('milk:load', id),
-  milkTextures: (names) => ipcRenderer.invoke('milk:textures', names),
-  milkChooseFolder: () => ipcRenderer.invoke('milk:choose-folder'),
-  milkResetFolder: () => ipcRenderer.invoke('milk:reset-folder'),
-  onMilkStatus: (callback) => {
-    const listener = (_event, status) => callback(status);
-    ipcRenderer.on('milk:status-changed', listener);
-    return () => ipcRenderer.removeListener('milk:status-changed', listener);
-  },
 });
 
 // MessagePorts cannot cross the context bridge; hand them to the page with window.postMessage.

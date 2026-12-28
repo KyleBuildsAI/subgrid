@@ -6,7 +6,7 @@ import { runSmoke, SmokeTrace } from '../src/app/smoke';
 import { DEFAULT_SHOW_SETTINGS, type StageVisual, type Transition } from '../src/app/visual';
 import { runShowKey, type ShowKey } from '../src/app/visual-keys';
 import { VisualList } from '../src/app/visual-list';
-import { BUILTIN_PRESETS } from '../src/milk/builtin';
+import { loadVisual } from '../src/app/visual-loader';
 import { createFrame } from '../src/viz/frame';
 import { SCENE_KEYS } from '../src/app/scene-order';
 import { NATIVE_SCENES } from '../src/viz/scene-info';
@@ -64,27 +64,14 @@ describe('desktop check without a GPU', () => {
   it('drives every step on a simulated frame clock, with the real director and show', async () => {
     vi.useFakeTimers({ now: 0 });
     const frame = createFrame();
-    const entries = ['broken-shader', 'classic-no-shader', 'ps2-shaders', 'ps3-shaders'].map((name) => ({ id: 'lib:' + name, group: '', name }));
-    const failures = new Map<string, string>();
-    const library = {
-      ready: Promise.resolve(),
-      entries: [...BUILTIN_PRESETS.map((item) => item.entry), ...entries],
-      isFailed: (id: string) => failures.has(id),
-      markFailed(id: string, message: string) {
-        failures.set(id, message);
-        return { id, message };
-      },
-      clearFailure: (id: string) => { failures.delete(id); },
-      get failures() { return [...failures].map(([id, message]) => ({ id, message })); },
-    };
-    const list = new VisualList(library);
+    const list = new VisualList();
     const grid = { bpm: 174, offset: 0, downbeat: 0 };
     const dropAt = 16 * 240 / grid.bpm;
     const analysis = { ...grid, beatOffset: 0, drops: new Float32Array([dropAt]), duration: 72, kicks: [], snares: [], intensity: new Float32Array() };
     const director = new Director(() => 0.1);
     director.setTrack(analysis);
     const stats = { fps: 60, frames: 60, p95Ms: 17, seconds: 1 };
-    let motion = 'smooth';
+    const visualSettings = { fpsCap: 0 };
     let end = 0;
     const stage = {
       showing: null as StageVisual | null,
@@ -96,8 +83,7 @@ describe('desktop check without a GPU', () => {
         end = Date.now() + transition.seconds * 1000;
         return true;
       },
-      milkMode: () => ({ motion }),
-      milkStats: () => null,
+      visualSettings,
       presentedFps: () => 60,
       beginCapture: vi.fn(),
       endCapture: () => stats,
@@ -105,22 +91,14 @@ describe('desktop check without a GPU', () => {
       measureLit: async () => 0.5,
     };
     const nextName = { textContent: '' };
-    let lastPreset = '';
     const show = new Show({
       list, director, stage, random: () => 0.1, settings: { ...DEFAULT_SHOW_SETTINGS, auto: false },
-      load: async (id) => {
-        if (id === entries[0].id) throw new Error('Bad fixture');
-        const name = list.entry(id)?.name;
-        return { id, name, kind: id.startsWith('scene:') ? 'scene' : 'preset' } as StageVisual;
-      },
+      load: (id) => loadVisual(id, list),
       onUpcoming: (upcoming) => { nextName.textContent = upcoming?.name ?? ''; },
-      onChange: (current) => {
-        if (!current.id.startsWith('scene:')) lastPreset = current.id;
-      },
     });
     show.start(list.entries[0].id);
     const engine = {
-      position: 0, playing: true, ctx: {}, pcmTap: {},
+      position: 0, duration: 72, playing: true, ctx: {},
       get audiblePosition() { return this.position; },
       pause() { this.playing = false; },
       play() { this.playing = true; },
@@ -138,7 +116,7 @@ describe('desktop check without a GPU', () => {
 
     const send = (key: ShowKey, shift = false) => runShowKey(key, shift, show, (delta) => engine.seek(engine.position + delta), vi.fn());
     vi.stubGlobal('document', { querySelectorAll: () => [], activeElement: { dispatchEvent({ key, shiftKey }: KeyboardEvent) {
-      if (/^\d$/.test(key)) show.pick(Number(key) <= SCENE_KEYS ? list.entries[Number(key) - 1].id : lastPreset);
+      if (/^\d$/.test(key) && Number(key) <= SCENE_KEYS) show.pick(list.entries[Number(key) - 1].id);
       else if (key === '.' || key === ',') show.step(key === '.' ? 1 : -1);
       else if (key !== 'Home') send(key as ShowKey, shiftKey);
     } } });
@@ -150,7 +128,7 @@ describe('desktop check without a GPU', () => {
     const outputKey = vi.fn(send);
     const capture = vi.fn(async (name: string) => name);
     vi.stubGlobal('window', { subgrid: { smokeFinish: finish, smokeStep: vi.fn(), smokeOutputKey: outputKey, smokeCapture: capture } });
-    const panel = { isOpen: false, el: { querySelectorAll: () => [{ textContent: '3D SCENES' }], querySelector: () => ({ textContent: String(list.entries.length) }) } };
+    const panel = { isOpen: false, el: { querySelectorAll: () => [{ textContent: 'ORIGINALS' }], querySelector: () => ({ textContent: String(list.entries.length) }) } };
     let stageInfo = true;
     let outputInfo = false;
     const refs = {
@@ -168,24 +146,24 @@ describe('desktop check without a GPU', () => {
       stage: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
       presetWell: { click() { panel.isOpen = !panel.isOpen; } },
       presetNext: { focus: vi.fn() },
-      visualsPanel: { querySelectorAll: () => ['3D scenes', 'Wild', 'Smooth', 'Classic'].map((textContent) => ({
+      visualsPanel: { querySelectorAll: () => ['Fast', 'Calm', 'All', 'Wild', 'Display', '60', '120'].map((textContent) => ({
         textContent,
         click() {
-          if (textContent === '3D scenes') show.setSettings({ mix: 'scenes' });
+          if (textContent === 'Fast' || textContent === 'All' || textContent === 'Calm') show.setSettings({ mix: textContent.toLowerCase() as 'fast' | 'all' | 'calm' });
           else if (textContent === 'Wild') show.setSettings({ pace: 'wild' });
-          else motion = textContent.toLowerCase();
+          else visualSettings.fpsCap = Number(textContent) || 0;
         },
       })) },
     };
     const result = runSmoke({
-      stage, engine, show, director, refs, list, library, presetPanel: panel, features: { frame, getGrid: () => grid },
+      stage, engine, show, director, refs, list, presetPanel: panel, features: { frame, getGrid: () => grid },
       outputShowing: () => stage.showing?.id, outputSettled: () => !stage.transitioning,
-      measureOutput: async () => ({ ...stats, motion, pcmPerSecond: 60, hudVisible: outputInfo, visibleTitle: outputInfo ? 'Song' : null }),
+      measureOutput: async () => ({ ...stats, ...visualSettings, lit: 0.5, messagesPerSecond: 60, hudVisible: outputInfo, visibleTitle: outputInfo ? 'Song' : null }),
       setLinkCost(counter: { messages: number } | null) { if (counter) counter.messages++; },
       analysis: () => analysis, analysisMs: () => 0,
       applyPalette: vi.fn(), setStage: vi.fn(), toggleOutput: vi.fn(),
     } as unknown as Parameters<typeof runSmoke>[0]);
-    await vi.advanceTimersByTimeAsync(55000);
+    await vi.advanceTimersByTimeAsync(180000);
     clearInterval(tick);
     await result;
     const report = finish.mock.calls[0][0];
@@ -196,7 +174,7 @@ describe('desktop check without a GPU', () => {
     expect(report.shots).toHaveLength(NATIVE_SCENES.length + 12);
     expect(checkLibrary({ ...report, overlays: { stageClear: false, outputClear: false } })).toHaveLength(2);
     report.keys.output.back = 'wrong';
-    report.milk.library.auto.drop.landing.errorMs = 60;
+    report.visuals.auto.drop.landing.errorMs = 60;
     expect(checkLibrary(report)).toEqual(['output Left did not go back in both windows', 'drop landing missed its mark']);
   });
 });

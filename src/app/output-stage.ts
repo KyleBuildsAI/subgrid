@@ -11,11 +11,8 @@ export class OutputStage implements VisualStage {
   private retried = false;
   /** A new show must wait for its own rendering report, even on a quick round trip. */
   rendering: Rendering | null = null;
-  // Keep feeding the old picture until the output itself says the deck is idle.
-  wantsPcm = false;
 
   rendered(frame: Rendering): void {
-    this.wantsPcm = frame.pcm;
     this.rendering = frame.id === this.current?.id ? frame : null;
   }
 
@@ -30,7 +27,6 @@ export class OutputStage implements VisualStage {
   async show(visual: StageVisual, transition: Transition): Promise<boolean> {
     const manual = transition.style !== 'cut' && visual.id !== this.current?.id && this.manual();
     const message: StageMessage = { type: 'show', id: visual.id, transition, manual };
-    // Two loads of one preset can choose different random textures.
     if (visual !== this.cued) message.visual = visual;
     this.post(message);
     this.current = visual;
@@ -53,13 +49,7 @@ export class OutputStage implements VisualStage {
   }
 
   private post(message: StageMessage): void {
-    const visual = message.visual;
-    if (visual?.kind === 'preset' && visual.preset.textures.length) {
-      // Transfer copies so the operator retains its own files for recovery.
-      const textures = visual.preset.textures.map((file) => ({ ...file, bytes: file.bytes.slice(0) }));
-      message.visual = { ...visual, preset: { ...visual.preset, textures } };
-      this.port.postMessage(message, textures.map((file) => file.bytes));
-    } else this.port.postMessage(message);
+    this.port.postMessage(message);
   }
 }
 
@@ -101,10 +91,9 @@ export class OutputPlayer {
     if (this.stage) void this.present(this.stage, this.current);
   }
 
-  /** The remote tap follows actual warming and mixing, including a slower output deck. */
-  frame(id: VisualId, pcm: boolean, transitioning: boolean): void {
-    if (this.reported?.id === id && this.reported.pcm === pcm && this.reported.transitioning === transitioning) return;
-    this.reported = { type: 'rendering', id, pcm, transitioning };
+  frame(id: VisualId, transitioning: boolean): void {
+    if (this.reported?.id === id && this.reported.transitioning === transitioning) return;
+    this.reported = { type: 'rendering', id, transitioning };
     this.reply(this.reported);
   }
 
