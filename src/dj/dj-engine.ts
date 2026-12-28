@@ -100,7 +100,7 @@ export interface DjPlayer extends DjEngine {
   onReport: (() => void) | null;
   readonly mixer: ReturnType<typeof createDjMixer>;
   /** A copy from the audio thread after it has applied all preceding commands. */
-  snapshot(): Promise<Readonly<Record<DeckId, DeckState>>>;
+  snapshot(): Promise<Readonly<Report>>;
   dispose(): void;
 }
 

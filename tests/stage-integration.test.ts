@@ -30,7 +30,7 @@ async function setup(drawFirst = true) {
   });
   const viz = {
     canvas: canvas(), sceneNames: NATIVE_SCENES.map(({ name }) => name), onLost: null as (() => void) | null,
-    setPalette: vi.fn(),
+    setPalette: vi.fn(), software: false,
     compileScene: vi.fn(async (_index: number) => undefined), renderFrame: vi.fn(),
     gpuDone: vi.fn(async () => undefined), setFrameLoop: vi.fn(), dispose: vi.fn(),
   };
@@ -105,11 +105,25 @@ describe('StageView with simulated renderers', () => {
     expect(source.features).toHaveBeenCalledTimes(200);
   });
 
+  it('avoids background shader work on CPU drivers but keeps explicit scene choices active', async () => {
+    const { stage, viz, step } = await setup(false);
+    viz.software = true;
+    stage.warmNeighbours();
+    for (let i = 0; i < 10; i++) {
+      step(i);
+      await settled();
+    }
+    expect(viz.compileScene).not.toHaveBeenCalled();
+    expect(await stage.show(nativeVisual(8), CUT)).toBe(true);
+    expect(viz.compileScene.mock.calls.flat()).toEqual([8]);
+    expect(stage.showing?.scene).toBe(8);
+  });
+
   it('limits initial compilation to four nearby scenes, wrapping from scene 100', async () => {
     const { stage, viz, step } = await setup(false);
     await stage.show(nativeVisual(99), CUT);
     viz.compileScene.mockClear();
-    const ready = stage.prepareAll(4);
+    const ready = stage.warmNeighbours();
     for (let i = 0; i < 14; i++) {
       step(i);
       await settled();

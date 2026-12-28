@@ -170,7 +170,7 @@ export async function startOutput(root: HTMLElement, platform: Platform): Promis
       return latest;
     },
   });
-  void view.prepareAll(4);
+  void view.warmNeighbours();
 
   const setFullscreen = (on: boolean) => void platform.setFullscreen(on);
   platform.onFullscreenChanged((on) => {

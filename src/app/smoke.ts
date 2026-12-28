@@ -237,6 +237,8 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       const startA = pair.a.position;
       const startB = pair.b.position;
       let phaseMs = 0;
+      let maxReportMs = 0;
+      let maxClockErrorMs = 0;
       let peak = 0;
       enter('ten audio worklet readings with both decks in sync');
       for (let sample = 0; sample < 10; sample++) {
@@ -246,8 +248,20 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
           await wait(POLL_MS);
           pair = await player.snapshot();
           check(pair.a.playing && pair.b.playing && pair.b.synced && pair.a.bpm, 'DJ playback or sync stopped.');
-          check(performance.now() - start < 3000, 'DJ worklet stopped advancing at sample ' + sample);
+          const elapsedMs = performance.now() - start;
+          maxReportMs = Math.max(maxReportMs, elapsedMs);
+          check(elapsedMs < 3000, `Late DJ sample ${sample}: ${Math.round(elapsedMs)} ms wall, ` +
+            `${Math.round(1000 * (pair.time - previous.time))} ms audio, ` +
+            `A +${(pair.a.position - previous.a.position).toFixed(3)} s, B +${(pair.b.position - previous.b.position).toFixed(3)} s`);
         } while (pair.a.position === previous.a.position || pair.b.position === previous.b.position);
+        const seconds = pair.time - previous.time;
+        check(seconds > 0, 'Audio worklet clock did not advance.');
+        for (const id of ['a', 'b'] as const) {
+          const actual = pair[id].position - previous[id].position;
+          const expected = seconds * pair[id].speed;
+          maxClockErrorMs = Math.max(maxClockErrorMs, 1000 * Math.abs(actual - expected));
+        }
+        check(maxClockErrorMs < 20, 'DJ playback diverged from its audio clock by ' + maxClockErrorMs.toFixed(2) + ' ms.');
         phaseMs = Math.max(phaseMs, beatErrorMs(pair.a.position, gridA, pair.b.position, gridB, pair.a.bpm));
         peak = Math.max(peak, player.mixer.masterLevel());
       }
@@ -278,7 +292,7 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       } finally {
         app.setStage(false);
       }
-      return { advancedA, advancedB, phaseMs, peak };
+      return { advancedA, advancedB, phaseMs, peak, maxReportMs, maxClockErrorMs };
     } finally {
       key('d');
       await until(() => !dj.active && !refs.app.classList.contains('is-dj') && engine.playing, STARTUP_MS);

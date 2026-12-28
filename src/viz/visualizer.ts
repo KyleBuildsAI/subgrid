@@ -213,6 +213,8 @@ export class Visualizer {
     }
   }
 
+  get software(): boolean { return this.pacing !== null; }
+
   get canvas(): HTMLCanvasElement {
     return this.renderer.domElement;
   }

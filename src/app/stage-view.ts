@@ -170,8 +170,13 @@ export class StageView implements VisualStage {
     }
   }
 
-  /** Compile a few neighbours at startup. Let AUTO and explicit picks request the rest.
-   * The GPU lab can also compile the whole catalogue in the same path. */
+  /** On a CPU renderer a speculative shader compile can block the mixer for
+   * seconds. Explicit cues, AUTO and the current picture still compile normally. */
+  warmNeighbours(): Promise<void> {
+    return this.viz.software ? Promise.resolve() : this.prepareAll(4);
+  }
+
+  /** The GPU lab can also request the entire catalogue. */
   prepareAll(count = this.sceneCount): Promise<void> {
     return this.prepared ??= this.prepareResources(Math.min(count, this.sceneCount));
   }

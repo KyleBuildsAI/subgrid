@@ -291,7 +291,7 @@ export class OperatorApp {
 
     stage.onFrame = (frame, now) => this.onFrame(frame, now);
     stage.start({ features: (now) => this.sampleFrame(now) });
-    void stage.prepareAll(4);
+    void stage.warmNeighbours();
 
     const launch = await this.platform.launchInfo();
     this.refs.settings.setVersion(launch.version);
