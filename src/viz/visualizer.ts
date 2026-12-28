@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { exp, float, max, min, mix, pass, renderOutput, select, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { exp, float, max, min, mix, renderOutput, select, smoothstep, sqrt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { film } from 'three/addons/tsl/display/FilmNode.js';
 import { rgbShift } from 'three/addons/tsl/display/RGBShiftNode.js';
@@ -95,7 +95,8 @@ export class Visualizer {
   };
   private readonly pose: CameraPose = createPose();
   private pipeline: THREE.RenderPipeline | null = null;
-  private scenePass: ReturnType<typeof pass> | null = null;
+  /** Four-sample linear input to the shared post-processing graph. */
+  private sceneTarget: THREE.RenderTarget | null = null;
   private bloomControls: BloomControls | null = null;
   private shiftAmount: Uniform<number> | null = null;
   private readonly grain = uniform(0.08);
@@ -150,8 +151,8 @@ export class Visualizer {
   private buildPost(): void {
     try {
       const pipeline = new THREE.RenderPipeline(this.renderer);
-      const scenePass = pass(this.scene, this.camera, { samples: 4 });
-      const color = scenePass.getTextureNode('output');
+      const target = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      const color = texture(target.texture);
       // One pixel without a valid number would spread through the blurs of the glow and turn most of the
       // picture black. max returns 0 for such a pixel, so it has to come first.
       const bloomNode = bloom(min(max(color, 0), BRIGHTEST) as unknown as typeof color, 0.8, 0.45, 0.15);
@@ -193,7 +194,7 @@ export class Visualizer {
       const lit = exposed.add(vec3(1).sub(exposed).mul(glow));
       pipeline.outputNode = vec4(select(this.flash.greaterThan(0), mix(picture, lit, this.flash), picture), display.a);
       this.pipeline = pipeline;
-      this.scenePass = scenePass;
+      this.sceneTarget = target;
       this.bloomControls = bloomNode as unknown as BloomControls;
       this.shiftAmount = (shiftNode as unknown as { amount: Uniform<number> }).amount;
     } catch (error) {
@@ -244,7 +245,7 @@ export class Visualizer {
     try {
       // r184 collects the render list before its first await on an initialized renderer.
       // Restore the target immediately so animation can continue during compilation.
-      if (this.scenePass) this.renderer.setRenderTarget(this.scenePass.renderTarget);
+      if (this.sceneTarget) this.renderer.setRenderTarget(this.sceneTarget);
       const ready = this.renderer.compileAsync(scene.group, this.camera, this.scene).catch((error: unknown) => {
         this.compiled.delete(index);
         throw new Error(`Could not prepare ${scene.name}.`, { cause: error });
@@ -281,7 +282,7 @@ export class Visualizer {
     this.setFrameLoop(null);
     this.resizeObserver?.disconnect();
     this.pipeline?.dispose();
-    this.scenePass?.dispose();
+    this.sceneTarget?.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }
@@ -291,6 +292,10 @@ export class Visualizer {
     const height = Math.max(1, this.host.clientHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.options.maxPixelRatio));
     this.renderer.setSize(width, height);
+    if (this.sceneTarget) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.sceneTarget.setSize(size.x, size.y);
+    }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   }
@@ -305,8 +310,10 @@ export class Visualizer {
     return backend.device ? backend.device.queue.onSubmittedWorkDone() : waitForGpu(backend.gl);
   }
 
-  /** One stage frame can need two complete renders. Only the selected scene advances in each. */
-  renderFrame(source: VizFrame, nowMs: number, index: number, slam: boolean, frameNumber: number): void {
+  /** A blend draws twice per frame. The lab can advance without submitting a draw,
+   * or turn off film grain for comparisons at different frame rates. */
+  renderFrame(source: VizFrame, nowMs: number, index: number, slam: boolean, frameNumber: number,
+    output: 'live' | 'clean' | 'skip' = 'live'): void {
     this.firstMs ??= nowMs;
     const time = (nowMs - this.firstMs) / 1000;
     if (this.shared.lastFrame !== frameNumber) {
@@ -350,13 +357,22 @@ export class Visualizer {
       this.bloomControls.threshold.value = 0.3;
     }
     if (this.shiftAmount) this.shiftAmount.value = 0.0005 + 0.0035 * f.kick * f.intensity + 0.008 * f.drop;
-    (this.grain as unknown as Uniform<number>).value = 0.06 + 0.06 * f.intensity;
+    if (output === 'skip') return;
+    (this.grain as unknown as Uniform<number>).value = output === 'clean' ? 0 : 0.06 + 0.06 * f.intensity;
     (this.flash as unknown as Uniform<number>).value = this.dropFlash;
 
-    if (this.pipeline) {
+    if (this.pipeline && this.sceneTarget) {
       try {
-        // In three r184 both pass() and bloom() use NodeUpdateType.FRAME. Advance only
-        // the id on a second draw in one RAF, including when the lab steps its own clock.
+        // Render the scene at the same depth as compileAsync. A nested pass() has its own
+        // object cache in r184 and recompiles instanced pipelines during the first live blend.
+        const previous = this.renderer.getRenderTarget();
+        try {
+          this.renderer.setRenderTarget(this.sceneTarget);
+          this.renderer.render(this.scene, this.camera);
+        } finally {
+          this.renderer.setRenderTarget(previous);
+        }
+        // Bloom updates once per frame. Let a second draw in this RAF update it as well.
         const nodes = (this.renderer as unknown as { _nodes: { nodeFrame: { frameId: number } } })._nodes;
         if (nodes.nodeFrame.frameId === this.lastNodeFrame) nodes.nodeFrame.frameId++;
         this.lastNodeFrame = nodes.nodeFrame.frameId;
@@ -366,8 +382,8 @@ export class Visualizer {
         console.warn('[subgrid] post-processing failed, rendering directly', error);
         this.pipeline.dispose();
         this.pipeline = null;
-        this.scenePass?.dispose();
-        this.scenePass = null;
+        this.sceneTarget.dispose();
+        this.sceneTarget = null;
         this.compiled.clear();
       }
     }

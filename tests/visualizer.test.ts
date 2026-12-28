@@ -9,7 +9,9 @@ import { Visualizer } from '../src/viz/visualizer';
 /** Exercise the real scene and post graph on the CPU, stopping just before GPU submission. */
 function fixture() {
   vi.stubGlobal('window', { devicePixelRatio: 1 });
+  let resize = () => {};
   vi.stubGlobal('ResizeObserver', class {
+    constructor(onResize: () => void) { resize = onResize; }
     observe = vi.fn();
   });
   const backdrop = vi.spyOn(Backdrop.prototype, 'update');
@@ -25,6 +27,8 @@ function fixture() {
     _nodes: { nodeFrame },
     setPixelRatio: vi.fn(),
     setSize: vi.fn(),
+    getDrawingBufferSize: vi.fn((size: THREE.Vector2) => size.set(960, 540)),
+    render: vi.fn(),
     getRenderTarget: () => target,
     setRenderTarget: (next: THREE.RenderTarget | null) => { target = next; },
     compileAsync: vi.fn(async (_object: THREE.Object3D) => undefined),
@@ -38,7 +42,7 @@ function fixture() {
     flashColor: { value: THREE.Color };
     pipeline: THREE.RenderPipeline;
   };
-  return { viz, state, renderer, backdrop, dust, draws, nodeFrame };
+  return { viz, state, renderer, backdrop, dust, draws, nodeFrame, resize };
 }
 
 afterEach(() => {
@@ -124,6 +128,60 @@ describe('Visualizer on two decks', () => {
     frame.dt = 1;
     viz.renderFrame(frame, 1180, 0, false, 20);
     expect(state.flash.value).toBe(0);
+  });
+
+  it('renders on the same top-level target as the cue before drawing the post effects', async () => {
+    const { viz, renderer, draws } = fixture();
+    const prior = new THREE.RenderTarget(8, 8);
+    renderer.setRenderTarget(prior);
+    let compiled: THREE.RenderTarget | null = null;
+    renderer.compileAsync.mockImplementation(async () => { compiled = renderer.getRenderTarget(); });
+    await viz.compileScene(45);
+    expect(compiled).toMatchObject({ samples: 4, width: 960, height: 540 });
+    const stages: Array<[THREE.RenderTarget | null, number]> = [];
+    renderer.render.mockImplementation(() => { stages.push([renderer.getRenderTarget(), draws.length]); });
+    viz.renderFrame(createFrame(), 100, 45, false, 1);
+    viz.renderFrame(createFrame(), 100, 0, false, 1);
+    expect(stages).toHaveLength(2);
+    expect(stages[0][0]).toBe(compiled);
+    expect(stages[1][0]).toBe(compiled);
+    expect(stages.map(([, count]) => count)).toEqual([0, 1]);
+    expect(renderer.getRenderTarget()).toBe(prior);
+    expect(draws).toEqual([12, 13]);
+    prior.dispose();
+  });
+
+  it('resizes the cue target to physical pixels without replacing it', async () => {
+    const { viz, renderer, resize } = fixture();
+    const targets: Array<THREE.RenderTarget | null> = [];
+    renderer.compileAsync.mockImplementation(async () => { targets.push(renderer.getRenderTarget()); });
+    await viz.compileScene(1);
+    renderer.getDrawingBufferSize.mockImplementation((size) => size.set(1920, 1080));
+    resize();
+    await viz.compileScene(2);
+    expect(targets[1]).toBe(targets[0]);
+    expect(targets[1]).toMatchObject({ samples: 4, width: 1920, height: 1080 });
+  });
+
+  it('restores the output and drops cached cues if the scene target fails', async () => {
+    const { viz, renderer, draws } = fixture();
+    const prior = new THREE.RenderTarget(8, 8);
+    renderer.setRenderTarget(prior);
+    const targets: Array<THREE.RenderTarget | null> = [];
+    renderer.compileAsync.mockImplementation(async () => { targets.push(renderer.getRenderTarget()); });
+    await viz.compileScene(1);
+    const dispose = vi.spyOn(targets[0]!, 'dispose');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    renderer.render.mockImplementationOnce(() => { throw new Error('Offscreen draw failed'); });
+    viz.renderFrame(createFrame(), 100, 1, false, 1);
+    expect(renderer.getRenderTarget()).toBe(prior);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(draws).toHaveLength(0);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    await viz.compileScene(1);
+    expect(targets).toHaveLength(2);
+    expect(targets[1]).toBe(prior);
+    prior.dispose();
   });
 
   it('compiles the hidden group for the pass target, then immediately restores the live renderer', async () => {

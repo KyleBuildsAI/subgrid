@@ -107,11 +107,9 @@ interface LabDevice {
   addEventListener(type: 'uncapturederror', listener: (event: { error: Error }) => void): void;
 }
 
-// Dev-only access. Advance the real camera, dust, flash and scene on every tick, but only
-// submit the requested frames. Grain is set inside renderFrame, just before pipeline.render().
+// Dev-only access to GPU diagnostics and synchronous resizing.
 interface LabAccess {
   renderer: { backend: { device?: LabDevice; gl?: WebGL2RenderingContext } };
-  grain: { value: number };
   pipeline: { render(): void } | null;
   resize(): void;
 }
@@ -137,20 +135,12 @@ class Replay {
   private frameNumber = 0;
   private readonly checks: Promise<void>[] = [];
   private readonly problems: string[] = [];
-  private present = false;
-  private clean = false;
   private time = 0;
   private moment = 'initialisation';
 
   constructor(readonly viz: Visualizer, private readonly host: HTMLElement, readonly hz: number) {
     const state = this.state = viz as unknown as LabAccess;
     if (!state.pipeline) throw new Error('The scene post-processing pipeline is unavailable.');
-    const draw = state.pipeline.render.bind(state.pipeline);
-    state.pipeline.render = () => {
-      if (!this.present) return;
-      if (this.clean) state.grain.value = 0;
-      draw();
-    };
     const { device, gl } = state.renderer.backend;
     if (device) {
       const create = device.createShaderModule.bind(device);
@@ -187,9 +177,8 @@ class Replay {
 
   private tick(time: number, dt: number, present: boolean, clean: boolean): void {
     signal(this.frame, time, dt);
-    this.present = present;
-    this.clean = clean;
-    this.viz.renderFrame(this.frame, time * 1000, this.index, false, this.frameNumber++);
+    const output = !present ? 'skip' : clean ? 'clean' : 'live';
+    this.viz.renderFrame(this.frame, time * 1000, this.index, false, this.frameNumber++, output);
     if (!this.state.pipeline) throw new Error('Post-processing failed for ' + this.moment);
     this.time = time;
   }

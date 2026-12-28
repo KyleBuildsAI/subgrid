@@ -10,6 +10,7 @@ it('captures eight moments, compares clean frames and waits for both 4K batches'
   const fences = vi.fn(async () => undefined);
   const captions: string[] = [];
   const draws: number[] = [];
+  const sceneWidths: number[] = [];
   const context = {
     canvas: { toDataURL: () => 'data:image/jpeg;base64,AA==' },
     drawImage: (canvas: { red: number }) => { red = canvas.red; },
@@ -31,10 +32,18 @@ it('captures eight moments, compares clean frames and waits for both 4K batches'
   vi.spyOn(Visualizer, 'create').mockImplementation(async (host, options) => {
     const canvas = { width: 0, height: 0, red: 0 };
     const nodeFrame = { frameId: 0 };
+    let target: THREE.RenderTarget | null = null;
     const renderer = {
       _nodes: { nodeFrame },
       backend: { isWebGPUBackend: true, device: { queue: { onSubmittedWorkDone: fences }, createShaderModule: vi.fn(), addEventListener: vi.fn() } },
       domElement: canvas,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(canvas.width, canvas.height),
+      getRenderTarget: () => target,
+      setRenderTarget: (next: THREE.RenderTarget | null) => { target = next; },
+      render: () => {
+        expect(target?.height).toBe(canvas.height);
+        sceneWidths.push(target?.width ?? 0);
+      },
       setPixelRatio: vi.fn(),
       setSize: (width: number, height: number) => Object.assign(canvas, { width, height }),
     };
@@ -43,11 +52,12 @@ it('captures eight moments, compares clean frames and waits for both 4K batches'
     const render = viz.renderFrame.bind(viz);
     let stamp = 0;
     let lastDraw = -1;
-    viz.renderFrame = (frame, nowMs, index, slam, number) => {
+    viz.renderFrame = (frame, nowMs, index, slam, number, output) => {
       stamp = nowMs;
-      render(frame, nowMs, index, slam, number);
+      render(frame, nowMs, index, slam, number, output);
     };
     state.pipeline.render = () => {
+      expect(target).toBeNull();
       expect(nodeFrame.frameId).toBeGreaterThan(lastDraw);
       lastDraw = nodeFrame.frameId;
       draws.push(canvas.width);
@@ -62,6 +72,7 @@ it('captures eight moments, compares clean frames and waits for both 4K batches'
     expect(result.report.samples.filter((sample) => sample.rateError === 0)).toHaveLength(2);
     expect(result.report.failures).toEqual([]);
     expect(draws.filter((n) => n === 3840)).toHaveLength(result.report.frames4k + 4);
+    expect(sceneWidths).toEqual(draws);
     expect(fences).toHaveBeenCalledTimes(4);
   } finally {
     vi.restoreAllMocks();
