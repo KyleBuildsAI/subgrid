@@ -10,6 +10,7 @@ files:
   - assets/logo.png
   - package.json
 asar: true
+afterPack: ./scripts/mac-runtime.cjs
 toolsets:
   appimage: "1.0.3"
 fileAssociations:

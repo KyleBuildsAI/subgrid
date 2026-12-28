@@ -54,31 +54,6 @@ jobs:
       - name: Install Debian package on the disposable runner
         if: matrix.os == 'deb'
         run: sudo apt-get install -y --no-install-recommends ./release/*.deb
-      # The virtual Macs have no guaranteed Metal GPU. Build the Vulkan loader for
-      # the test driver outside the signed product. Both CPUs use the same source.
-      - name: Test graphics driver on macOS
-        if: matrix.os == 'mac'
-        run: |
-          cd "$RUNNER_TEMP"
-          version=vulkan-sdk-1.4.370.0
-          for name in Vulkan-Headers Vulkan-Loader; do
-            curl --fail --silent --show-error --location --retry 3 \
-              "https://github.com/KhronosGroup/$name/archive/refs/tags/$version.tar.gz" -o "$name.tar.gz"
-          done
-          shasum -a 256 --check <<'CHECKSUMS'
-          e5c30210ffe513138552c12f5e3cc98224c9982df6ed93a4b7c76e7a8524ac1e  Vulkan-Headers.tar.gz
-          9cee8f35624609197e5d9893867bd49b6be2c527099925bf782c916883abaff3  Vulkan-Loader.tar.gz
-          CHECKSUMS
-          prefix="$RUNNER_TEMP/vulkan"
-          for name in Vulkan-Headers Vulkan-Loader; do
-            tar -xzf "$name.tar.gz"
-            cmake -S "$name-$version" -B "$name-build" -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" \
-              -DVULKAN_HEADERS_ENABLE_MODULE=OFF -DVULKAN_HEADERS_ENABLE_TESTS=OFF -DBUILD_TESTS=OFF
-            cmake --build "$name-build" --target install --parallel 3
-          done
-          test -f "$prefix/lib/libvulkan.dylib"
-          echo "SUBGRID_VULKAN_PATH=$prefix/lib" >> "$GITHUB_ENV"
       - name: Exercise the packaged application
         run: node scripts/check-package.mjs ${{ matrix.os }}
       - name: Save native test evidence

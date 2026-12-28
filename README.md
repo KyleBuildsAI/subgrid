@@ -113,7 +113,7 @@ The visuals wait for the delay the system reports for the audio device. Bluetoot
 
 ## Develop
 
-Use 64-bit Node.js 24 and npm. Build on the target OS and processor. Windows developers also need Python, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK to compile the Snap Layouts helper. The Mac and Linux builds skip that helper.
+Use 64-bit Node.js 24 and npm. Build on the target OS and processor. Mac builds need Xcode command line tools and CMake for the graphics runtime. Windows developers also need Python, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK to compile the Snap Layouts helper. The Mac and Linux builds skip that helper.
 
 ```bash
 npm ci

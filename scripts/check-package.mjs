@@ -49,11 +49,9 @@ function launch(exe) {
       env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', LIBGL_ALWAYS_SOFTWARE: '1' },
     });
   } else {
-    const env = { ...process.env };
-    if (env.SUBGRID_VULKAN_PATH) env.DYLD_LIBRARY_PATH = env.SUBGRID_VULKAN_PATH;
-    run(args[0], args.slice(1), { env });
+    run(args[0], args.slice(1));
     // A second cold launch exercises native Finder open-file events without argv paths.
-    run(args[0], [...args.slice(1), '--finder'], { env });
+    run(args[0], [...args.slice(1), '--finder']);
   }
 }
 function checkMac(temp) {
@@ -73,7 +71,13 @@ function checkMac(temp) {
   const plist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Contents/Info.plist')]));
   assert.equal(plist.CFBundleIdentifier, 'app.subgrid.player');
   assert(plist.CFBundleDocumentTypes.some(t => t.CFBundleTypeExtensions?.includes('flac')));
-  checkBundle(path.join(app, 'Contents/Resources'));
+  const resources = path.join(app, 'Contents/Resources');
+  const loader = path.join(app, 'Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libvulkan.dylib');
+  run('lipo', [loader, '-verify_arch', arch === 'arm64' ? 'arm64' : 'x86_64']);
+  for (const name of ['Vulkan-Headers', 'Vulkan-Loader']) {
+    assert(existsSync(path.join(resources, name, 'LICENSES/Apache-2.0.txt')));
+  }
+  checkBundle(resources);
   launch(exe);
   checks.push(path.basename(dmg));
 }

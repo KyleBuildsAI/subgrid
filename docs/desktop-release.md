@@ -13,7 +13,7 @@ The hosted runners use software WebGL with local synthetic audio. The isolated t
 
 ### Native checks
 
-- **macOS**. The DMG test verifies the image, copies the signed app out, checks the code signature, CPU architecture and document types, and launches it directly and through LaunchServices. These builds are ad hoc signed. Developer ID signing and notarization require Apple credentials. Keep the manual update path until a signed update flow has been tested.
+- **macOS**. Install the Xcode command line tools and CMake. The packaging hook verifies pinned Khronos source archives, builds the Vulkan loader for the target CPU and adds it alongside Electron's SwiftShader driver before signing. Its source references and licenses ship in Resources. The DMG test verifies the image, copies the signed app out, checks the code signature, CPU architecture and document types, and launches it directly and through LaunchServices. These builds are ad hoc signed. Developer ID signing and notarization require Apple credentials. Keep the manual update path until a signed update flow has been tested.
 - **Debian**. Run `npm run dist -- --linux deb` and install the package on a disposable Ubuntu desktop before `node scripts/check-package.mjs deb`. The runner verifies the installed files, desktop entry and package type. A directory extracted from a Debian archive skips post-install setup.
 - **AppImage**. Run `npm run dist -- --linux AppImage` and `node scripts/check-package.mjs appimage` on a Linux host with working user namespaces and Xvfb. The check exercises the real launcher in extract-and-run mode. Check normal FUSE mounting on a desktop as well. Never switch off the Chromium sandbox.
 
