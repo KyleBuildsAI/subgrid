@@ -1,4 +1,4 @@
-// Host-native checks. Unpack installers in a disposable directory, leaving installed apps alone.
+// Host-native checks. The Debian test targets an actual install on an ephemeral runner.
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -41,13 +41,16 @@ function checkBundle(directory) {
   }
 }
 function launch(exe) {
-  const args = [process.execPath, 'scripts/smoke.mjs', '--desktop', '--exe', exe];
+  const mode = exe.endsWith('.AppImage') ? 'install' : 'manual';
+  const args = [process.execPath, 'scripts/smoke.mjs', '--desktop', '--exe', exe, '--update=' + mode];
   if (platform === 'linux') {
     run('xvfb-run', ['-a', '-s', '-screen 0 1920x1080x24', ...args], {
       env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', LIBGL_ALWAYS_SOFTWARE: '1' },
     });
   } else {
     run(args[0], args.slice(1));
+    // A second cold launch exercises native Finder open-file events without argv paths.
+    run(args[0], [...args.slice(1), '--finder']);
   }
 }
 function checkMac(temp) {
@@ -71,8 +74,7 @@ function checkMac(temp) {
   launch(exe);
   checks.push(path.basename(dmg));
 }
-function checkLinux(temp) {
-  const image = packageFor('.AppImage');
+function checkDebian(temp) {
   const deb = packageFor('.deb');
   assert.equal(execFileSync('dpkg-deb', ['-f', deb, 'Architecture'], { encoding: 'utf8' }).trim(), arch === 'arm64' ? 'arm64' : 'amd64');
   const debRoot = path.join(temp, 'debian');
@@ -82,9 +84,18 @@ function checkLinux(temp) {
   assert.match(entry, /audio\/flac/);
   const debApp = path.join(debRoot, 'opt/SUBGRID');
   checkBundle(path.join(debApp, 'resources'));
-  launch(path.join(debApp, 'subgrid'));
+  const installed = '/opt/SUBGRID';
+  for (const f of ['subgrid', 'resources/app.asar', 'resources/app-update.yml']) {
+    assert(readFileSync(path.join(installed, f)).equals(readFileSync(path.join(debApp, f))), f);
+  }
+  assert.equal(readFileSync(path.join(installed, 'resources/package-type'), 'utf8').trim(), 'deb');
+  assert.equal(readFileSync('/usr/share/applications/subgrid.desktop', 'utf8'), entry);
+  launch('/usr/bin/subgrid');
   checks.push(path.basename(deb));
+}
 
+function checkAppImage(temp) {
+  const image = packageFor('.AppImage');
   // Inspect the actual image and then run its own launcher without requiring a FUSE mount.
   run(image, ['--appimage-extract', 'resources/*'], { cwd: temp, stdio: ['ignore', 'ignore', 'inherit'] });
   checkBundle(path.join(temp, 'squashfs-root/resources'));
@@ -95,8 +106,11 @@ function checkLinux(temp) {
 if (platform !== 'darwin' && platform !== 'linux') throw new Error('Use this check on macOS or Linux.');
 const temp = mkdtempSync(path.join(out, 'package-test-'));
 try {
-  if (platform === 'darwin') checkMac(temp);
-  else checkLinux(temp);
+  const kind = process.argv[2];
+  if (platform === 'darwin' && kind === 'mac') checkMac(temp);
+  else if (platform === 'linux' && kind === 'deb') checkDebian(temp);
+  else if (platform === 'linux' && kind === 'appimage') checkAppImage(temp);
+  else throw new Error('Pass mac, deb or appimage on the corresponding system.');
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

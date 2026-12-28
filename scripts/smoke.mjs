@@ -14,6 +14,8 @@ import { inflateSync } from 'node:zlib';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const desktop = args.includes('--desktop');
+const finder = args.includes('--finder');
+const expectedUpdate = args.find(arg => arg.startsWith('--update='))?.slice('--update='.length);
 const exeIndex = args.indexOf('--exe');
 const exe = exeIndex >= 0 ? path.resolve(args[exeIndex + 1]) : null;
 const track = path.join(root, 'test-audio', 'demo-dnb-174.wav');
@@ -201,6 +203,8 @@ export function checkDesktop(report) {
   const problems = [];
   if (!report?.desktop || report.error) problems.push('native package check did not finish');
   if (!(report?.duration > 0 && report.bpm > 0 && report.drops?.length)) problems.push('missing audio or beat grid');
+  if (!report?.sandboxed) problems.push('renderer sandbox unavailable');
+  if (expectedUpdate && report?.manualUpdate !== (expectedUpdate === 'manual')) problems.push('wrong updater mode');
   if (report?.scenes !== 100) problems.push('unexpected scene count');
   const [main, output] = report?.visuals?.shots ?? [];
   if (!main?.scene || main.window !== 'main' || output?.window !== 'output' || main.scene !== output.scene) {
@@ -215,11 +219,18 @@ async function runSmoke() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(root, '.scratch', 'smoke-out', `${exe ? 'exe' : 'electron'}-${stamp}`);
   await mkdir(outDir, { recursive: true });
-  const command = exe ?? (await import('electron')).default;
+  let command = exe ?? (await import('electron')).default;
   const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`];
   if (desktop) args.push('--smoke-desktop');
   // Linux launchers can pass file: URLs and paths together. Exercise both in one request.
-  args.push(track, desktop && process.platform === 'linux' ? pathToFileURL(secondTrack).href : secondTrack);
+  if (finder) {
+    if (!desktop || !exe || process.platform !== 'darwin') throw new Error('Finder requires a desktop check of a Mac bundle.');
+    const bundle = path.resolve(exe, '../../..');
+    command = '/usr/bin/open';
+    args.unshift('-W', '-n', '-a', bundle, track, secondTrack, '--args', '--smoke-finder');
+  } else {
+    args.push(track, desktop && process.platform === 'linux' ? pathToFileURL(secondTrack).href : secondTrack);
+  }
   console.log(`[smoke] ${path.basename(command)} -> ${outDir}`);
   let step = 'starting Electron';
   const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });

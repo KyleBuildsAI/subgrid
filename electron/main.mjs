@@ -21,6 +21,9 @@ const SMOKE_TIMEOUT_MS = 400000;
 const cliArgs = app.isPackaged ? process.argv.slice(1) : process.argv.slice(2);
 const smokeArg = cliArgs.find((a) => a.startsWith('--smoke-test='));
 const smokeDir = smokeArg ? path.resolve(smokeArg.slice('--smoke-test='.length)) : null;
+// Some AppImage launchers silently append this flag where user namespaces are blocked.
+const sandboxUnavailable = process.platform === 'linux' && app.commandLine.hasSwitch('no-sandbox');
+app.enableSandbox();
 const DEV_URL = smokeDir || app.isPackaged ? '' : process.env.SUBGRID_DEV_URL || '';
 let smokeStep = 'starting the operator window';
 
@@ -66,7 +69,7 @@ function focusOperator() {
 if (process.platform === 'darwin') {
   app.on('open-file', (event, file) => {
     event.preventDefault();
-    if (smokeDir) return;
+    if (smokeDir && !cliArgs.includes('--smoke-finder')) return;
     void requests.add([file], process.cwd());
     focusOperator();
   });
@@ -288,7 +291,7 @@ function createUpdater() {
   return new Updater({
     load: async () => (await import('electron-updater')).default.autoUpdater,
     installed: app.getVersion(),
-    portable: manualUpdate(process.platform, process.env),
+    portable: manualUpdate(process.platform, process.env, process.resourcesPath),
     openPage: (url) => shell.openExternal(url),
     onChange: (status) => {
       if (status.phase === 'failed') {
@@ -418,6 +421,13 @@ function registerIpc() {
 }
 
 async function start() {
+  if (sandboxUnavailable) {
+    const message = 'SUBGRID needs the Chromium sandbox. On Ubuntu or Debian, install the SUBGRID .deb package.';
+    if (smokeDir) console.error(message);
+    else dialog.showErrorBox('SUBGRID', message);
+    app.exit(1);
+    return;
+  }
   if (!smokeDir && !app.requestSingleInstanceLock()) {
     app.quit();
     return;

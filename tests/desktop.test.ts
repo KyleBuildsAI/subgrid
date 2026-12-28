@@ -50,6 +50,9 @@ it('only lets the installed Windows program and an actual Linux AppImage replace
   expect(manualUpdate('win32', { PORTABLE_EXECUTABLE_FILE: 'portable.exe' })).toBe(true);
   expect(manualUpdate('darwin', {})).toBe(true);
   expect(manualUpdate('linux', {})).toBe(true);
-  expect(manualUpdate('linux', { APPIMAGE: '/Music/SUBGRID.AppImage' })).toBe(false);
+  const env = { APPIMAGE: '/Music/SUBGRID.AppImage', APPDIR: '/tmp/.mount_SUBGRID' };
+  expect(manualUpdate('linux', env, '/tmp/.mount_SUBGRID/resources')).toBe(false);
+  expect(manualUpdate('linux', env, '/opt/SUBGRID/resources')).toBe(true);
+  expect(manualUpdate('linux', { APPIMAGE: env.APPIMAGE }, '/opt/SUBGRID/resources')).toBe(true);
   expect(manualUpdate('linux', { APPIMAGE: 'relative' })).toBe(true);
 });

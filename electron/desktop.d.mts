@@ -7,4 +7,4 @@ export class OpenRequests {
   take(): Promise<ExpandedTrack[]>;
   reset(): void;
 }
-export function manualUpdate(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): boolean;
+export function manualUpdate(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, resources?: string): boolean;

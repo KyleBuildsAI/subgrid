@@ -51,6 +51,7 @@ export interface UpdateStatus {
 /** Exposed by electron/preload.cjs as window.subgrid. */
 interface DesktopBridge {
   readonly isMac: boolean;
+  readonly sandboxed: boolean;
   onPick(callback: (folder: boolean) => void): void;
   launchInfo(): Promise<LaunchInfo<ExpandedTrack>>;
   openFiles(): Promise<string[]>;

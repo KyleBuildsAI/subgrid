@@ -73,8 +73,12 @@ export class OpenRequests {
 }
 
 /** Ad hoc Mac builds and system packages use the releases page, never an in-place installer. */
-export function manualUpdate(platform, env) {
+export function manualUpdate(platform, env, resources) {
   if (platform === 'win32') return Boolean(env.PORTABLE_EXECUTABLE_FILE);
-  if (platform === 'linux') return !path.posix.isAbsolute(env.APPIMAGE || '');
+  // A .deb opened from another AppImage can inherit the launcher's environment.
+  // Only replace our own image, never the parent application's executable.
+  if (platform === 'linux' && path.posix.isAbsolute(env.APPIMAGE || '') && path.posix.isAbsolute(env.APPDIR || '')) {
+    return path.posix.join(env.APPDIR, 'resources') !== resources;
+  }
   return true;
 }

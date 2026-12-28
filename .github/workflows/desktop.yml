@@ -18,10 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: mac, arch: arm64, runner: macos-15 }
+          - { os: mac, arch: arm64, runner: macos-26 }
           - { os: mac, arch: x64, runner: macos-15-intel }
-          - { os: linux, arch: x64, runner: ubuntu-24.04 }
-          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: deb, arch: x64, runner: ubuntu-24.04 }
+          - { os: deb, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: appimage, arch: x64, runner: ubuntu-22.04 }
+          - { os: appimage, arch: arm64, runner: ubuntu-22.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,10 +43,19 @@ jobs:
           node scripts/third-party-notices.mjs --check
       - name: Build without publishing
         run: |
-          npm run dist
+          case '${{ matrix.os }}' in
+            mac) npm run dist ;;
+            deb) npm run dist -- --linux deb ;;
+            appimage) npm run dist -- --linux AppImage ;;
+          esac
           npm run test-audio
+      # The Debian install sets up the Chromium sandbox and desktop integration.
+      # Unpacking into a temporary directory skips both on Ubuntu 24.04.
+      - name: Install Debian package on the disposable runner
+        if: matrix.os == 'deb'
+        run: sudo apt-get install -y --no-install-recommends ./release/*.deb
       - name: Exercise the packaged application
-        run: node scripts/check-package.mjs
+        run: node scripts/check-package.mjs ${{ matrix.os }}
       - name: Save native test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

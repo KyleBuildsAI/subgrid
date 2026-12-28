@@ -72,6 +72,7 @@ async function requestRatings(channel, ...args) {
 }
 
 contextBridge.exposeInMainWorld('subgrid', {
+  sandboxed: process.sandboxed === true,
   isMac: process.platform === 'darwin',
   onPick: (callback) => ipcRenderer.on('app:pick', (_event, folder) => callback(folder)),
   launchInfo: () => ipcRenderer.invoke('app:launch-info'),

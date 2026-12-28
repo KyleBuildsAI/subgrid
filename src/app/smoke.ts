@@ -319,6 +319,8 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
     // Native package check for machines without a discrete GPU. The full visual and timing
     // suite still runs by default. Exercise the same analysis, playback and pixel assertions.
     if (desktop) {
+      const update = await bridge.updateStatus();
+      check(bridge.sandboxed, 'Expected a sandboxed renderer.');
       check(refs.queueList.querySelectorAll('.track').length === 2, 'Expected both launch tracks exactly once.');
       await wait(SETTLE_MS);
       await captureScene('desktop-operator');
@@ -330,7 +332,7 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       await wait(SETTLE_MS);
       await captureScene('desktop-output', 'output');
       await bridge.smokeFinish({
-        desktop: true, backend: stage.backend, bpm: grid.bpm, duration: engine.duration,
+        desktop: true, sandboxed: bridge.sandboxed, manualUpdate: update.portable, backend: stage.backend, bpm: grid.bpm, duration: engine.duration,
         drops: Array.from(analysis.drops), scenes: list.entries.length, dj, shots, captureRetries,
         visuals: { shots: sceneShots },
       });
