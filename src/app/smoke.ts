@@ -354,6 +354,8 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       await captureScene('desktop-operator');
       const dj = app.dj && await checkDj(app.dj);
       enter('the second window and the same 3D scene');
+      // Keep the test track away from its end during cold initialization of a second GPU context.
+      await seek(dropAt + PHRASE_LEAD);
       await app.toggleOutput();
       linked = true;
       await until(() => both(first), STARTUP_MS);

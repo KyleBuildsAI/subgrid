@@ -4,7 +4,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { film } from 'three/addons/tsl/display/FilmNode.js';
 import { rgbShift } from 'three/addons/tsl/display/RGBShiftNode.js';
 import { DROP_LIGHT, DROP_SHOULDER } from '../app/transition-shaders';
-import { waitForGpu } from './gpu-fence';
+import { softwareFrames, waitForGpu } from './gpu-fence';
 import { createFrame, type VizFrame } from './frame';
 import type { Palette } from './palette';
 import { type Uniform } from './ribbon';
@@ -80,6 +80,7 @@ const BRIGHTEST = 1000;
 export class Visualizer {
   private readonly scenes = new Map<number, VizScene>();
   readonly backend: string;
+  private readonly pacing: ReturnType<typeof softwareFrames>;
   /** The graphics device is gone and this visualizer with it. Make a new one. */
   onLost: (() => void) | null = null;
   private readonly scene = new THREE.Scene();
@@ -119,6 +120,8 @@ export class Visualizer {
     private readonly options: VisualizerOptions,
   ) {
     this.backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
+    const gl = (renderer.backend as unknown as { gl?: WebGL2RenderingContext }).gl;
+    this.pacing = gl ? softwareFrames(gl) : null;
     this.inputs = NATIVE_SCENES.map(() => new SceneInput());
     this.scene.background = this.colors.background;
     this.fog = new THREE.Fog(BACKGROUND, 14, 42);
@@ -157,7 +160,8 @@ export class Visualizer {
   private buildPost(): void {
     try {
       const pipeline = new THREE.RenderPipeline(this.renderer);
-      const target = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      // Software rasterization can spend most of a frame resolving MSAA.
+      const target = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.pacing ? 0 : 4 });
       const color = texture(target.texture);
       // One pixel without a valid number would spread through the blurs of the glow and turn most of the
       // picture black. max returns 0 for such a pixel, so it has to come first.
@@ -281,7 +285,9 @@ export class Visualizer {
    * requestAnimationFrame callback of the window. Null takes the loop back.
    */
   setFrameLoop(loop: ((timeMs: number) => void) | null): void {
-    void this.renderer.setAnimationLoop(loop);
+    const pacing = this.pacing;
+    pacing?.clear();
+    void this.renderer.setAnimationLoop(loop && pacing ? (ms) => pacing.draw(() => loop(ms)) : loop);
   }
 
   dispose(): void {

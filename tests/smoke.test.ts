@@ -19,7 +19,8 @@ interface Image {
 }
 
 const script = new URL('../scripts/smoke.mjs', import.meta.url).href;
-const { checkDesktop, checkLibrary, decodePng, litShare } = (await import(/* @vite-ignore */ script)) as {
+const { checkDesktop, checkLibrary, decodePng, litShare, consoleProblems } = (await import(/* @vite-ignore */ script)) as {
+  consoleProblems(log: unknown[], baseline?: boolean): unknown[];
   checkDesktop(report: unknown): string[];
   checkLibrary(report: unknown): string[];
   decodePng(data: Buffer): Image;
@@ -32,6 +33,24 @@ afterEach(() => {
 });
 
 describe('desktop check without a GPU', () => {
+  it('requires an independent matching driver trace and keeps app warnings fatal', () => {
+    const control = {
+      window: 'control', level: 'warning', line: 0,
+      message: '[.WebGL-0xabc]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels',
+    };
+    const main = { ...control, window: 'main', message: control.message.replace('0xabc', '0xdef') };
+    const output = { ...main, window: 'output' };
+    expect(consoleProblems([main])).toEqual([main]);
+    expect(consoleProblems([main], true)).toEqual([main]);
+    expect(consoleProblems([control, main, output], true)).toEqual([]);
+    expect(consoleProblems([control, main, main], true)).toEqual([main]);
+    for (const entry of [
+      { ...main, line: 23 }, { ...main, level: 'error' }, { ...main, window: 'shell' },
+      { ...main, message: main.message + ' extra' }, { ...main, message: 'GL Error' },
+    ]) expect(consoleProblems([control, entry], true)).toEqual([entry]);
+    expect(consoleProblems([control, main])).toEqual([control, main]);
+  });
+
   it('requires the sandbox, playback analysis and matching scenes in both package windows', () => {
     const report = {
       desktop: true, sandboxed: true, bpm: 174, duration: 10, drops: [3], scenes: 100,

@@ -18,8 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: mac, arch: arm64, runner: macos-26 }
-          - { os: mac, arch: x64, runner: macos-26-intel }
+          - { os: mac, arch: arm64, runner: macos-latest }
+          - { os: mac, arch: x64, runner: macos-15-intel }
           - { os: deb, arch: x64, runner: ubuntu-24.04 }
           - { os: deb, arch: arm64, runner: ubuntu-24.04-arm }
           - { os: appimage, arch: x64, runner: ubuntu-22.04 }

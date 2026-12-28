@@ -17,6 +17,7 @@ const desktop = args.includes('--desktop');
 const finder = args.includes('--finder');
 const virtualDisplay = args.includes('--virtual-display');
 const software = args.includes('--software');
+const driverControl = software && desktop && virtualDisplay && process.platform === 'darwin';
 const expectedUpdate = args.find(arg => arg.startsWith('--update='))?.slice('--update='.length);
 const exeIndex = args.indexOf('--exe');
 const exe = exeIndex >= 0 ? path.resolve(args[exeIndex + 1]) : null;
@@ -215,6 +216,24 @@ export function checkDesktop(report) {
   return problems;
 }
 
+/** Compare hosted Mac driver traces with a separate sandboxed WebGL control.
+ * Only the exact Chromium diagnostic at line zero may match, up to the same
+ * number of occurrences per window. Preserve every message in the report. */
+export function consoleProblems(log, baseline = false) {
+  const bad = log.filter(entry => entry.level === 'error' || entry.level === 'warning');
+  if (!baseline) return bad;
+  const trace = entry => entry.level === 'warning' && entry.line === 0
+    && /^\[\.WebGL-0x[\da-f]+\]GL Driver Message \(OpenGL, Performance, GL_CLOSE_PATH_NV, High\): GPU stall due to ReadPixels( \(this message will no longer repeat\))?$/.test(entry.message);
+  const count = Math.min(4, bad.filter(entry => entry.window === 'control' && trace(entry)).length);
+  const budget = new Map([['control', count], ['main', count], ['output', count]]);
+  return bad.filter(entry => {
+    const left = budget.get(entry.window);
+    if (!left || !trace(entry)) return true;
+    budget.set(entry.window, left - 1);
+    return false;
+  });
+}
+
 async function runSmoke() {
   if (!existsSync(track) || !existsSync(secondTrack)) throw new Error('Missing test audio. Run: npm run test-audio');
   if (!exe && !existsSync(path.join(root, 'dist', 'index.html'))) throw new Error('Missing dist/. Run: npm run build');
@@ -230,9 +249,8 @@ async function runSmoke() {
     if (!desktop) throw new Error('Software rendering is for the isolated desktop fixture only.');
     args.push('--use-gl=angle', '--smoke-webgl', '--enable-unsafe-swiftshader');
     if (process.platform === 'darwin') {
-      // On a virtual Mac, use SwiftShader only for WebGL. A second software GPU
-      // pass for compositing the desktop can stall playback and pixel readback.
-      args.push('--use-angle=swiftshader-webgl', '--disable-gpu-compositing', '--force-device-scale-factor=0.5');
+      if (driverControl) args.push('--smoke-driver-control');
+      args.push('--use-angle=swiftshader', '--force-device-scale-factor=0.5');
     } else {
       args.push('--use-angle=swiftshader', '--force-device-scale-factor=0.6');
     }
@@ -287,7 +305,11 @@ async function runSmoke() {
   };
   const report = await readJson('report.json');
   const log = await readJson('console.json');
-  const problems = (log ?? []).filter((entry) => entry.level === 'error' || entry.level === 'warning');
+  const problems = consoleProblems(log ?? [], driverControl);
+  if (driverControl) {
+    const warnings = (log ?? []).filter(e => e.level === 'warning');
+    console.log('[smoke] Mac software driver warnings', { total: warnings.length, control: warnings.filter(e => e.window === 'control').length });
+  }
   console.log('[smoke] report:', JSON.stringify(report, null, 2));
   console.log(`[smoke] console: ${log?.length ?? 0} messages, ${problems.length} unexpected`);
   for (const entry of log ?? []) console.log(`  [${entry.window}, ${entry.step ?? step}] ${entry.level}: ${entry.message}`);

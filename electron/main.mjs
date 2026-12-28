@@ -494,7 +494,11 @@ async function start() {
   stateStore = new StateStore(path.join(app.getPath('userData'), 'state.json'));
   updater = createUpdater();
   registerIpc();
+  const control = smokeDir && cliArgs.includes('--smoke-driver-control') && cliArgs.includes('--smoke-webgl')
+    ? await (await import('./graphics-check.mjs')).graphicsControl(trackConsole)
+    : null;
   createMainWindow();
+  control?.destroy();
   // Only a packaged program can replace itself, and the automated check stays off the network.
   if (app.isPackaged && !smokeDir) setTimeout(() => updater.check(), UPDATE_CHECK_DELAY_MS);
 
