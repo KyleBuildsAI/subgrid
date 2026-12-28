@@ -208,7 +208,7 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
     for (const control of controls) check(!control.checkVisibility(), 'Stage shows ' + control.className);
   };
   const checkDj = async (dj: DjMode) => {
-    enter('two DJ decks playing in sync');
+    enter('opening the DJ console');
     refs.djButton.click();
     await until(() => dj.active && !refs.djButton.disabled, STARTUP_MS);
     try {
@@ -218,39 +218,47 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       const second = player.decks.b;
       const buttons = refs.queueList.querySelectorAll<HTMLButtonElement>('.track-load[data-deck="b"]');
       check(buttons[1], 'Missing deck B load button on the second test track.');
+      enter('loading deck B and analysing both beat grids');
       buttons[1].click();
       await until(() => first.state.playing && second.state.loaded, STARTUP_MS);
       await until(() => !!dj.grid('a') && !!dj.grid('b') && !!first.state.trackBpm && !!second.state.trackBpm, STARTUP_MS);
       const gridA = dj.grid('a');
       const gridB = dj.grid('b');
       check(gridA && gridB, 'Both DJ tracks need grids.');
+      enter('starting deck B in sync with deck A');
       first.setMaster();
       second.setQuantize(true);
       second.setSync(true);
       second.play();
-      await until(() => second.state.synced && second.state.playing, 2000);
-      const startA = first.state.position;
-      const startB = second.state.position;
+      // Snapshot the two playheads from the same audio block. The display refresh
+      // can be much slower than the worklet on a virtual GPU.
+      let pair = await player.snapshot();
+      check(pair.a.playing && pair.b.playing && pair.b.synced, 'The DJ audio thread did not start in sync.');
+      const startA = pair.a.position;
+      const startB = pair.b.position;
       let phaseMs = 0;
       let peak = 0;
-      // Both positions come from the same audio block and the same extrapolation.
-      let previousA = startA;
-      let previousB = startB;
+      enter('ten audio worklet readings with both decks in sync');
       for (let sample = 0; sample < 10; sample++) {
-        // On a software GPU a single frame can take longer than all ten timer ticks.
-        // Measure ten distinct positions and fail if either deck stops reporting.
-        await until(() => first.state.position !== previousA && second.state.position !== previousB, 3000);
-        previousA = first.state.position;
-        previousB = second.state.position;
-        check(first.state.playing && second.state.playing && second.state.synced && first.state.bpm, 'DJ playback or sync stopped.');
-        phaseMs = Math.max(phaseMs, beatErrorMs(first.state.position, gridA, second.state.position, gridB, first.state.bpm));
+        const start = performance.now();
+        const previous = pair;
+        do {
+          await wait(POLL_MS);
+          pair = await player.snapshot();
+          check(pair.a.playing && pair.b.playing && pair.b.synced && pair.a.bpm, 'DJ playback or sync stopped.');
+          check(performance.now() - start < 3000, 'DJ worklet stopped advancing at sample ' + sample);
+        } while (pair.a.position === previous.a.position || pair.b.position === previous.b.position);
+        phaseMs = Math.max(phaseMs, beatErrorMs(pair.a.position, gridA, pair.b.position, gridB, pair.a.bpm));
         peak = Math.max(peak, player.mixer.masterLevel());
       }
-      const advancedA = first.state.position - startA;
-      const advancedB = second.state.position - startB;
+      const advancedA = pair.a.position - startA;
+      const advancedB = pair.b.position - startB;
       check(advancedA > 0 && advancedB > 0, 'Both DJ playheads must advance.');
       check(phaseMs < 5, 'DJ phase error reached ' + phaseMs.toFixed(2) + ' ms.');
       check(peak > 0, 'Silent DJ master.');
+      enter('the displayed playheads and sync indicators');
+      await until(() => first.state.position > startA && second.state.position > startB
+        && first.state.playing && second.state.playing && second.state.synced, 2000);
       await capture('17-dj-deck');
       app.setStage(true);
       try {

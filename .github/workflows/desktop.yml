@@ -54,6 +54,15 @@ jobs:
       - name: Install Debian package on the disposable runner
         if: matrix.os == 'deb'
         run: sudo apt-get install -y --no-install-recommends ./release/*.deb
+      # Hosted Macs have no Metal GPU. Supply the loader for Electron's test-only
+      # SwiftShader driver from Homebrew, leaving the signed bundle intact.
+      - name: Test graphics driver on macOS
+        if: matrix.os == 'mac'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew list --versions vulkan-loader || brew install vulkan-loader
+          test -f "$(brew --prefix vulkan-loader)/lib/libvulkan.dylib"
       - name: Exercise the packaged application
         run: node scripts/check-package.mjs ${{ matrix.os }}
       - name: Save native test evidence

@@ -48,9 +48,11 @@ function launch(exe) {
       env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', LIBGL_ALWAYS_SOFTWARE: '1' },
     });
   } else {
-    run(args[0], args.slice(1));
+    const prefix = execFileSync('brew', ['--prefix', 'vulkan-loader'], { encoding: 'utf8' }).trim();
+    const env = { ...process.env, DYLD_LIBRARY_PATH: path.join(prefix, 'lib') };
+    run(args[0], args.slice(1), { env });
     // A second cold launch exercises native Finder open-file events without argv paths.
-    run(args[0], [...args.slice(1), '--finder']);
+    run(args[0], [...args.slice(1), '--finder'], { env });
   }
 }
 function checkMac(temp) {

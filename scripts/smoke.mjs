@@ -234,7 +234,9 @@ async function runSmoke() {
     if (!desktop || !exe || process.platform !== 'darwin') throw new Error('Finder requires a desktop check of a Mac bundle.');
     const bundle = path.resolve(exe, '../../..');
     command = '/usr/bin/open';
-    args.unshift('-W', '-n', '-a', bundle, track, secondTrack, '--args', '--smoke-finder');
+    const loader = software && process.env.DYLD_LIBRARY_PATH;
+    const environment = loader ? ['--env', 'DYLD_LIBRARY_PATH=' + loader] : [];
+    args.unshift('-W', '-n', ...environment, '-a', bundle, track, secondTrack, '--args', '--smoke-finder');
   } else {
     args.push(track, desktop && process.platform === 'linux' ? pathToFileURL(secondTrack).href : secondTrack);
   }
