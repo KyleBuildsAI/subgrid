@@ -43,13 +43,14 @@ function checkBundle(directory) {
 function launch(exe) {
   const mode = exe.endsWith('.AppImage') ? 'install' : 'manual';
   const args = [process.execPath, 'scripts/smoke.mjs', '--desktop', '--software', '--exe', exe, '--update=' + mode];
+  if (process.env.GITHUB_ACTIONS === 'true') args.push('--virtual-display');
   if (platform === 'linux') {
-    run('xvfb-run', ['-a', '-s', '-screen 0 1920x1080x24', ...args], {
+    run('xvfb-run', ['-a', '-s', '-screen 0 2560x1080x24', ...args], {
       env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', LIBGL_ALWAYS_SOFTWARE: '1' },
     });
   } else {
-    const prefix = execFileSync('brew', ['--prefix', 'vulkan-loader'], { encoding: 'utf8' }).trim();
-    const env = { ...process.env, DYLD_LIBRARY_PATH: path.join(prefix, 'lib') };
+    const env = { ...process.env };
+    if (env.SUBGRID_VULKAN_PATH) env.DYLD_LIBRARY_PATH = env.SUBGRID_VULKAN_PATH;
     run(args[0], args.slice(1), { env });
     // A second cold launch exercises native Finder open-file events without argv paths.
     run(args[0], [...args.slice(1), '--finder'], { env });

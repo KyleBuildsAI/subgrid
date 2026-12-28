@@ -76,7 +76,7 @@ function setup(current = false, playing = false) {
   const decks = { a: makeDeck('a'), b: makeDeck('b') };
   const weights = { a: 1, b: 1 };
   const mixer = { weight: (id: DeckId) => weights[id], setPhonesDevice: vi.fn(), setAutoGain: vi.fn() };
-  const engine = { decks, mixer, dispose: vi.fn(), update: vi.fn(), leading: null as DeckId | null, snapshot: async () => ({ a: decks.a.state, b: decks.b.state }) };
+  const engine = { decks, mixer, onReport: null as (() => void) | null, dispose: vi.fn(), update: vi.fn(), leading: null as DeckId | null, snapshot: async () => ({ a: decks.a.state, b: decks.b.state }) };
   createEngine.mockResolvedValue(engine);
   const readBytes = vi.fn(async () => new ArrayBuffer(4));
   const decode = vi.fn(async () => buffer());
@@ -608,6 +608,37 @@ describe('DJ mode', () => {
     expect(mode.loaded).toEqual({ a: 1, b: null });
     await mode.loadOther(2);
     expect(mode.loaded).toEqual({ a: 1, b: 2 });
+  });
+
+  it('refreshes stalled decks from audio reports without doubling normal draws or updating closed decks', async () => {
+    const { mode, engine } = setup();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    await mode.toggle();
+    const report = engine.onReport;
+    expect(report).toBeTypeOf('function');
+    panelUpdate.mockClear();
+    waveUpdate.mockClear();
+    engine.update.mockClear();
+    now += 50;
+    report!();
+    expect(engine.update).not.toHaveBeenCalled();
+    now += 65;
+    report!();
+    expect(engine.update).toHaveBeenCalledOnce();
+    expect(panelUpdate).toHaveBeenCalledOnce();
+    expect(waveUpdate).toHaveBeenCalledOnce();
+    now += 70;
+    mode.draw(now);
+    now += 50;
+    report!();
+    expect(panelUpdate).toHaveBeenCalledTimes(2);
+    await mode.toggle();
+    expect(mode.active).toBe(false);
+    expect(engine.onReport).toBeNull();
+    now += 200;
+    report!();
+    expect(panelUpdate).toHaveBeenCalledTimes(2);
   });
 
   it('enables deck controls from an audio acknowledgment without waiting for the next visual frame', async () => {

@@ -85,6 +85,7 @@ function reason(error: unknown): string {
 export class DjMode {
   private session: Session | null = null;
   private switching = false;
+  private lastDrawAt = 0;
   private readonly slots: Record<DeckId, Slot> = { a: emptySlot(), b: emptySlot() };
   private following: DjSong | null = null;
   private devices: { id: string; label: string }[] = [];
@@ -196,6 +197,14 @@ export class DjMode {
       // The other transport may still deliver a render block while starting or stopping.
       selectInputs(audio, 'dj');
       this.session = session;
+      // A covered window or busy graphics driver can suspend animation frames.
+      // Keep the decks and Smart Mix moving from existing worklet reports instead.
+      engine.onReport = () => {
+        const now = performance.now();
+        if (this.session !== session || this.switching || now - this.lastDrawAt < 100) return;
+        this.update();
+        this.draw(now);
+      };
       refs.wave.after(waves.el);
       refs.deck.append(panel.el);
       refs.settings.setExtra(panel.settingsPanel);
@@ -274,6 +283,7 @@ export class DjMode {
   }
 
   private close(engine: DjPlayer): void {
+    engine.onReport = null;
     this.phonesRequest++;
     this.session?.panel.el.remove();
     this.session?.waves.el.remove();
@@ -537,6 +547,7 @@ export class DjMode {
   }
 
   draw(now: number): void {
+    this.lastDrawAt = performance.now();
     this.session?.panel.update(now);
     this.session?.waves.update(now);
   }

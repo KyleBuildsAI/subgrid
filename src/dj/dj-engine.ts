@@ -96,6 +96,8 @@ function makeDeck(id: DeckId, rate: number, send: (command: Command, recycle?: R
 }
 
 export interface DjPlayer extends DjEngine {
+  /** Runs on the UI thread when a periodic worklet report arrives. */
+  onReport: (() => void) | null;
   readonly mixer: ReturnType<typeof createDjMixer>;
   /** A copy from the audio thread after it has applied all preceding commands. */
   snapshot(): Promise<Readonly<Record<DeckId, DeckState>>>;
@@ -157,7 +159,7 @@ export async function createDjEngine(audio: AudioEngine): Promise<DjPlayer> {
 
   const decks = { a: makeDeck('a', context.sampleRate, send), b: makeDeck('b', context.sampleRate, send) };
   const engine: DjPlayer = {
-    decks, mixer, onEnded: null, onError: null,
+    decks, mixer, onEnded: null, onError: null, onReport: null,
     snapshot() {
       return new Promise((resolve, reject) => {
         if (disposed) return reject(new Error('DJ engine closed.'));
@@ -191,6 +193,7 @@ export async function createDjEngine(audio: AudioEngine): Promise<DjPlayer> {
     dispose() {
       if (disposed) return;
       disposed = true;
+      engine.onReport = null;
       borrowers.clear();
       pending.length = 0;
       for (const reader of readers.splice(0)) reader.reject(new Error('DJ engine closed.'));
@@ -224,7 +227,10 @@ export async function createDjEngine(audio: AudioEngine): Promise<DjPlayer> {
     } else if ('snapshot' in data) {
       report = data.snapshot;
       readers.shift()?.resolve(report);
-    } else report = data;
+    } else {
+      report = data;
+      engine.onReport?.();
+    }
   };
   return engine;
 }

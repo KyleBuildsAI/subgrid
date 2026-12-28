@@ -1,13 +1,13 @@
 # SUBGRID
 
-A Windows music player built for showing off bass music. It plays your local files (MP3, WAV, FLAC, OGG, Opus, M4A/AAC) through a DJ-style deck and drives real-time 3D visuals from the track itself: the beat grid, kicks, snares and drops are found when the track loads, so the visuals hit on time instead of guessing from the speakers.
+SUBGRID plays local music on Windows, macOS and Linux. Load MP3, WAV, FLAC, OGG, Opus or M4A/AAC tracks, mix on two decks and send beat-reactive 3D visuals to a second display. The player analyses each track for its beat grid, kicks, snares and drops.
 
 Look and feel: acid lime on black, poster typography, glowing hardware knobs. Four colour themes (Acid, Ice, Magma, UV).
 
 ## What it does
 
 - **Deck**: play/pause, previous/next, cue, seek on the waveform, 3-band DJ EQ (down to a kill), bipolar low-pass / high-pass filter, tempo-synced delay (1/4, 1/8, 1/8T, 1/16, 3/16), reverb, master volume with a safety limiter.
-- **Track loading.** The Windows player can start streaming local files before reading the whole song. It falls back to loading the file into memory if streaming fails. SUBGRID saves analysis and DJ loudness in the local app profile, keyed by file path and version. The on-disk analysis cache contains no audio and can be rebuilt.
+- **Track loading.** SUBGRID can start streaming local files before reading the whole song. It falls back to loading the file into memory if streaming fails. SUBGRID saves analysis and DJ loudness in the local app profile, keyed by file path and version. The on-disk analysis cache contains no audio and can be rebuilt.
 - **Folder preload.** SUBGRID prepares queued files in the background, starting with your selection or the next row. The player keeps up to 256 MiB of local audio ready. DJ mode shares 320 MiB between preloaded tracks and audio returned by a deck when you replace its song. The next row gets priority, followed by recent jumps. A file version check protects against playing stale audio after an edit. Both modes keep up to 128 tracks and skip unknown durations, tracks over eight minutes, files over 64 MiB and estimated stereo buffers over 128 MiB. Click a row once to play it or load the other DJ deck. Shift-click selects without loading. The **A** and **B** buttons target a particular deck. You can start a track while the folder is still loading.
 - **Track analysis** (in a background worker): BPM with half/double-time handling tuned for DnB, dubstep, trap and bass house; bar phase; kick and snare hits; drop detection; a section-energy curve. BPM can be corrected with ½, ×2 or TAP, RESET goes back to the measured value, and the correction is remembered per file.
 - **Waveform**: band-coloured overview with bar ticks, phrase numbers and DROP markers.
@@ -58,22 +58,30 @@ The next visual warms up out of sight. Transitions follow the energy of the musi
 
 ## Install
 
-Download one of the two builds from the [releases page](https://github.com/KyleBuildsAI/subgrid/releases):
+Choose your build from [GitHub Releases](https://github.com/KyleBuildsAI/subgrid/releases). Match the processor as well as the operating system. All downloads include the same two decks, 100 3D scenes and separate output window.
 
-| File | Use |
-|---|---|
-| `SUBGRID-Setup-<version>.exe` | Installer. Adds Start menu and desktop shortcuts and the *Open with* entries. Per-user, no admin needed. |
-| `SUBGRID-<version>-portable.exe` | Single file, no install. Use *Open with → Choose another app → Browse* to point audio files at it. |
+| System | Download | How to start |
+|---|---|---|
+| Mac with Apple silicon | `*-mac-arm64.dmg` | Open the disk image and drag SUBGRID to Applications. |
+| Mac with an Intel processor | `*-mac-x64.dmg` | Open the disk image and drag SUBGRID to Applications. |
+| Ubuntu or Debian | `*-linux-amd64.deb` for Intel/AMD or `*-linux-arm64.deb` for ARM64 | Open the package with the software installer, then start SUBGRID from the apps menu. |
+| Other Linux desktops with user namespaces | `*-linux-x86_64.AppImage` for Intel/AMD or `*-linux-arm64.AppImage` for ARM64 | Make the downloaded file executable in Properties, then run it. |
+| Windows x64 | `SUBGRID-Setup-<version>.exe` | Run the per-user installer for shortcuts and Open with integration. |
+| Windows x64 portable | `SUBGRID-<version>-portable.exe` | Run the executable directly. |
+
+**macOS** builds have a local ad hoc signature. They lack Apple Developer ID signing and notarization. Gatekeeper may block the first launch. Check the source and checksum before opening the app. See [Apple's guidance on downloaded apps](https://support.apple.com/en-us/102445).
+
+**Linux** users on Ubuntu should use the Debian package. It sets up the Chromium sandbox and registers audio files with the desktop. AppImage requires a working sandbox. If FUSE is unavailable, run the executable with `--appimage-extract-and-run`. Keep sandbox protections enabled.
+
+**Windows** builds are unsigned. SmartScreen may warn on first launch. Snap Layouts are specific to Windows 11.
 
 ### Updates
 
-About four seconds after it starts, SUBGRID checks GitHub for a newer version. The gear beside **STAGE** lights up when an update is waiting. Open **Settings** to see the installed version and **CHECK FOR UPDATES**. The button shows **UP TO DATE** for a few seconds or lights up with **UPDATE** and the new version. One click on **UPDATE** downloads the new version, installs it and restarts SUBGRID with your queue and settings intact. If a track is playing when the download is done, the button changes to **RESTART TO UPDATE** and waits for you. An update you leave waiting installs when you close the program.
+SUBGRID checks GitHub shortly after startup. Open **Settings > Check for updates** to check immediately. The gear beside **STAGE** lights up when a new version is available.
 
-The portable build is a single file and cannot replace itself: its button opens the releases page. Without a connection the button stays at **CHECK FOR UPDATES** and nothing else changes. Versions up to 0.2.0-beta.6 have no update check, so install the next one by hand.
-
-### First start
-
-The builds are not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time. Choose *More info → Run anyway*.
+- **Windows installer and Linux AppImage**. Choose **Update** to download. Playback can continue until you choose **Restart to update** or close SUBGRID. Keep the AppImage in a writable folder.
+- **macOS, Debian and Windows portable**. Choose **Get** to open the releases page. Quit SUBGRID and replace the app or install the matching package. Your queue and settings live in your user profile.
+- **Offline**. Local files still play. Check again when connected.
 
 ## Keys
 
@@ -93,26 +101,27 @@ The builds are not code-signed, so Windows SmartScreen shows "Windows protected 
 | T | Tap the tempo: tap along with the beat, first tap on the 1. Four taps set it |
 | PgUp / PgDn | Previous / next track in the regular player |
 | Click / Shift-click a row | Play or load / select without loading |
-| Delete | Remove selected track |
-| Ctrl+O | Add files |
+| Delete (Backspace on Mac) | Remove selected track |
+| Ctrl+O (Cmd+O on Mac) | Add files |
+| Ctrl+Shift+O (Cmd+Shift+O on Mac) | Add folder |
 
 Left and Right work in stage mode and the output window too. Text fields and range sliders keep the arrows. In the list, an empty search field lets them through. The output window also accepts A, L and Space.
 
 Drag a knob up or down (Shift for fine control), turn the mouse wheel, or press Up or Down while focused. Double-click to reset.
 
-The visuals wait for the delay that Windows reports for the audio device. Bluetooth headphones add more than that, often 100 to 300 ms. If hits look early, raise **Visual sync** in the **COLOR** menu (up to 400 ms). SUBGRID saves this offset for the current Windows playback device. **RESET** returns only that device to 0 ms. New devices start at 0 ms. An old shared setting moves to the first identifiable output after upgrading. Hover over the slider to see which device is active. If the device cannot be identified, adjustments are temporary. The DJ headphone cue has its own routing.
+The visuals wait for the delay the system reports for the audio device. Bluetooth headphones add more than that, often 100 to 300 ms. If hits look early, raise **Visual sync** in the **COLOR** menu (up to 400 ms). SUBGRID saves this offset for the current playback device. **RESET** returns only that device to 0 ms. New devices start at 0 ms. An old shared setting moves to the first identifiable output after upgrading. Hover over the slider to see which device is active. If the device cannot be identified, adjustments are temporary. The DJ headphone cue has its own routing.
 
 ## Develop
 
-Use 64-bit Node.js 22.18 or newer on Windows. For the native Snap Layouts helper, install Python and Visual Studio 2022 Build Tools with Desktop development with C++ and a Windows SDK. The first dev, start or build command compiles the helper with node-gyp. A packaged player includes the binary.
+Use 64-bit Node.js 24 and npm. Build on the target OS and processor. Windows developers also need Python, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK to compile the Snap Layouts helper. The Mac and Linux builds skip that helper.
 
 ```bash
-npm install
+npm ci
 npm run dev            # Vite + Electron with hot reload
 npm test               # deck, audio, queue, visuals, timing and desktop tests
 npm run typecheck
 npm run build          # production renderer into dist/
-npm run dist           # icon + build + Windows installer and portable exe into release/
+npm run dist           # build native packages in release/ without uploading
 npm run test-audio     # writes synthetic test tracks to test-audio/
 node scripts/track-load.mjs --restart # synthetic WAV benchmark after build and test-audio
 node scripts/track-load.mjs --mp3 --restart # longer MP3 benchmark, requires ffmpeg
@@ -124,11 +133,12 @@ node scripts/dj-sound-check.mjs        # offline audio worklet tests
 npm run scene:shots -- --size 1280x720  # all 100 scenes, motion and rate checks
 npm run scene:shots -- --backend webgl --size 1280x720
 npm run scene:shots -- --scene railgun --palette all --size 1280x720  # compare four palettes
+npm run smoke -- --desktop  # two tracks, DJ playback, sync, sandbox and two windows
 npm run smoke          # end-to-end run of the built app, muted: every scene, stage, output window
 npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
 ```
 
-`npm run dist` uploads nothing. For the update check to find a release on GitHub, attach these files from `release/` to it: the installer, its `.blockmap`, the portable build and `latest.yml` (betas too). The tag is `v<version>`.
+The Desktop packages workflow builds and exercises macOS and Linux downloads on native GitHub runners. It runs on the packaging branch or by manual request. See [the release checklist](docs/desktop-release.md) for the package checks and updater files.
 
 The smoke test writes screenshots, `report.json` and the full renderer console to `.scratch/smoke-out/` and fails on any console error or warning.
 

@@ -60,6 +60,8 @@ describe('Deck bridge', () => {
     deck.load(samples, samples, { bpm: 120, offset: 0.1, downbeat: 1 }, 1.1);
     deck.play();
     const state = engine.decks.a.state;
+    const onReport = vi.fn();
+    engine.onReport = onReport;
     function advance(frames: number) {
       const buffer = new Float32Array(frames);
       core.render([buffer, buffer], [buffer, buffer], frames);
@@ -79,7 +81,9 @@ describe('Deck bridge', () => {
     deck.loopToggle();
     advance(1);
     expect(state.audiblePosition).toBeCloseTo(1.09 + 1 / 48000, 8);
+    expect(onReport).toHaveBeenCalledTimes(3);
     engine.dispose();
+    expect(engine.onReport).toBeNull();
   });
 
   it('queues commands until ready, transfers mono once, extrapolates and follows the louder playing deck', async () => {

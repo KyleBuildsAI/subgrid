@@ -185,6 +185,17 @@ function webPreferences() {
  * shows its windows right of every display instead, without focus, so nobody at the computer is disturbed.
  */
 function parkForSmoke(window) {
+  if (cliArgs.includes('--smoke-display')) {
+    // Hosted virtual desktops can stop presenting off-screen windows entirely.
+    // Give each window a visible area so both compositors deliver real frames.
+    const { x, y, width } = screen.getPrimaryDisplay().workArea;
+    const output = window === outputWindow;
+    window.setBounds(output
+      ? { x: x + Math.max(0, Math.min(1300, width - 960)), y, width: 960, height: 540 }
+      : { x, y, width: 1280, height: 760 });
+    window.showInactive();
+    return;
+  }
   const edge = Math.max(...screen.getAllDisplays().map(({ bounds }) => bounds.x + bounds.width));
   window.setPosition(edge + 100, 0);
   window.showInactive();

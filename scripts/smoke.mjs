@@ -15,6 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const desktop = args.includes('--desktop');
 const finder = args.includes('--finder');
+const virtualDisplay = args.includes('--virtual-display');
 const software = args.includes('--software');
 const expectedUpdate = args.find(arg => arg.startsWith('--update='))?.slice('--update='.length);
 const exeIndex = args.indexOf('--exe');
@@ -223,6 +224,7 @@ async function runSmoke() {
   let command = exe ?? (await import('electron')).default;
   const args = [...(exe ? [] : ['.']), `--smoke-test=${outDir}`];
   if (desktop) args.push('--smoke-desktop');
+  if (desktop && virtualDisplay) args.push('--smoke-display');
   // Hosted runners have no physical GPU. Keep this driver choice outside the shipped app.
   if (software) {
     if (!desktop) throw new Error('Software rendering is for the isolated desktop fixture only.');
