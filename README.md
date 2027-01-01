@@ -27,7 +27,7 @@ Press **D** or click **DJ DECK** beside FLOW. The current song moves to A at its
 - **Mark and repeat.** Pads **A** to **D** hold four hot cues per song. Click an empty pad to store a hot cue for that file. Click it again to jump, or hold it while paused to preview. Shift-click or right-click to clear. **IN** and **OUT** mark a loop. Click the beat count to loop by beats, halve or double its length, then use **EXIT** or **RELOOP**. **BEAT JUMP** moves by the selected number of beats.
 - **Match tempos.** Choose **MASTER** on one deck and **SYNC** on the other. **Q** snaps cues to beats and lines up a synced start. The tempo fader changes speed and the percentage button changes its range. **KEY** holds pitch, **SLIP** keeps the song moving underneath scratches and loops, and **REV** plays backwards. The decks use any beat grid you corrected in the regular player.
 - **Shape the sound.** Match the channel meters with **TRIM**, shape the high, middle and low bands, then raise the channel fader. Slide the crossfader in the middle toward A or B. Drag faders or knobs, hold Shift for fine changes, or double-click to reset. The **MASTER** knob shares the regular player's **VOLUME**.
-- **Effects.** Each deck has a knob for **ECHO**, **REVERB**, **FLANGER** and **ROLL**. They are off at zero, get stronger as you turn and work together. **BEATS** sets the length of echo and flanger. **ROLL** repeats a shorter piece the further you turn it, from one beat to a sixteenth. The **COLOR FX** selector in the mixer sets both **COLOR** knobs to Filter, Space, Echo, Crush, Noise or Sweep. Centre a knob for dry sound. With Filter, turn left to cut the highs or right to cut the lows.
+- **Effects.** Each deck has a knob for **ECHO**, **REVERB**, **FLANGER** and **ROLL**. They are off at zero, get stronger as you turn and work together. **BEATS** sets the length of echo and flanger. **ROLL** repeats a shorter piece the further you turn it, from one beat to a sixteenth. Each mixer channel has a **COLOR** knob directly under **LOW**. The central **COLOR FX** selector sets both knobs to Filter, Space, Echo, Crush, Noise or Sweep. Centre a knob for dry sound. With Filter, turn left to cut the highs or right to cut the lows.
 - **Deck settings.** While the deck is open, **Settings** has a **DJ DECK** part: the headphone output with its mix and level, a **SMOOTH** or **SHARP** crossfader and the same **COLOR FX** choice as the mixer. With headphones chosen, each channel shows a button for a private preview.
 
 **Space** plays or pauses the leading deck. **Shift + Left / Right** seeks five seconds there. When only one deck is loaded, transport follows that deck. **PgUp / PgDn** are disabled in DJ mode.
@@ -48,17 +48,17 @@ Clear both stars and note to remove the row. You can edit the file by hand. SUBG
 
 ## Visuals
 
-Press **P** to search 100 original 3D scenes by name, section, speed or number. Type `fast rush` for a high-speed set, `calm` for gentler motion or `100` for LIGHTSPEED. Press **Enter** to show it. **Right** goes to the visual named in **NEXT** and **Left** retraces your history.
+Press **P** to search **27 selectable scenes** by name, section, speed or original number. Try `73` for MAINSTAGE, `74` for SEARCHLIGHT or `93` for DRUMLINE. Press **Enter** to show the selection. **Right** goes to the visual named in **NEXT** and **Left** retraces your history.
 
-The first 16 scenes keep their original positions. The full [scene catalogue](docs/design/autopilot-and-transitions.md#scene-catalogue) includes 12 more sections. Each scene uses the current colour theme and reacts to live audio.
+This beta includes the first 16 scenes and eleven rebuilds. The [full catalogue](docs/design/autopilot-and-transitions.md#scene-catalogue) keeps 100 positions so that your usual scene numbers still work. The browser, keyboard shortcuts and AUTO skip the 73 scenes held back for review. A saved selection outside this set opens on MAGNETIC.
 
-**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for a baseline of 25, 12 or 6 seconds. AUTO measures the energy over a bar. At 120 BPM, Flow aims for 16 seconds in a quiet passage, 12 at medium energy and 8 at high energy. Timing rounds to whole bars when a grid is available. Drops take priority. Without energy data, the selected pace uses its original phrase timing. **Mix** controls the pool of scenes. **All** includes every speed, **Fast** limits new draws to 56 high-energy scenes and **Calm** limits them to 21 slower ones. You can still select any scene directly. **LOCK** holds the current picture until you release it.
+**AUTO** starts on. It changes on bar lines and lands a slam on each drop. Choose Calm, Flow or Wild for a baseline of 25, 12 or 6 seconds. AUTO measures the energy over a bar. At 120 BPM, Flow aims for 16 seconds in a quiet passage, 12 at medium energy and 8 at high energy. Timing rounds to whole bars when a grid is available. Drops take priority. Without energy data, the selected pace uses its original phrase timing. **Mix** controls the pool of scenes. **All** includes every speed, **Fast** limits new draws to 12 high-energy scenes and **Calm** limits them to 5 slower ones. You can still pick any of the 27 directly. **LOCK** holds the current picture until you release it.
 
 The next visual warms up out of sight. Transitions follow the energy of the music, from slow dissolves to shock waves. The arrows whip between visuals. Picking from the list zooms into your choice.
 
 ## Install
 
-Choose your build from [GitHub Releases](https://github.com/KyleBuildsAI/subgrid/releases). Match the processor as well as the operating system. All downloads include the same two decks, 100 3D scenes and separate output window. On smaller screens, the mixer scales down to fit the usable desktop. Resizing the mixer leaves the separate output at its own scale.
+Choose your build from [GitHub Releases](https://github.com/KyleBuildsAI/subgrid/releases). Match the processor as well as the operating system. All downloads include the same two decks, 27 selectable 3D scenes and separate output window. On smaller screens, the mixer scales down to fit the usable desktop. Resizing the mixer leaves the separate output at its own scale.
 
 | System | Download | How to start |
 |---|---|---|
@@ -121,7 +121,7 @@ npm run dev            # Vite + Electron with hot reload
 npm test               # deck, audio, queue, visuals, timing and desktop tests
 npm run typecheck
 npm run build          # production renderer into dist/
-npm run dist           # build native packages in release/ without uploading
+npm run dist           # package the 27 reviewed scenes with native update support
 npm run test-audio     # writes synthetic test tracks to test-audio/
 node scripts/track-load.mjs --restart # synthetic WAV benchmark after build and test-audio
 node scripts/track-load.mjs --mp3 --restart # longer MP3 benchmark, requires ffmpeg
@@ -135,7 +135,7 @@ npm run scene:shots -- --backend webgl --size 1280x720
 npm run scene:shots -- --scene railgun --palette all --size 1280x720  # compare four palettes
 npm run smoke -- --desktop  # two tracks, DJ playback, sync, sandbox and two windows
 npm run smoke          # end-to-end run of the built app, muted: every scene, stage, output window
-npm run smoke -- --exe "release\win-unpacked\SUBGRID.exe"
+npm run smoke -- --desktop --update=install --exe "release\win-unpacked\SUBGRID.exe"
 ```
 
 The Desktop packages workflow builds and exercises macOS and Linux downloads on native GitHub runners. It runs on the packaging branch or by manual request. See [the release checklist](docs/desktop-release.md) for the package checks and updater files.

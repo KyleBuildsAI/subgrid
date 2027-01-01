@@ -9,7 +9,8 @@ import { createFrame, type VizFrame } from './frame';
 import type { Palette } from './palette';
 import { type Uniform } from './ribbon';
 import { createPose, type CameraPose, type SceneColors, type VizScene } from './scene-types';
-import { createScene } from './scene-list';
+import { nextSubmission } from './scene-model';
+import { createScene, onDemand } from './scene-list';
 import { NATIVE_SCENES } from './scene-info';
 import { Backdrop, Dust } from './shared';
 
@@ -21,18 +22,6 @@ const FLASH_CUTOFF = 0.5 / 255;
 
 interface GpuNavigator {
   gpu?: { requestAdapter(): Promise<unknown> };
-}
-
-/** GPU choice on hybrid laptops is made by the desktop shell (Chromium ignores powerPreference on Windows). */
-async function hasWebGpu(): Promise<boolean> {
-  const gpu = (navigator as unknown as GpuNavigator).gpu;
-  if (!gpu) return false;
-  try {
-    return !!(await gpu.requestAdapter());
-  } catch (error) {
-    console.info('[subgrid] WebGPU adapter request failed, using WebGL2', error);
-    return false;
-  }
 }
 
 interface BloomControls {
@@ -107,6 +96,7 @@ export class Visualizer {
   private visible = 0;
   private readonly inputs: SceneInput[];
   private readonly shared = new SceneInput();
+  private disposed = false;
   private readonly compiled = new Map<number, Promise<void>>();
   private firstMs: number | null = null;
   private lastNodeFrame = 0;
@@ -135,9 +125,11 @@ export class Visualizer {
   }
 
   static async create(host: HTMLElement, options: VisualizerOptions): Promise<Visualizer> {
-    const forceGL = new URLSearchParams(location.search).get('renderer') === 'webgl';
-    const webgpu = !forceGL && await hasWebGpu();
-    const renderer = new THREE.WebGPURenderer({ alpha: false, antialias: false, forceWebGL: !webgpu });
+    // Three requests the adapter in init() and falls back to WebGL2 on
+    // failure. A second probe can cost hundreds of ms before the first frame.
+    const forceWebGL = new URLSearchParams(location.search).get('renderer') === 'webgl' ||
+      typeof (navigator as GpuNavigator).gpu?.requestAdapter !== 'function';
+    const renderer = new THREE.WebGPURenderer({ alpha: false, antialias: false, forceWebGL });
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.domElement.classList.add('viz-canvas');
@@ -239,12 +231,36 @@ export class Visualizer {
     const cached = this.compiled.get(index);
     if (cached) return cached;
     if (!NATIVE_SCENES[index]) return Promise.reject(new Error('This scene is unavailable.'));
-    let scene: VizScene;
-    try {
-      scene = this.getScene(index);
-    } catch (error) {
-      return Promise.reject(error);
+    const ready = this.compileReady(index).catch((cause: unknown) => {
+      if (this.compiled.get(index) === ready) this.compiled.delete(index);
+      throw new Error(`Could not prepare ${NATIVE_SCENES[index].name}.`, { cause });
+    });
+    this.compiled.set(index, ready);
+    return ready;
+  }
+
+  private async compileReady(index: number): Promise<void> {
+    const prepare = onDemand(index);
+    if (prepare) {
+      await prepare();
+      await nextSubmission();
     }
+    if (this.disposed) return;
+    const scene = this.getScene(index);
+    const entries = scene.group.children.length ? scene.group.children : [scene.group];
+    if (!prepare) return this.compileEntries(scene, entries);
+    // TSL graph generation happens synchronously before compileAsync yields.
+    // Split that CPU work, but still allow driver compiles to overlap.
+    let slot = Promise.resolve();
+    await Promise.all(entries.map(child => {
+      slot = slot.then(nextSubmission);
+      return slot.then(() => {
+        if (!this.disposed) return this.compileEntries(scene, [child]);
+      });
+    }));
+  }
+
+  private compileEntries(scene: VizScene, entries: THREE.Object3D[]): Promise<void> {
     const target = this.renderer.getRenderTarget();
     const hidden: THREE.Object3D[] = [];
     const culled: THREE.Object3D[] = [];
@@ -258,14 +274,12 @@ export class Visualizer {
       // r184 collects the render list before its first await on an initialized renderer.
       // Restore the target immediately so animation can continue during compilation.
       if (this.sceneTarget) this.renderer.setRenderTarget(this.sceneTarget);
-      const ready = this.renderer.compileAsync(scene.group, this.camera, this.scene).catch((error: unknown) => {
-        this.compiled.delete(index);
-        throw new Error(`Could not prepare ${scene.name}.`, { cause: error });
-      });
-      this.compiled.set(index, ready);
-      return ready;
-    } catch (error) {
-      return Promise.reject(error);
+      // r184 waits for each pipeline before starting the next. On WebGL that
+      // can cost one browser frame per link, even for a single instanced scene.
+      // Collect independent child lists before yielding, keeping the real scene
+      // for fog, lights and render-object cache keys on both backends.
+      return Promise.all(entries.map(child => this.renderer.compileAsync(child, this.camera, this.scene)))
+        .then(() => undefined);
     } finally {
       this.renderer.setRenderTarget(target);
       for (const object of hidden) object.visible = false;
@@ -293,6 +307,7 @@ export class Visualizer {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.setFrameLoop(null);
     this.resizeObserver?.disconnect();
     this.pipeline?.dispose();
@@ -370,7 +385,7 @@ export class Visualizer {
       this.bloomControls.radius.value = 0.22 + 0.1 * f.intensity;
       this.bloomControls.threshold.value = 0.3;
     }
-    if (this.shiftAmount) this.shiftAmount.value = 0.0005 + 0.0035 * f.kick * f.intensity + 0.008 * f.drop;
+    if (this.shiftAmount) this.shiftAmount.value = (active.rgbShiftFactor ?? 1) * (0.0005 + 0.0035 * f.kick * f.intensity + 0.008 * f.drop);
     if (output === 'skip') return;
     (this.grain as unknown as Uniform<number>).value = output === 'clean' ? 0 : 0.06 + 0.06 * f.intensity;
     (this.flash as unknown as Uniform<number>).value = this.dropFlash;

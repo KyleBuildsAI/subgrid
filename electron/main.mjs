@@ -27,8 +27,15 @@ app.enableSandbox();
 const DEV_URL = smokeDir || app.isPackaged ? '' : process.env.SUBGRID_DEV_URL || '';
 let smokeStep = 'starting the operator window';
 
+// A separately packaged preview must own a different profile and single-instance lock.
+const preview = app.isPackaged && app.getName() === 'SUBGRID Preview';
+if (preview || smokeDir) {
+  const dir = smokeDir ? path.join(smokeDir, 'user-data') : path.join(app.getPath('appData'), 'SUBGRID Preview');
+  app.setPath('userData', dir);
+  if (preview) app.setPath('sessionData', dir);
+}
+if (preview && process.platform === 'win32') app.setAppUserModelId('app.subgrid.player.preview');
 if (smokeDir) {
-  app.setPath('userData', path.join(smokeDir, 'user-data'));
   app.commandLine.appendSwitch('mute-audio');
   // The check runs in real windows beside the desktop, see parkForSmoke. Chromium must not take them for covered.
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
@@ -326,7 +333,7 @@ function createUpdater() {
   return new Updater({
     load: async () => (await import('electron-updater')).default.autoUpdater,
     installed: app.getVersion(),
-    portable: manualUpdate(process.platform, process.env, process.resourcesPath),
+    portable: preview || manualUpdate(process.platform, process.env, process.resourcesPath),
     openPage: (url) => shell.openExternal(url),
     onChange: (status) => {
       if (status.phase === 'failed') {
@@ -447,6 +454,13 @@ function registerIpc() {
   });
   ipcMain.handle('smoke:finish', async (_event, report) => {
     if (!smokeDir) return;
+    if (preview) {
+      const dir = path.join(smokeDir, 'user-data');
+      report.preview = {
+        name: app.getName(), version: app.getVersion(),
+        isolated: app.getPath('userData') === dir && app.getPath('sessionData') === dir,
+      };
+    }
     await writeFile(path.join(smokeDir, 'report.json'), JSON.stringify(report, null, 2));
     await writeFile(path.join(smokeDir, 'console.json'), JSON.stringify(consoleLog, null, 2));
     // A busy driver may take seconds to release the windows after the files are ready.
@@ -508,7 +522,7 @@ async function start() {
   createMainWindow();
   control?.destroy();
   // Only a packaged program can replace itself, and the automated check stays off the network.
-  if (app.isPackaged && !smokeDir) setTimeout(() => updater.check(), UPDATE_CHECK_DELAY_MS);
+  if (app.isPackaged && !smokeDir && !preview) setTimeout(() => updater.check(), UPDATE_CHECK_DELAY_MS);
 
   if (smokeDir) {
     await mkdir(smokeDir, { recursive: true });

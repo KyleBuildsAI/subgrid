@@ -465,7 +465,7 @@ export class PresetPanel {
     if (failure !== undefined) el.title = `${entry.name}\n${failure}`;
     else if (entry.name.length > TOOLTIP_NAME_CHARS) el.title = entry.name;
     else el.removeAttribute('title');
-    view.number.textContent = String(value + 1).padStart(this.numberDigits, '0');
+    view.number.textContent = String(entry.catalogueNumber ?? value + 1).padStart(this.numberDigits, '0');
     this.writeName(view.name, entry.name);
     view.reason.textContent = failure ?? '';
   }

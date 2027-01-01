@@ -10,6 +10,8 @@ export interface VisualEntry {
   id: VisualId;
   name: string;
   group: string;
+  /** One-based native number when the browser omits parked scenes. */
+  catalogueNumber?: number;
   /** How hard the visual hits, 0 (calm) to 1. Left out when nobody has judged it. */
   energy?: number;
 }

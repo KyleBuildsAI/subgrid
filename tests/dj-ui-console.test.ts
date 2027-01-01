@@ -492,6 +492,26 @@ describe('DJ console', () => {
     expect(cue.hidden).toBe(true);
   });
 
+  it('puts one independent bipolar COLOR dial directly below each channel LOW', () => {
+    const { root, engine, find } = setup();
+    for (const letter of ['A', 'B']) {
+      const name = 'Channel ' + letter;
+      const row = find(name).find('dj-eq')[0];
+      const dial = find('Deck ' + letter + ' color');
+      expect(root.find('Deck ' + letter + ' color')).toHaveLength(1);
+      expect(row.children.map(control => control.getAttribute('aria-label'))).toEqual([
+        name + ' trim', name + ' high EQ', name + ' middle EQ', name + ' low EQ', 'Deck ' + letter + ' color',
+      ]);
+      expect(dial.getAttribute('aria-valuetext')).toBe('OFF');
+      dial.send('keydown', { key: letter === 'A' ? 'ArrowDown' : 'ArrowUp' });
+    }
+    expect(engine.mixer.channels.a.color).toBeLessThan(0);
+    expect(engine.mixer.channels.b.color).toBeGreaterThan(0);
+    find('Deck B color').find('knob-dial')[0].send('dblclick');
+    expect(engine.mixer.channels.b.color).toBe(0);
+    expect(engine.mixer.channels.a.color).toBeLessThan(0);
+  });
+
   it('chooses Color FX in the mixer and keeps each deck amount and the saved selector in sync', () => {
     const { root, settings, view, changed, find, engine } = setup();
     const selector = root.find('Color FX')[0];

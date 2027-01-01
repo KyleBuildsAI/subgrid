@@ -5,6 +5,7 @@ import { createFrame } from '../src/viz/frame';
 import { PALETTES } from '../src/viz/palette';
 import { Backdrop, Dust } from '../src/viz/shared';
 import { Visualizer } from '../src/viz/visualizer';
+import * as catalogue from '../src/viz/scene-list';
 
 /** Exercise the real scene and post graph on the CPU, stopping just before GPU submission. */
 function fixture() {
@@ -40,6 +41,7 @@ function fixture() {
     fog: THREE.Fog;
     flash: { value: number };
     flashColor: { value: THREE.Color };
+    shiftAmount: { value: number };
     pipeline: THREE.RenderPipeline;
   };
   return { viz, state, renderer, backdrop, dust, draws, nodeFrame, resize };
@@ -100,6 +102,21 @@ describe('Visualizer on two decks', () => {
     expect(state.flash.value).toBeGreaterThan(0);
   });
 
+  it('scales colour separation only for the current draw, including a zero factor', () => {
+    const { viz, state } = fixture();
+    const frame = createFrame();
+    frame.kick = frame.intensity = frame.drop = 1;
+    const scene = viz.getScene(1);
+    Object.assign(scene, { rgbShiftFactor: 0.12 });
+    viz.renderFrame(frame, 100, 1, false, 1);
+    expect(state.shiftAmount.value).toBeCloseTo(0.012 * 0.12, 8);
+    viz.renderFrame(frame, 100, 0, false, 1);
+    expect(state.shiftAmount.value).toBeCloseTo(0.012, 8);
+    Object.assign(scene, { rgbShiftFactor: 0 });
+    viz.renderFrame(frame, 105, 1, false, 2);
+    expect(state.shiftAmount.value).toBe(0);
+  });
+
   it('leaves the flash entirely to the slam, without a delayed flash after it', () => {
     const { viz, state } = fixture();
     const source = createFrame();
@@ -151,16 +168,57 @@ describe('Visualizer on two decks', () => {
     prior.dispose();
   });
 
+  it('spreads a cued model and each pipeline over tasks while drawing the prior scene', async () => {
+    const { viz, renderer } = fixture();
+    const tasks: (() => void)[] = [];
+    vi.stubGlobal('scheduler', { postTask(fn: () => void, options: { delay: number }) {
+      expect(options.delay).toBeGreaterThan(0);
+      expect(tasks).toHaveLength(0);
+      tasks.push(fn);
+    } });
+    let finish!: () => void;
+    const model = new Promise<void>(resolve => { finish = resolve; });
+    vi.spyOn(catalogue, 'onDemand').mockReturnValue(() => model);
+    const build = vi.spyOn(catalogue, 'createScene');
+    const ready = viz.compileScene(1);
+    expect(viz.compileScene(1)).toBe(ready);
+    expect(build).not.toHaveBeenCalled();
+    finish();
+    await Promise.resolve();
+    expect(renderer.compileAsync).not.toHaveBeenCalled();
+    let frames = 0;
+    while (tasks.length) {
+      const count = renderer.compileAsync.mock.calls.length;
+      tasks.shift()!();
+      await new Promise<void>(resume => setTimeout(resume, 0));
+      expect(renderer.compileAsync.mock.calls.length - count).toBeLessThanOrEqual(1);
+      expect(renderer.getRenderTarget()).toBeNull();
+      viz.renderFrame(createFrame(), frames * 5, 0, false, ++frames);
+    }
+    await ready;
+    const incoming = viz.getScene(1).group;
+    expect(build).toHaveBeenCalledOnce();
+    expect(renderer.compileAsync.mock.calls).toHaveLength(incoming.children.length);
+    expect(frames).toBeGreaterThanOrEqual(incoming.children.length);
+    expect(incoming.visible).toBe(false);
+    expect(viz.getScene(0).group.visible).toBe(true);
+  });
+
   it('resizes the cue target to physical pixels without replacing it', async () => {
     const { viz, renderer, resize } = fixture();
     const targets: Array<THREE.RenderTarget | null> = [];
     renderer.compileAsync.mockImplementation(async () => { targets.push(renderer.getRenderTarget()); });
     await viz.compileScene(1);
+    const firstCount = viz.getScene(1).group.children.length;
+    expect(targets).toHaveLength(firstCount);
+    expect(targets[0]).toMatchObject({ samples: 4, width: 960, height: 540 });
     renderer.getDrawingBufferSize.mockImplementation((size) => size.set(1920, 1080));
     resize();
     await viz.compileScene(2);
-    expect(targets[1]).toBe(targets[0]);
-    expect(targets[1]).toMatchObject({ samples: 4, width: 1920, height: 1080 });
+    expect(targets).toHaveLength(firstCount + viz.getScene(2).group.children.length);
+    expect(targets.length).toBeGreaterThan(firstCount);
+    for (const target of targets) expect(target).toBe(targets[0]);
+    expect(targets[firstCount]).toMatchObject({ samples: 4, width: 1920, height: 1080 });
   });
 
   it('restores the output and drops cached cues if the scene target fails', async () => {
@@ -170,6 +228,10 @@ describe('Visualizer on two decks', () => {
     const targets: Array<THREE.RenderTarget | null> = [];
     renderer.compileAsync.mockImplementation(async () => { targets.push(renderer.getRenderTarget()); });
     await viz.compileScene(1);
+    const entries = [...viz.getScene(1).group.children];
+    expect(entries.length).toBeGreaterThan(1);
+    expect(targets).toHaveLength(entries.length);
+    expect(targets[0]).not.toBe(prior);
     const dispose = vi.spyOn(targets[0]!, 'dispose');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     renderer.render.mockImplementationOnce(() => { throw new Error('Offscreen draw failed'); });
@@ -179,8 +241,13 @@ describe('Visualizer on two decks', () => {
     expect(draws).toHaveLength(0);
     expect(dispose).toHaveBeenCalledTimes(1);
     await viz.compileScene(1);
-    expect(targets).toHaveLength(2);
-    expect(targets[1]).toBe(prior);
+    expect(targets).toHaveLength(entries.length * 2);
+    for (const [i, child] of entries.entries()) {
+      expect(renderer.compileAsync.mock.calls[i][0]).toBe(child);
+      expect(renderer.compileAsync.mock.calls[i + entries.length][0]).toBe(child);
+      expect(targets[i]).toBe(targets[0]);
+      expect(targets[i + entries.length]).toBe(prior);
+    }
     prior.dispose();
   });
 
@@ -189,9 +256,15 @@ describe('Visualizer on two decks', () => {
     const orbit = viz.getScene(1).group;
     const hidden = orbit.children.find((object) => !object.visible);
     expect(hidden).toBeDefined();
-    renderer.compileAsync.mockImplementation(async (group) => {
-      expect(group).toBe(orbit);
-      expect(group.visible).toBe(true);
+    const entries = [...orbit.children];
+    const previous = entries.map(child => [child.visible, child.frustumCulled]);
+    let count = 0;
+    renderer.compileAsync.mockImplementation(async (child) => {
+      expect(child).toBe(entries[count++]);
+      expect(child.parent).toBe(orbit);
+      expect(orbit.visible).toBe(true);
+      expect(child.visible).toBe(true);
+      expect(child.frustumCulled).toBe(false);
       expect(hidden?.visible).toBe(true);
       expect(renderer.getRenderTarget()?.samples).toBe(4);
       return undefined;
@@ -200,9 +273,12 @@ describe('Visualizer on two decks', () => {
     expect(orbit.visible).toBe(false);
     expect(hidden?.visible).toBe(false);
     expect(renderer.getRenderTarget()).toBeNull();
+    expect(count).toBe(entries.length);
+    expect(entries.map(child => [child.visible, child.frustumCulled])).toEqual(previous);
     await cue;
+    expect(viz.compileScene(1)).toBe(cue);
     await viz.compileScene(1);
-    expect(renderer.compileAsync).toHaveBeenCalledTimes(1);
+    expect(renderer.compileAsync).toHaveBeenCalledTimes(entries.length);
   });
 });
 

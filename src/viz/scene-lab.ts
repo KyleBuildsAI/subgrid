@@ -27,12 +27,12 @@ export const MOMENTS = [
 ];
 
 /** Synthetic features only. Event times and envelopes are independent of the sampling rate. */
-export function signal(frame: VizFrame, seconds: number, dt: number): void {
+export function signal(frame: VizFrame, seconds: number, dt: number, buildBar = BUILD, trace = false): void {
   const beats = seconds / BEAT + 1e-9;
   const bar = Math.floor(beats / 4);
   const phase = beats - bar * 4;
   const drums = bar >= START;
-  const rise = smoothstep(BUILD, DROP / BAR, beats / 4);
+  const rise = smoothstep(buildBar, DROP / BAR, beats / 4);
   const energy = 0.08 + 0.62 * smoothstep(START - 0.45, START + 0.4, beats / 4) + 0.3 * rise;
   const kick = drums ? Math.exp(-(phase >= 2.5 ? phase - 2.5 : phase) * BEAT / 0.16) : 0;
   const snare = drums && beats >= START * 4 + 1 ? Math.exp(-((phase + 1) % 2) * BEAT / 0.11) : 0;
@@ -60,6 +60,19 @@ export function signal(frame: VizFrame, seconds: number, dt: number): void {
   frame.high = energy * (0.24 + 0.43 * hats + 0.33 * snare);
   frame.air = frame.high * 0.77;
   frame.level = frame.loudness = energy * (0.56 + 0.22 * wobble + 0.12 * kick + 0.1 * snare);
+  // The real analyser also supplies a 256-sample trace. Keep the old and
+  // replacement scopes on the same non-silent input, without sending
+  // synthetic waveform data into any other scene or the actual player.
+  if (trace) {
+    for (let i = 0; i < frame.wave.length; i++) {
+      const u = i / (frame.wave.length - 1);
+      const phase = u * (21 + 4 * wobble) - 4.3 * seconds;
+      const body = Math.sin(phase + 0.43 * Math.cos(phase * 2.1 + seconds));
+      const edge = Math.sin(phase * 3.5 + seconds) * Math.sin(u * 8 - seconds);
+      const hiss = Math.cos(phase * 9.3 + seconds) * Math.sin(u * 12 + seconds * 3);
+      frame.wave[i] = 0.72 * frame.level * body + 0.17 * frame.mid * edge + 0.11 * frame.high * hiss;
+    }
+  } else frame.wave.fill(0);
   for (let i = 0; i < frame.spectrum.length; i++) {
     const u = i / (frame.spectrum.length - 1);
     const root = (u - 0.11 - 0.022 * wobble) * 17;
@@ -137,6 +150,7 @@ class Replay {
   private readonly problems: string[] = [];
   private time = 0;
   private moment = 'initialisation';
+  private buildBar = BUILD;
 
   constructor(readonly viz: Visualizer, private readonly host: HTMLElement, readonly hz: number) {
     const state = this.state = viz as unknown as LabAccess;
@@ -168,7 +182,8 @@ class Replay {
     } else throw new Error('Cannot wait for this renderer.');
   }
 
-  begin(index: number, palette: Palette): void {
+  begin(index: number, palette: Palette, buildBar = BUILD): void {
+    this.buildBar = buildBar;
     this.viz.setPalette(palette);
     this.index = index;
     this.time = 0;
@@ -176,7 +191,7 @@ class Replay {
   }
 
   private tick(time: number, dt: number, present: boolean, clean: boolean): void {
-    signal(this.frame, time, dt);
+    signal(this.frame, time, dt, this.buildBar, NATIVE_SCENES[this.index].slug === 'oscilloscope');
     const output = !present ? 'skip' : clean ? 'clean' : 'live';
     this.viz.renderFrame(this.frame, time * 1000, this.index, false, this.frameNumber++, output);
     if (!this.state.pipeline) throw new Error('Post-processing failed for ' + this.moment);
@@ -188,6 +203,17 @@ class Replay {
     const dt = 1 / this.hz;
     while (this.time + dt < seconds - 1e-8) this.tick(this.time + dt, dt, false, false);
     this.tick(seconds, Math.max(0, seconds - this.time), true, clean);
+  }
+
+  /** Meet the timed renderer at the end of its benchmark, outside the
+   * fence. The next palette must start with the same number of witnessed
+   * hits (including a snare just past the last capture). Some scenes index
+   * persistent effects, such as lightning strokes, by that number. */
+  followBenchmark(timed: Replay): void {
+    if (this.time >= timed.time) return;
+    const dt = 1 / this.hz;
+    while (this.time + dt < timed.time - 1e-8) this.tick(this.time + dt, dt, false, false);
+    this.tick(timed.time, timed.time - this.time, false, false);
   }
 
   async finish(): Promise<void> {
@@ -212,20 +238,29 @@ class Replay {
     if (this.problems.length) throw new Error(this.problems.join('\n'));
   }
 
-  async benchmark(): Promise<number> {
-    const { width, height } = this.viz.canvas;
-    size(this.host, 3840, 2160);
-    this.state.resize();
-    if (this.viz.canvas.width !== 3840 || this.viz.canvas.height !== 2160) throw new Error('4K resize failed.');
+  async block(): Promise<number> {
     for (let i = 0; i < 4; i++) this.draw('4K warm-up', this.time + 1 / this.hz);
     await this.finish();
     const start = performance.now();
     for (let i = 0; i < BENCHMARK_FRAMES; i++) this.draw('4K timing', this.time + 1 / this.hz);
     await this.finish();
-    const cost = (performance.now() - start) / BENCHMARK_FRAMES;
+    return (performance.now() - start) / BENCHMARK_FRAMES;
+  }
+
+  resize(width: number, height: number) {
     size(this.host, width, height);
     this.state.resize();
-    return cost;
+    if (this.viz.canvas.width !== width || this.viz.canvas.height !== height) throw new Error('Lab resize failed.');
+  }
+
+  async benchmark(): Promise<number> {
+    const { width, height } = this.viz.canvas;
+    this.resize(3840, 2160);
+    try {
+      return await this.block();
+    } finally {
+      this.resize(width, height);
+    }
   }
 }
 
@@ -323,15 +358,153 @@ export async function shoot(request: Request) {
   }
   for (const replay of players.values()) await replay.finish();
   const ms4k = await main.benchmark();
+  for (const replay of players.values()) replay.followBenchmark(main);
   pictures.sheet = sheet.canvas.toDataURL('image/jpeg', 0.94);
   const report = { scene, palette: palette.id, hz, width, height, backend: main.viz.backend, ms4k, frames4k: BENCHMARK_FRAMES, samples, failures };
   return { pictures, report };
 }
 
+// The first and second GPU workloads can see different clocks. Keep the
+// unpaired scene report as well. Use balanced ABBA blocks on the same device,
+// on the same eight beat windows, with exactly the ordinary 32-frame fence.
+async function compare(request: Request, reference: string, rounds = 1) {
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 16) throw Error('Use 1 to 16 timing rounds.');
+  const indices = [request.scene, reference].map(slug => NATIVE_SCENES.findIndex(s => s.slug === slug));
+  const palette = PALETTES.find(p => p.id === request.palette);
+  if (!palette || indices.includes(-1)) throw Error('Unknown scene or palette');
+  const replay = await player(request.hz, request);
+  const samples: number[][] = [[], []];
+  const summary = (times: number[]) => {
+    const ordered = [...times].sort((a, b) => a - b);
+    const mid = ordered.length / 2;
+    return { times, mean: times.reduce((a, b) => a + b, 0) / times.length,
+      median: (ordered[mid - 1] + ordered[mid]) * 0.5 };
+  };
+  replay.resize(3840, 2160);
+  try {
+    for (let round = 0; round < rounds; round++) {
+      for (const [i, moment] of MOMENTS.entries()) {
+        // With an even round count, every moment leads exactly half the time.
+        for (const side of (i + round) % 2 ? [1, 0] : [0, 1]) {
+          replay.begin(indices[side], palette);
+          replay.draw('4K setup', moment.time);
+          samples[side].push(await replay.block());
+        }
+      }
+    }
+  } finally {
+    replay.resize(request.width, request.height);
+  }
+  return {
+    backend: replay.viz.backend, scene: request.scene, reference, palette: palette.id,
+    rounds, framesPerScene: rounds * MOMENTS.length * BENCHMARK_FRAMES, moments: MOMENTS.map(m => m.id),
+    candidate: summary(samples[0]), control: summary(samples[1]),
+  };
+}
+
+interface SequenceRequest extends Request {
+  seconds: number;
+  start: number;
+  capture: boolean;
+  captions: boolean;
+  /** Optional full-length build starting at frame zero. Keep the beat clock at 174 BPM. */
+  dropAt?: number;
+}
+
+/** Inspect every presented frame in a continuous stretch. Numbers are measured
+ * before lab captions, from the same swap-chain texture shown to an audience. */
+async function* sequence(request: SequenceRequest) {
+  const { scene, width, height, hz, seconds, captions, dropAt } = request;
+  const start = dropAt === undefined ? request.start : DROP - dropAt;
+  if (start < 0 || !Number.isFinite(start)) throw new Error('Invalid build duration.');
+  const index = NATIVE_SCENES.findIndex(info => info.slug === scene);
+  const palette = PALETTES.find(entry => entry.id === request.palette);
+  if (index < 0 || !palette) throw new Error('Unknown scene or palette.');
+  if (request.webgl && players.size === 0) Object.defineProperty(navigator, 'gpu', { value: undefined });
+  const replay = await player(hz, request);
+  replay.begin(index, palette, dropAt === undefined ? BUILD : start / BAR);
+  const capture = request.capture ? surface(width, height, true) : null;
+  const probe = surface(224, Math.max(32, Math.round(height * 224 / width)), true);
+  let pictures: string[] = [];
+  const samples = [];
+  const failures: string[] = [];
+  let previous: Uint8ClampedArray | undefined;
+  let still = 0;
+  for (let i = 0; i < Math.round(hz * seconds); i++) {
+    // Subtract the requested lead-in before adding DROP so the downbeat lands
+    // on the requested frame, regardless of floating point addition order.
+    const time = dropAt === undefined ? start + i / hz : DROP + (i / hz - dropAt);
+    replay.draw('continuous', time);
+    const canvas = replay.viz.canvas;
+    if (canvas.width !== width || canvas.height !== height) throw new Error('Motion capture size changed.');
+    probe.drawImage(canvas, 0, 0, probe.canvas.width, probe.canvas.height);
+    const pixels = probe.getImageData(0, 0, probe.canvas.width, probe.canvas.height).data;
+    const light = exposure(pixels);
+    const delta = previous ? difference(pixels, previous) : 0;
+    still = previous && delta <= 0.00001 ? still + 1 : 0;
+    if (light.lit < 0.02) failures.push('Dark frame ' + i);
+    if (light.white > 0.08 || light.mean > 0.82) failures.push('Overexposed frame ' + i);
+    if (still === 3) failures.push('Four consecutive stationary frames at ' + i);
+    if (delta > 0.55) failures.push('Full-frame jump at ' + i);
+    samples.push({ time, delta, ...light });
+    previous = pixels;
+    if (capture) {
+      capture.drawImage(canvas, 0, 0);
+      if (captions) {
+        const { name, group } = NATIVE_SCENES[index];
+        capture.save();
+        capture.translate(width * 0.029, height * 0.948);
+        const scale = height / 720;
+        capture.scale(scale, scale);
+        capture.font = 'bold 19px Arial, sans-serif';
+        const labelWidth = Math.max(176, capture.measureText(name).width + 91);
+        capture.fillStyle = 'rgba(3, 5, 9, 0.84)';
+        capture.fillRect(0, -56, labelWidth, 56);
+        capture.fillStyle = palette.main;
+        capture.fillRect(0, -56, 3, 56);
+        capture.font = 'bold 16px Consolas, monospace';
+        capture.fillText(String(index + 1).padStart(2, '0'), 16, -22);
+        capture.fillStyle = '#f1f5f8';
+        capture.font = 'bold 19px Arial, sans-serif';
+        capture.fillText(name, 59, -11);
+        capture.fillStyle = '#b5bcc5';
+        capture.font = 'bold 11px Arial, sans-serif';
+        capture.fillText('SUBGRID   /   ' + (group ?? 'ORIGINALS'), 59, -34);
+        capture.restore();
+      }
+      pictures.push(capture.canvas.toDataURL('image/jpeg', 0.96));
+    }
+    if (i % 12 === 11) {
+      await replay.finish();
+      if (pictures.length) {
+        yield { pictures };
+        pictures = [];
+      }
+    }
+  }
+  await replay.finish();
+  if (pictures.length) yield { pictures };
+  return { ...request, start, backend: replay.viz.backend, samples, failures };
+}
+
+// Transfer a bounded number of JPEGs at a time. Keep the renderer, the
+// previous frame and the scene's event history alive across IPC boundaries.
+let active: ReturnType<typeof sequence> | undefined;
+async function advance(request?: SequenceRequest) {
+  if (request) {
+    if (active) throw new Error('A sequence is already playing.');
+    active = sequence(request);
+  }
+  if (!active) throw new Error('Start a sequence first.');
+  const chunk = await active.next();
+  if (chunk.done) active = undefined;
+  return chunk;
+}
+
 declare global {
   interface Window {
-    sceneLab: { shoot: typeof shoot };
+    sceneLab: { shoot: typeof shoot; compare: typeof compare; advance: typeof advance };
   }
 }
 
-if (typeof window !== 'undefined') window.sceneLab = { shoot };
+if (typeof window !== 'undefined') window.sceneLab = { shoot, compare, advance };

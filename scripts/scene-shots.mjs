@@ -12,6 +12,14 @@ const first = Number(option('from', '1'));
 const last = Number(option('to', String(SCENES.length)));
 if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > SCENES.length || first > last) throw new Error('Invalid scene range.');
 const scenes = requested === 'all' ? SCENES.slice(first - 1, last) : [requested];
+// Run a control in the same process, renderer and palette as the candidate.
+const reference = option('reference')?.toLowerCase();
+const rounds = Number(option('reference-rounds', '1'));
+if (!Number.isInteger(rounds) || rounds < 1 || rounds > 16) throw Error('Use 1 to 16 reference rounds.');
+if (reference) {
+  if (scenes.length !== 1 || scenes.includes(reference)) throw new Error('Choose one scene and a different reference.');
+  scenes.push(reference);
+}
 const requestedPalette = option('palette', 'acid').toLowerCase();
 const palettes = requestedPalette === 'all' ? PALETTES : [requestedPalette];
 const backend = option('backend', 'auto').toLowerCase();
@@ -31,7 +39,7 @@ await runLab(import.meta.url, {
   out: option('out') ?? undefined,
   width,
   height,
-  limitSeconds: SCENE_SECONDS * scenes.length * palettes.length + 20,
+  limitSeconds: SCENE_SECONDS * scenes.length * palettes.length + 20 + (reference ? 10 * rounds * palettes.length : 0),
   switches: backend === 'webgl' ? ['disable-features=WebGPU'] : [],
 }, async ({ evaluate, save, saveJson, messages, out }) => {
   const failures = [];
@@ -59,6 +67,16 @@ await runLab(import.meta.url, {
       motion: motion?.toFixed(6) ?? '', '60/240 error': rateError?.toFixed(6) ?? '',
     })));
     for (const failure of report.failures) failures.push(key + ' ' + failure);
+  }
+  if (reference) for (const palette of palettes) {
+    const request = JSON.stringify({ scene: scenes[0], palette, width, height, hz, webgl: backend === 'webgl' });
+    const before = messages.length;
+    const result = await evaluate(`window.sceneLab.compare(${request}, ${JSON.stringify(reference)}, ${rounds})`);
+    result.messages = messages.slice(before);
+    failures.push(...result.messages);
+    await saveJson('paired-' + palette + '.json', result);
+    console.log(palette, result.framesPerScene, 'paired 4K frames each, ms/frame',
+      scenes[0], result.candidate.mean.toFixed(3), reference, result.control.mean.toFixed(3));
   }
   console.log('Scene shots saved in ' + out);
   if (failures.length) throw new Error(failures.join('\n'));

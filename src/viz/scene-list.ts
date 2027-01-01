@@ -16,6 +16,19 @@ import { StacksScene } from './scenes/stacks';
 import { MonolithScene } from './scenes/monolith';
 import { FractalScene } from './scenes/fractal';
 import { ReactorScene } from './scenes/reactor';
+import { DaybreakScene } from './scenes/daybreak';
+import { PlatterScene } from './scenes/platter';
+import { BlackIceScene } from './scenes/black-ice';
+import { OscilloscopeScene } from './scenes/oscilloscope';
+import { BasslineScene } from './scenes/bassline';
+import { VuWallScene } from './scenes/vu-wall';
+import { TwinsScene } from './scenes/twins';
+import { WaterfallScene } from './scenes/waterfall';
+import { DrumlineScene } from './scenes/drumline';
+import { MainstageScene } from './scenes/mainstage';
+import { SearchlightScene } from './scenes/searchlight';
+import { VolumeScene } from './scenes/volume';
+import { PrismScene } from './scenes/prism';
 import { StudioScene } from './studio/studio';
 import { turbojet, hairpin, railgun, slipstream, pinball, redline, chicane } from './studio/rush';
 import { nightTrain, skylift, floodgates, subway, dryDock, pylon, turnpike } from './studio/transit';
@@ -25,13 +38,22 @@ import { ridgeline, iceShelf, lavaFlow, canyon, tidal, saltFlats, aurora } from 
 import { gearbox, gyroscope, ignition, loom, aperture, drillBit, dynamo } from './studio/machines';
 import { mobius, tensegrity, diapason, infinity, mirrorBall, fold, chandelier } from './studio/sculpture';
 import { helix, coral, bloom, synapse, flock, manta, sprout } from './studio/living';
-import { mainstage, searchlight, volume, prism, crossbeam, daybreak, galvo } from './studio/beams';
+import { crossbeam, galvo } from './studio/beams';
 import { cyclone, sparkShower, fireworks, whirlpool, stardust, comet, ionStorm } from './studio/particles';
-import { oscilloscope, platter, bassline, vuWall, twins, waterfall, drumline } from './studio/resonance';
-import { hypercube, blackIce, shockFront, vector, eclipse, supercollider, lightspeed } from './studio/finales';
+import { hypercube, shockFront, vector, eclipse, supercollider, lightspeed } from './studio/finales';
+
+type Builder = ((info: SceneInfo) => VizScene) & { prepare?: () => Promise<void> };
+
+function prepared(Scene: { new(): VizScene; prepare(): Promise<void> }): Builder {
+  return Object.assign(() => new Scene(), { prepare: Scene.prepare });
+}
+
+export function onDemand(index: number) {
+  return BUILDERS[NATIVE_SCENES[index]?.slug]?.prepare;
+}
 
 /** How each native scene is built, by its slug in scene-info.ts. */
-const BUILDERS: Record<string, (info: SceneInfo) => VizScene> = {
+const BUILDERS: Record<string, Builder> = {
   magnetic: () => new MagneticScene(),
   orbit: () => new OrbitScene(),
   grid: () => new GridScene(),
@@ -104,12 +126,12 @@ const BUILDERS: Record<string, (info: SceneInfo) => VizScene> = {
   'flock': (info) => new StudioScene(info.name, flock),
   'manta': (info) => new StudioScene(info.name, manta),
   'sprout': (info) => new StudioScene(info.name, sprout),
-  'mainstage': (info) => new StudioScene(info.name, mainstage),
-  'searchlight': (info) => new StudioScene(info.name, searchlight),
-  'volume': (info) => new StudioScene(info.name, volume),
-  'prism': (info) => new StudioScene(info.name, prism),
+  'mainstage': prepared(MainstageScene),
+  'searchlight': prepared(SearchlightScene),
+  'volume': prepared(VolumeScene),
+  'prism': prepared(PrismScene),
   'crossbeam': (info) => new StudioScene(info.name, crossbeam),
-  'daybreak': (info) => new StudioScene(info.name, daybreak),
+  'daybreak': prepared(DaybreakScene),
   'galvo': (info) => new StudioScene(info.name, galvo),
   'cyclone': (info) => new StudioScene(info.name, cyclone),
   'spark-shower': (info) => new StudioScene(info.name, sparkShower),
@@ -118,15 +140,15 @@ const BUILDERS: Record<string, (info: SceneInfo) => VizScene> = {
   'stardust': (info) => new StudioScene(info.name, stardust),
   'comet': (info) => new StudioScene(info.name, comet),
   'ion-storm': (info) => new StudioScene(info.name, ionStorm),
-  'oscilloscope': (info) => new StudioScene(info.name, oscilloscope),
-  'platter': (info) => new StudioScene(info.name, platter),
-  'bassline': (info) => new StudioScene(info.name, bassline),
-  'vu-wall': (info) => new StudioScene(info.name, vuWall),
-  'twins': (info) => new StudioScene(info.name, twins),
-  'waterfall': (info) => new StudioScene(info.name, waterfall),
-  'drumline': (info) => new StudioScene(info.name, drumline),
+  'oscilloscope': prepared(OscilloscopeScene),
+  'platter': () => new PlatterScene(),
+  'bassline': prepared(BasslineScene),
+  'vu-wall': prepared(VuWallScene),
+  'twins': prepared(TwinsScene),
+  'waterfall': prepared(WaterfallScene),
+  'drumline': prepared(DrumlineScene),
   'hypercube': (info) => new StudioScene(info.name, hypercube),
-  'black-ice': (info) => new StudioScene(info.name, blackIce),
+  'black-ice': prepared(BlackIceScene),
   'shock-front': (info) => new StudioScene(info.name, shockFront),
   'vector': (info) => new StudioScene(info.name, vector),
   'eclipse': (info) => new StudioScene(info.name, eclipse),

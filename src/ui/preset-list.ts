@@ -108,7 +108,7 @@ export class PresetIndex {
     const words = terms.filter((term) => !/^\d+$/.test(term));
     for (let i = 0; i < source.length; i++) {
       const index = source[i];
-      if (termsByNumber.every((n) => n === index + 1) && matchesTerms(this.lowerNames[index], words)) out[count++] = index;
+      if (termsByNumber.every((n) => n === (this.entries[index].catalogueNumber ?? index + 1)) && matchesTerms(this.lowerNames[index], words)) out[count++] = index;
     }
     return out.slice(0, count);
   }

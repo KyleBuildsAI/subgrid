@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { abs, dot, exp, max, mix, normalView, oneMinus, positionViewDirection, pow, sin, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { abs, dot, exp, max, mix, normalView, oneMinus, positionGeometry, positionViewDirection, pow, sin, smoothstep, texture, uniform, vec3 } from 'three/tsl';
 import { ease, hash, type StudioScene, type Tint } from './studio';
 
 let map: THREE.DataTexture | undefined;
@@ -48,10 +48,19 @@ class Body {
   constructor(scene: StudioScene, kind: World) {
     const material = new THREE.MeshBasicNodeMaterial();
     const map = field();
-    const p = uv().mul(vec2(2, 1));
-    const d = texture(map, p).r;
-    const clouds = texture(map, p.mul(3).add(vec2(this.drift, 0)).add(d.mul(0.27))).r;
-    const fine = texture(map, p.mul(11).add(clouds.mul(0.3))).r;
+    // Project from all three axes in local space. No polar pinch, longitude
+    // seam or mirrored storm abruptly appearing as a ball rotates past camera.
+    const p = positionGeometry.normalize();
+    const w = p.mul(p);
+    const d = texture(map, p.xy.mul(0.74)).r.mul(w.z)
+      .add(texture(map, p.yz.mul(0.74)).r.mul(w.x))
+      .add(texture(map, p.xz.mul(0.74)).r.mul(w.y));
+    const drift = this.drift.add(p.y.mul(3).sin().mul(0.064));
+    const flow = p.mul(2.4).add(d.mul(0.19)).add(vec3(drift, 0, this.drift.mul(0.74)));
+    const clouds = texture(map, flow.xy).r.mul(w.z).add(texture(map, flow.yz).r.mul(w.x))
+      .add(texture(map, flow.xz).r.mul(w.y));
+    const fine = texture(map, p.xz.mul(8.9).add(p.y.mul(4.52)).add(clouds.mul(0.42))).r;
+    const micro = texture(map, p.yx.mul(29.1).sub(p.z.mul(19.7)).add(fine.mul(0.31))).r;
     const n = normalView;
     const eye = max(dot(n, positionViewDirection), 0.0001);
     const rim = oneMinus(eye).clamp(0, 1);
@@ -60,22 +69,33 @@ class Body {
     const base = this.tint;
     const top = this.detail;
     if (kind === 'star') {
-      const filaments = exp(abs(d.sub(0.48).add(clouds.mul(0.14))).mul(-19));
-      const surface = mix(base, top, clouds.mul(0.49).add(fine.mul(0.35)).add(filaments.mul(0.45)));
-      material.colorNode = surface.mul(pow(d.mul(0.66).add(fine.mul(0.86)), 2.1).add(filaments.mul(0.94)).add(rim.mul(0.23))).mul(this.glow);
+      const filaments = exp(abs(d.sub(0.51).add(clouds.mul(0.13)).sub(fine.mul(0.1))).mul(-39));
+      const core = clouds.mul(0.42).add(fine.mul(0.36)).add(micro.mul(0.28));
+      const granules = smoothstep(0.43, 0.89, core);
+      const surface = mix(base, top, core.mul(0.54).add(filaments.mul(0.41)));
+      const glow = core.mul(0.56).add(granules.mul(1.38)).add(filaments.mul(0.94)).add(rim.mul(0.26));
+      const spots = smoothstep(0.18, 0.42, d.add(fine.mul(0.17)));
+      material.colorNode = surface.mul(glow).mul(spots.mul(0.83).add(0.17))
+        .add(top.mul(pow(rim, 6).mul(0.71))).mul(this.glow);
     } else if (kind === 'umbra') {
       material.colorNode = top.mul(pow(rim, 7)).mul(this.glow).add(base.mul(clouds.mul(0.006)));
     } else {
       const shoreline = smoothstep(0.51, 0.53, d.add(fine.mul(0.09)));
       const weather = smoothstep(0.39, 0.88, clouds.add(fine.mul(0.19)));
-      const bands = sin(p.y.mul(92).add(clouds.mul(7)).add(d.mul(4))).mul(0.26).add(0.42);
-      const terrain = kind === 'gas' ? mix(base, top, bands.add(fine.mul(0.16)))
+      const latitude = p.y.add(clouds.sub(0.5).mul(0.047)).add(fine.mul(0.016));
+      const belts = sin(latitude.mul(56).add(d.mul(7))).mul(0.24).add(0.42);
+      const bands = belts.add(sin(latitude.mul(283).add(fine.mul(1.53))).mul(0.091)).add(micro.mul(0.14));
+      const storms = smoothstep(0.53, 0.87, clouds.mul(0.74).add(fine.mul(0.31)));
+      const terrain = kind === 'gas' ? mix(mix(base, top, bands), vec3(0.88, 0.84, 0.76), storms.mul(0.74))
         : kind === 'moon' ? top.mul(d.mul(0.8).add(fine.mul(0.74)).mul(weather.mul(0.6).add(0.4)))
         : mix(mix(base.mul(0.26), top, shoreline), vec3(0.86, 0.93, 1), weather.mul(0.91));
-      const air = pow(rim, 3.7).mul(lit.mul(1.6).add(0.26));
+      const air = pow(rim, 3.7).mul(lit.mul(1.38).add(0.23));
+      const umbra = kind === 'gas'
+        ? oneMinus(smoothstep(0.16, 0.32, latitude).mul(oneMinus(smoothstep(0.36, 0.43, latitude))).mul(0.48))
+        : oneMinus(smoothstep(0.37, 0.55, d).mul(weather).mul(0.13));
       const corona = pow(rim, 10).mul(sunlight.add(1)).mul(1.2);
       const ports = smoothstep(0.76, 0.93, fine).mul(shoreline).mul(oneMinus(lit));
-      material.colorNode = terrain.mul(lit.mul(1.1).add(0.024))
+      material.colorNode = terrain.mul(lit.mul(1.17).add(0.071)).mul(umbra)
         .add(base.mul(air)).add(top.mul(corona)).add(top.mul(ports).mul(kind === 'ocean' ? 0.88 : 0)).mul(this.glow);
     }
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), material);

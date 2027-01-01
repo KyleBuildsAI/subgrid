@@ -1,9 +1,10 @@
 import { FrameMeter, frameTime, type FrameStats } from '../ui/frame-pacing';
 import type { VizFrame } from '../viz/frame';
 import type { Palette } from '../viz/palette';
+import { onDemand } from '../viz/scene-list';
 import { Visualizer } from '../viz/visualizer';
-import { Mixer } from './mixer';
-import { NATIVE_SCENE_COUNT } from './scene-order';
+import { Mixer, sizeMixer } from './mixer';
+import { NATIVE_SCENE_COUNT, sceneEnabled } from './scene-order';
 import { devicePixelSize, FrameCap, LIT_LEVEL, nativeVisual, progressAt, StageTicket, type PixelSize } from './stage-logic';
 import {
   DEFAULT_VISUAL_SETTINGS, type CueLook, type SceneFailure, type StageVisual, type Transition,
@@ -68,6 +69,7 @@ export class StageView implements VisualStage {
   private readonly meter = new FrameMeter();
   private readonly observer: ResizeObserver;
   private size: PixelSize;
+  private resizeTimer?: ReturnType<typeof setTimeout>;
   private visuals = DEFAULT_VISUAL_SETTINGS;
   private frameNumber = 0;
   private visible: HTMLCanvasElement;
@@ -95,6 +97,7 @@ export class StageView implements VisualStage {
     this.size = devicePixelSize({ contentRect: host.getBoundingClientRect() }, window.devicePixelRatio);
     this.observer = new ResizeObserver((entries) => {
       this.size = devicePixelSize(entries[entries.length - 1], window.devicePixelRatio);
+      this.prepareMixSize();
     });
     try {
       this.observer.observe(host, { box: 'device-pixel-content-box' });
@@ -103,6 +106,21 @@ export class StageView implements VisualStage {
       this.observer.observe(host);
     }
     viz.onLost = () => void this.replaceVisualizer(viz);
+  }
+
+  /** A change from the deck to the stage can leave the mixer at the old size.
+   * Let resizing settle, then pay for the new backing store while it is hidden.
+   * An immediate switch still sizes in step(), after any hold(). */
+  private prepareMixSize(): void {
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = undefined;
+    if (this.mixCanvas.width === this.size.width && this.mixCanvas.height === this.size.height) return;
+    this.resizeTimer = setTimeout(() => {
+      this.resizeTimer = undefined;
+      if (this.disposed || this.mix || this.visible === this.mixCanvas || !this.mixer?.ready) return;
+      try { sizeMixer(this.mixCanvas, this.size); }
+      catch (error) { this.cutOnMixerError(error); }
+    }, 100);
   }
 
   /** A device loss requires a fresh renderer. Keep the current selection and any pending cue. */
@@ -158,7 +176,10 @@ export class StageView implements VisualStage {
   private async startMixer(): Promise<void> {
     await nextTask();
     if (this.disposed) return;
-    const mixer = await Mixer.create(this.mixCanvas).catch((error: unknown) => {
+    // Allocate the presentation buffer at its first real size. Resizing a
+    // live context twice during the first blend can stall both sources.
+    sizeMixer(this.mixCanvas, this.size);
+    const mixer = await Mixer.create(this.mixCanvas, this.viz.canvas).catch((error: unknown) => {
       console.error('[subgrid] transition effects unavailable', error);
       return null;
     });
@@ -167,13 +188,15 @@ export class StageView implements VisualStage {
     else {
       if (this.palette) mixer.setPalette(this.palette);
       this.mixer = mixer;
+      this.prepareMixSize();
     }
   }
 
   /** On a CPU renderer a speculative shader compile can block the mixer for
    * seconds. Explicit cues, AUTO and the current picture still compile normally. */
   warmNeighbours(): Promise<void> {
-    return this.viz.software ? Promise.resolve() : this.prepareAll(4);
+    if (this.viz.software) return Promise.resolve();
+    return this.prepared ??= this.prepareResources(4, true);
   }
 
   /** The GPU lab can also request the entire catalogue. */
@@ -185,7 +208,7 @@ export class StageView implements VisualStage {
     return !!this.mix || (!!this.preparation && !this.preparation.ready);
   }
 
-  private async prepareResources(total: number): Promise<void> {
+  private async prepareResources(total: number, speculative = false): Promise<void> {
     let after = 1;
     for (let index = 0; index < total; index++) {
       do {
@@ -199,7 +222,9 @@ export class StageView implements VisualStage {
       } while (this.busy);
       if (this.disposed) return;
       try {
-        await this.viz.compileScene((this.current.scene + index) % this.sceneCount);
+        const next = (this.current.scene + index) % this.sceneCount;
+        // Scrolling past a CPU-heavy neighbour is not a cue.
+        if (sceneEnabled(next) && (!speculative || !onDemand(next))) await this.viz.compileScene(next);
       } catch {
         // The shader cache evicts failed entries. Retry and report only on an explicit request.
         if (this.disposed) return;
@@ -219,7 +244,7 @@ export class StageView implements VisualStage {
 
   /** A cue requested during a show must not cancel the song's incoming scene. */
   cue(visual: StageVisual): Promise<CueLook | null | false> {
-    if (this.disposed) return Promise.resolve(false);
+    if (this.disposed || !sceneEnabled(visual.scene)) return Promise.resolve(false);
     const ticket = new StageTicket<CueLook | null>();
     this.queued?.cancel();
     if (this.preparation?.show) {
@@ -235,7 +260,7 @@ export class StageView implements VisualStage {
   }
 
   show(visual: StageVisual, transition: Transition): Promise<boolean> {
-    if (this.disposed) return Promise.resolve(false);
+    if (this.disposed || !sceneEnabled(visual.scene)) return Promise.resolve(false);
     this.queued?.cancel();
     this.queued = null;
     if (this.mix && this.current.id === visual.id && !this.failed) {
@@ -361,6 +386,10 @@ export class StageView implements VisualStage {
     this.frameNumber++;
     const mixer = this.mixer;
     if (!mixer?.ready) this.mix = null;
+    else if (this.mix) {
+      try { sizeMixer(mixer.canvas, this.size); }
+      catch (error) { this.cutOnMixerError(error); }
+    }
     const mix = this.mix;
     const canvas = this.viz.canvas;
     if (mix && mixer) {
@@ -378,7 +407,7 @@ export class StageView implements VisualStage {
         if (this.mix) {
           try {
             mixer.copy(1, canvas);
-            mixer.draw(mix.transition, p, this.size);
+            mixer.draw(mix.transition, p);
           } catch (error) {
             this.cutOnMixerError(error);
           }
@@ -475,6 +504,7 @@ export class StageView implements VisualStage {
     this.preparation = null;
     this.queued = null;
     this.mix = null;
+    clearTimeout(this.resizeTimer);
     this.observer.disconnect();
     if (this.mixer) this.mixer.dispose();
     else this.mixCanvas.remove();

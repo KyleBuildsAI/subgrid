@@ -1,4 +1,5 @@
 import { NATIVE_SCENES } from '../viz/scene-info';
+import { sceneEnabled } from './scene-order';
 import type { SceneFailure, ShowMix, VisualEntry, VisualId } from './visual';
 
 /** Both the browser and AUTO use the same speed ranges. */
@@ -9,6 +10,8 @@ export function inMix(entry: VisualEntry, mix: ShowMix): boolean {
 
 /** The order is shared by the browser, rail, keyboard and output renderer. */
 export class VisualList {
+  /** Operator choices. The full list keeps its native stage and rail positions. */
+  readonly available: readonly VisualEntry[];
   private readonly indexById = new Map<VisualId, number>();
   private readonly failedScenes = new Map<VisualId, string>();
 
@@ -18,7 +21,11 @@ export class VisualList {
       id: 'scene:' + slug, name, energy, group: group ?? 'ORIGINALS',
     })),
   ) {
-    entries.forEach((entry, index) => this.indexById.set(entry.id, index));
+    entries.forEach((entry, index) => {
+      if (sceneEnabled(index)) this.indexById.set(entry.id, index);
+    });
+    this.available = this.indexById.size === entries.length ? entries :
+      Array.from(this.indexById.values(), index => ({ ...entries[index], catalogueNumber: index + 1 }));
   }
 
   entry(id: VisualId): VisualEntry | null {
@@ -39,7 +46,7 @@ export class VisualList {
     let index = at < 0 && direction < 0 ? list.length : at;
     for (let tried = 0; tried < list.length; tried++) {
       index = (index + direction + list.length) % list.length;
-      if (index !== at && (!accept || accept(list[index]))) return list[index];
+      if (index !== at && this.indexById.has(list[index].id) && (!accept || accept(list[index]))) return list[index];
     }
     return null;
   }

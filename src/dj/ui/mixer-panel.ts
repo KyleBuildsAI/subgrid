@@ -37,11 +37,21 @@ function channel(id: DeckId, mixer: DjMixer) {
   const meter = new Meter();
   const letter = id.toUpperCase();
   const name = 'Channel ' + letter;
+  const color = new Knob({
+    label: 'COLOR', size: 'sm', min: -1, value: 0, defaultValue: 0, bipolar: true,
+    centreIsOff: true, isCentre: (amount) => Math.abs(amount) < 0.001,
+    format: (amount) => Math.round(amount * 100) ? (amount > 0 ? '+' : '') + Math.round(amount * 100) : 'OFF',
+    onInput: (amount) => mixer.setColor(id, amount),
+  });
+  color.el.title = 'Deck ' + letter + ' color · Choose COLOR FX in the mixer · Shift for fine control · Double-click to reset';
+  color.el.setAttribute('aria-label', 'Deck ' + letter + ' color');
+  color.el.classList.add('dj-color-amount');
   const knobs = h('div', { class: 'dj-eq' },
     knob('TRIM', name + ' trim', (value) => mixer.setTrim(id, value), true).el,
     knob('HI', name + ' high EQ', (value) => mixer.setEq(id, 'high', value), true).el,
     knob('MID', name + ' middle EQ', (value) => mixer.setEq(id, 'mid', value), true).el,
     knob('LOW', name + ' low EQ', (value) => mixer.setEq(id, 'low', value), true).el,
+    color.el,
   );
   const fader = new Fader({
     label: name + ' level', defaultValue: 1, min: 0, max: 1,

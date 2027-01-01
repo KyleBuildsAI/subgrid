@@ -379,7 +379,7 @@ export async function runSmoke(app: SmokeApp, desktop = false): Promise<void> {
       await captureScene('desktop-output', 'output');
       await bridge.smokeFinish({
         desktop: true, sandboxed: bridge.sandboxed, manualUpdate: update.portable, backend: stage.backend, bpm: grid.bpm, duration: engine.duration,
-        drops: Array.from(analysis.drops), scenes: list.entries.length, dj, shots, captureRetries,
+        drops: Array.from(analysis.drops), scenes: list.entries.length, selectable: list.available.map(entry => entry.id), dj, shots, captureRetries,
         visuals: { shots: sceneShots },
       });
       return;

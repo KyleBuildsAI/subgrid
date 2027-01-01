@@ -240,16 +240,7 @@ function deckEffects(id: DeckId, mixer: DjMixer) {
     dial.el.setAttribute('aria-label', name + ' ' + effect);
     return dial.el;
   });
-  const filter = new Knob({
-    label: 'COLOR', size: 'sm', min: -1, value: 0, defaultValue: 0, bipolar: true,
-    centreIsOff: true, isCentre: (amount) => Math.abs(amount) < 0.001,
-    format: (amount) => Math.round(amount * 100) ? (amount > 0 ? '+' : '') + Math.round(amount * 100) : 'OFF',
-    onInput: (amount) => mixer.setColor(id, amount),
-  });
-  filter.el.title = name + ' color · Choose Color FX in the mixer · Double-click to reset';
-  filter.el.setAttribute('aria-label', name + ' color');
-  filter.el.classList.add('dj-filter');
-  return { filter: filter.el, row: h('div', { class: 'dj-effects' }, ...dials) };
+  return h('div', { class: 'dj-effects' }, ...dials);
 }
 
 class DeckPanel {
@@ -302,8 +293,8 @@ class DeckPanel {
         h('div', { class: 'bpm-value' }, this.bpm, h('small', null, 'BPM')),
         h('div', { class: 'dj-rate' }, h('small', null, 'TEMPO'), this.tempo),
       ),
-      h('div', { class: 'dj-row' }, h('div', { class: 'dj-pads' }, ...this.pads), effects.row),
-      h('div', { class: 'dj-hardware' }, this.transport.el, this.wheel.el, this.pitch.el, effects.filter,
+      h('div', { class: 'dj-row' }, h('div', { class: 'dj-pads' }, ...this.pads), effects),
+      h('div', { class: 'dj-hardware' }, this.transport.el, this.wheel.el, this.pitch.el,
         h('div', { class: 'dj-beats' }, well(this.beats), h('span', { class: 'dj-caption' }, 'BEATS'))),
     );
     const over = (event: DragEvent) => {

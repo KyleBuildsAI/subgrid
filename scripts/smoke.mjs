@@ -202,13 +202,26 @@ export function checkLibrary(report) {
   return problems;
 }
 
-export function checkDesktop(report) {
+// Check the packaged list independently of the runtime filter. The 100 native
+// slots still determine scene numbers and the positions sent to the other screen.
+const RELEASE_SCENES = [
+  'magnetic', 'orbit', 'grid', 'pulse', 'tunnel', 'lasers', 'swarm', 'chrome',
+  'city', 'singularity', 'shards', 'tempest', 'stacks', 'monolith', 'fractal', 'reactor',
+  'mainstage', 'searchlight', 'daybreak', 'oscilloscope', 'platter', 'bassline',
+  'vu-wall', 'twins', 'waterfall', 'drumline', 'black-ice',
+];
+
+export function checkDesktop(report, verified = false) {
   const problems = [];
   if (!report?.desktop || report.error) problems.push('native package check did not finish');
   if (!(report?.duration > 0 && report.bpm > 0 && report.drops?.length)) problems.push('missing audio or beat grid');
   if (!report?.sandboxed) problems.push('renderer sandbox unavailable');
   if (expectedUpdate && report?.manualUpdate !== (expectedUpdate === 'manual')) problems.push('wrong updater mode');
   if (report?.scenes !== 100) problems.push('unexpected scene count');
+  if (verified && (!Array.isArray(report?.selectable) || report.selectable.length !== RELEASE_SCENES.length ||
+      RELEASE_SCENES.some((slug, i) => report.selectable[i] !== 'scene:' + slug))) {
+    problems.push('incorrect selectable scenes in package');
+  }
   const [main, output] = report?.visuals?.shots ?? [];
   if (!main?.scene || main.window !== 'main' || output?.window !== 'output' || main.scene !== output.scene) {
     problems.push('operator and output must display the same scene');
@@ -317,7 +330,7 @@ async function runSmoke() {
     ? await checkSceneShots(report, outDir, desktop ? ['desktop-operator', 'desktop-output'] : SCENE_SHOTS)
     : [];
   for (const problem of sceneProblems) console.error(`[smoke] 3D: ${problem}`);
-  const libraryProblems = desktop ? checkDesktop(report) : report && !report.error ? checkLibrary(report) : [];
+  const libraryProblems = desktop ? checkDesktop(report, Boolean(exe)) : report && !report.error ? checkLibrary(report) : [];
   const panel = report?.visuals?.panel;
   if (panel?.fps?.open) {
     console.log('[smoke] First scene list opening, longest main frame ' + Math.round(panel.panelGapMs) +

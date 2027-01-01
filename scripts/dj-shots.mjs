@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runLab } from './lab/run-lab.mjs';
+import { option, runLab } from './lab/run-lab.mjs';
 
 const WIDTH = 1600;
 const HEIGHT = 864;
@@ -51,10 +51,27 @@ async function prepare(state, theme, detail, width, shade) {
   }
   const cross = lab.deck.el.querySelector('.dj-cross .dj-fader-slot').getBoundingClientRect();
   if (Math.abs(cross.left + cross.width / 2 - consoleBox.left - consoleBox.width / 2) > 1) throw new Error('Crossfader is off centre');
+  const channels = lab.deck.el.querySelectorAll('.dj-channel');
+  if (channels.length !== 2 || lab.deck.el.querySelectorAll('.dj-color-amount').length !== 2)
+    throw new Error('Missing per-channel COLOR controls');
+  for (const channel of channels) {
+    const dials = [...channel.querySelectorAll('.dj-eq .knob')];
+    if (dials.length !== 5 || !dials[4].classList.contains('dj-color-amount') ||
+        dials[4].getAttribute('aria-label') !== 'Deck ' + channel.dataset.channel.toUpperCase() + ' color')
+      throw new Error('COLOR must be the last knob on its own channel');
+    let edge = channel.getBoundingClientRect().top;
+    for (const dial of dials) {
+      const button = dial.querySelector('.knob-dial').getBoundingClientRect();
+      const label = dial.querySelector('.knob-label').getBoundingClientRect();
+      if (button.top < edge - 1 || label.top < button.bottom - 1 || label.bottom > channel.getBoundingClientRect().bottom + 1)
+        throw new Error('Overlapping mixer controls at ' + dial.getAttribute('aria-label'));
+      edge = label.bottom;
+    }
+  }
   for (const deck of lab.deck.el.querySelectorAll('.dj-deck')) {
     const wheel = deck.querySelector('.dj-wheel').getBoundingClientRect();
     if (Math.abs(wheel.width - 272 * scale) > 1 || Math.abs(wheel.height - 272 * scale) > 1) throw new Error('Wrong wheel size');
-    for (const part of deck.querySelectorAll('.dj-filter .knob-dial, .dj-filter .knob-label, .dj-beats > *')) {
+    for (const part of deck.querySelectorAll('.dj-beats > *')) {
       const box = part.getBoundingClientRect();
       const distance = Math.hypot(Math.max(0, Math.abs(wheel.x + wheel.width / 2 - box.x - box.width / 2) - box.width / 2),
         wheel.y + wheel.height / 2 - box.bottom);
@@ -147,6 +164,8 @@ async function drive({ evaluate, save, saveJson, out }) {
   await capture('scratch', 'scratch');
   for (const state of ['waiting', 'mixing', 'loading', 'end-lit', 'end-dark', 'phones', 'settings']) await capture(state, state);
   for (const theme of ['ice', 'magma', 'uv']) await capture('playing-' + theme, 'playing', theme);
+  await capture('warning-2x', 'end-dark', 'acid', '.dj-deck[data-deck="a"] .dj-wheel');
+  await capture('steady-2x', 'end-lit', 'acid', '.dj-deck[data-deck="a"] .dj-wheel');
   await capture('wheel-2x', 'playing', 'acid', '.dj-deck[data-deck="a"] .dj-wheel');
   await capture('mixer-2x', 'playing', 'acid', '.dj-mixer');
   // Test the same viewport width that drives the app's deck zoom, including its fractional pixels.
@@ -158,5 +177,5 @@ async function drive({ evaluate, save, saveJson, out }) {
 }
 
 if (process.argv.slice(1).some((argument) => path.resolve(argument) === fileURLToPath(import.meta.url))) {
-  await runLab(import.meta.url, { page: 'dj-lab.html', width: WIDTH, height: HEIGHT, limitSeconds: 65, switches: ['force-color-profile=srgb'] }, drive);
+  await runLab(import.meta.url, { page: 'dj-lab.html', out: option('out') ?? undefined, width: WIDTH, height: HEIGHT, limitSeconds: 65, switches: ['force-color-profile=srgb'] }, drive);
 }

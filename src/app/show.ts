@@ -342,7 +342,7 @@ export class Show {
   }
 
   private draw(mix: ShowMix): VisualEntry | null {
-    const list = this.list.entries;
+    const list = this.list.available;
     if (list !== this.entries) {
       this.entries = list;
       this.round.entries.splice(0, this.round.entries.length, ...list);

@@ -4,7 +4,7 @@ import { createPose, type CameraPose, type SceneColors, type VizScene } from '..
 import { accent, Reaction } from '../scenes/reaction';
 import { evenGain } from '../scenes/tint';
 import { Batch, Surface } from './batch';
-import type { Finish, Shape } from './materials';
+import type { Coating, Finish, Shape, SurfaceFinish } from './materials';
 
 export type Paint = (stage: StudioScene, frame: VizFrame, time: number) => void;
 export type Tint = THREE.Color;
@@ -83,8 +83,17 @@ export class StudioScene implements VizScene {
     this.fogFar = far;
     accent(this.side, this.main, secondary);
     accent(this.fill, this.main, rim);
-    this.steel.copy(this.white).lerp(this.side, 0.55);
-    this.dark.copy(this.fill).lerp(this.white, 0.26).multiplyScalar(0.25);
+    // Keep a single dominant stage colour and reserve the rim for warm or cool light.
+    this.side.lerp(this.main, 0.073).lerp(this.white, 0.06);
+    this.fill.lerp(this.side, 0.17).lerp(this.white, 0.055);
+    this.steel.copy(this.white).lerp(this.side, 0.37);
+    this.dark.copy(this.fill).lerp(this.white, 0.41).multiplyScalar(0.24);
+  }
+
+  /** A distant scattering layer with its own rotation. Call after view(). */
+  sky(color: Tint, power: number, elevation = 0, yaw = 0, tilt = 0): void {
+    const p = this.pose.position;
+    this.part('dome', p.x, p.y, p.z, 294, 294, 294, color, power, elevation, yaw, tilt, 'sky');
   }
 
   /** Scratch colour for one draw, copied immediately into a batch. */
@@ -120,7 +129,7 @@ export class StudioScene implements VizScene {
 
   /** Rotations are local X, then Y, then world Z. Lit geometry writes depth. */
   part(form: Shape, x: number, y: number, z: number, w: number, h: number, d: number,
-    color: Tint, power = 1, rx = 0, ry = 0, rz = 0, coat: 'lit' | 'alloy' = 'alloy'): void {
+    color: Tint, power = 1, rx = 0, ry = 0, rz = 0, coat: Coating = 'alloy'): void {
     if (rx || ry || rz) {
       this.spin.setFromEuler(this.angles.set(rx, ry, rz));
       this.m.compose(this.place.set(x, y, z), this.spin, this.size.set(w, h, d));
@@ -155,15 +164,33 @@ export class StudioScene implements VizScene {
     this.part(thick ? 'tyre' : 'ring', x, y, z, r, r, r, color, power, rx, ry, rz, thick ? 'alloy' : 'lit');
   }
 
+  /** Place a model in a moving orthonormal frame without Euler singularities.
+   * +X is the supplied right vector, +Z is the forward direction. */
+  directed(form: Shape, x: number, y: number, z: number, w: number, h: number, d: number,
+    rx: number, ry: number, rz: number, fx: number, fy: number, fz: number,
+    color: Tint, power = 1, coat: Coating = 'alloy'): void {
+    this.place.set(fx, fy, fz);
+    this.spinX.set(rx, ry, rz);
+    this.spinY.crossVectors(this.place, this.spinX);
+    this.m.makeBasis(this.spinX, this.spinY, this.place).scale(this.size.set(w, h, d)).setPosition(x, y, z);
+    this.draw(form, coat, color, power);
+  }
+
   /** World-space rod. Width is the diameter. */
   beam(x: number, y: number, z: number, xx: number, yy: number, zz: number, width: number,
     color: Tint, power = 1, solid = false): void {
+    this.rod(solid ? 'box' : 'tube', x, y, z, xx, yy, zz, width, color, power, solid ? 'alloy' : 'lit');
+  }
+
+  /** Aim the local vertical axis of a turned or tapered part at two sockets. */
+  rod(form: Shape, x: number, y: number, z: number, xx: number, yy: number, zz: number,
+    width: number, color: Tint, power = 1, coat: Coating = 'alloy'): void {
     this.place.set(xx - x, yy - y, zz - z);
     const length = this.place.length();
     if (length < 1e-6) return;
     this.spin.setFromUnitVectors(yAxis, this.place.multiplyScalar(1 / length));
     this.m.compose(this.place.set((x + xx) / 2, (y + yy) / 2, (z + zz) / 2), this.spin, this.size.set(width, length, width));
-    this.draw(solid ? 'box' : 'tube', solid ? 'alloy' : 'lit', color, power);
+    this.draw(form, coat, color, power);
   }
 
   /** Camera-facing glow or star. Its source is depth tested, even when its halo is large. */
@@ -179,7 +206,8 @@ export class StudioScene implements VizScene {
     this.draw('quad', 'shaft', color, gain);
   }
 
-  surface(index: number, columns: number, rows: number, silk = false): Surface {
-    return this.patches[index] ??= new Surface(this.group, columns, rows, silk ? 'silk' : 'surface');
+  surface(index: number, columns: number, rows: number, material: boolean | SurfaceFinish = false): Surface {
+    return this.patches[index] ??= new Surface(this.group, columns, rows,
+      typeof material === 'string' ? material : material ? 'silk' : 'surface');
   }
 }

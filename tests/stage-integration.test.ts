@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Mixer } from '../src/app/mixer';
-import { nativeVisual, selection } from '../src/app/stage-logic';
+import { nativeVisual, selection, type ObservedBox } from '../src/app/stage-logic';
 import { StageView } from '../src/app/stage-view';
 import { CUT } from '../src/app/visual';
 import { createFrame } from '../src/viz/frame';
@@ -8,7 +8,9 @@ import { NATIVE_SCENES } from '../src/viz/scene-info';
 import { Visualizer } from '../src/viz/visualizer';
 
 // Keep all scheduling, cancellation, canvas switching and sampling in the real StageView.
-vi.mock('../src/app/mixer', () => ({ Mixer: { create: vi.fn() } }));
+vi.mock('../src/app/mixer', async (original) => ({
+  ...await original<typeof import('../src/app/mixer')>(), Mixer: { create: vi.fn() },
+}));
 vi.mock('../src/viz/visualizer', () => ({ Visualizer: { create: vi.fn() } }));
 
 function canvas(): HTMLCanvasElement {
@@ -23,8 +25,15 @@ async function settled(): Promise<void> {
 async function setup(drawFirst = true) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('window', { devicePixelRatio: 1 });
-  vi.stubGlobal('document', { createElement: canvas });
+  vi.stubGlobal('document', { createElement: () => Object.assign(canvas(), { width: 300, height: 150 }) });
+  let resize!: (width: number, height: number) => void;
   vi.stubGlobal('ResizeObserver', class {
+    constructor(observe: (entries: ObservedBox[]) => void) {
+      resize = (width, height) => observe([{
+        devicePixelContentBoxSize: [{ inlineSize: width, blockSize: height }],
+        contentRect: { width: 960, height: 540 },
+      }]);
+    }
     observe = vi.fn();
     disconnect = vi.fn();
   });
@@ -56,12 +65,13 @@ async function setup(drawFirst = true) {
   const frames = (startMs: number, count: number) => {
     for (let i = 0; i < count; i++) step(startMs + i * 1000 / 240);
   };
-  return { stage, viz, mixer, source, step, frames };
+  return { stage, viz, mixer, source, step, frames, resize };
 }
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 
@@ -77,6 +87,8 @@ describe('StageView with simulated renderers', () => {
     expect(Mixer.create).not.toHaveBeenCalled();
     await settled();
     expect(Mixer.create).toHaveBeenCalledOnce();
+    expect(vi.mocked(Mixer.create).mock.calls[0][1]).toBe(viz.canvas);
+    expect(vi.mocked(Mixer.create).mock.calls[0][0]).toMatchObject({ width: 960, height: 540 });
     await stage.show(nativeVisual(1), selection());
     expect(step(5)).toBe(viz.canvas);
     expect(stage.transitioning).toBe(false);
@@ -119,6 +131,26 @@ describe('StageView with simulated renderers', () => {
     expect(stage.showing?.scene).toBe(8);
   });
 
+  it('keeps parked scenes out of speculative compilation, cues and direct presentation in the preview', async () => {
+    vi.stubEnv('VITE_VERIFIED_ONLY', '1');
+    const { stage, viz, step } = await setup(false);
+    expect(await stage.show(nativeVisual(15), CUT)).toBe(true);
+    viz.compileScene.mockClear();
+    const ready = stage.warmNeighbours();
+    for (let i = 0; i < 14; i++) {
+      step(i);
+      await settled();
+    }
+    await ready;
+    expect(viz.compileScene.mock.calls.flat()).toEqual([15]);
+    expect(await stage.cue(nativeVisual(74))).toBe(false);
+    expect(await stage.show(nativeVisual(75), CUT)).toBe(false);
+    expect(stage.showing?.scene).toBe(15);
+    expect(await stage.cue(nativeVisual(92))).not.toBe(false);
+    expect(await stage.show(nativeVisual(92), CUT)).toBe(true);
+    expect(viz.compileScene.mock.calls.flat()).toEqual([15, 92]);
+  });
+
   it('limits initial compilation to four nearby scenes, wrapping from scene 100', async () => {
     const { stage, viz, step } = await setup(false);
     await stage.show(nativeVisual(99), CUT);
@@ -147,6 +179,21 @@ describe('StageView with simulated renderers', () => {
     expect(viz.compileScene.mock.calls.flat()).toEqual([0, 37, 38]);
     stage.dispose();
     await ready;
+  });
+
+  it('does not start a neighbouring on-demand model until a real cue', async () => {
+    const { stage, viz, frames } = await setup();
+    await stage.show(nativeVisual(76), CUT);
+    viz.compileScene.mockClear();
+    const warming = stage.warmNeighbours();
+    for (let i = 0; i < 6; i++) {
+      frames(i * 20, 4);
+      await settled();
+    }
+    await warming;
+    expect(viz.compileScene.mock.calls.flat()).not.toContain(77);
+    await stage.cue(nativeVisual(77));
+    expect(viz.compileScene.mock.calls.flat()).toContain(77);
   });
 
   it('leaves failed startup steps available to retry without rejecting prepareAll', async () => {
@@ -224,6 +271,66 @@ describe('StageView with simulated renderers', () => {
     expect(mixer.draw).toHaveBeenCalledBefore(mixer.hold);
     step(640);
     expect(mixer.draw.mock.lastCall?.[1]).toBe(0);
+  });
+
+  it('prepares a hidden mixer once the deck has settled at its new stage size', async () => {
+    const { stage, mixer, viz, resize } = await setup();
+    resize(1600, 900);
+    await vi.advanceTimersByTimeAsync(80);
+    resize(1920, 1080);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(mixer.canvas).toMatchObject({ width: 960, height: 540 });
+    await settled();
+    expect(mixer.canvas).toMatchObject({ width: 1920, height: 1080 });
+    expect(viz.canvas).toMatchObject({ width: 960, height: 540 });
+    expect(mixer.copy).not.toHaveBeenCalled();
+    expect(mixer.draw).not.toHaveBeenCalled();
+    resize(2048, 1152);
+    stage.dispose();
+    await settled();
+    expect(mixer.canvas).toMatchObject({ width: 1920, height: 1080 });
+  });
+
+  it('catches a size change while the transition programs are still linking', async () => {
+    const { mixer, step, resize } = await setup(false);
+    let finish!: () => void;
+    vi.mocked(Mixer.create).mockImplementationOnce((element) => {
+      mixer.canvas = element;
+      return new Promise((resolve) => { finish = () => resolve(mixer as unknown as Mixer); });
+    });
+    step(0);
+    await settled();
+    resize(1920, 1080);
+    await settled();
+    expect(mixer.canvas).toMatchObject({ width: 960, height: 540 });
+    finish();
+    await settled();
+    expect(mixer.canvas).toMatchObject({ width: 1920, height: 1080 });
+  });
+
+  it('sizes the mix before drawing either source but keeps a live blend intact for an interrupt', async () => {
+    const { stage, mixer, viz, step, resize } = await setup();
+    const surface = () => [mixer.canvas.width, mixer.canvas.height];
+    const beforeDraw: number[][] = [];
+    viz.renderFrame.mockImplementation(() => { beforeDraw.push(surface()); });
+
+    // The source has a capped pixel ratio. The presentation surface uses the full device box.
+    resize(1920, 1080);
+    await stage.show(nativeVisual(1), selection(2));
+    expect(step(0)).toBe(mixer.canvas);
+    expect(beforeDraw).toEqual([[1920, 1080], [1920, 1080]]);
+    expect(viz.canvas.width).toBe(960);
+
+    // Resizing a visible backing store clears it. A new press must still hold the old image.
+    resize(1600, 900);
+    await settled();
+    expect(surface()).toEqual([1920, 1080]);
+    mixer.hold.mockImplementation(() => { expect(surface()).toEqual([1920, 1080]); });
+    await stage.show(nativeVisual(2), selection());
+    expect(mixer.hold).toHaveBeenCalledOnce();
+    expect(step(20)).toBe(mixer.canvas);
+    expect(beforeDraw.at(-1)).toEqual([1600, 900]);
+    expect(mixer.copy.mock.calls.map(call => call[0])).toEqual([0, 1, 1]);
   });
 
   it('starts each rapid show on the last displayed mix and never recopies an older A', async () => {

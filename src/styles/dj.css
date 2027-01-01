@@ -183,12 +183,8 @@
 .dj-pad.is-on:active::before { background: var(--face-in); }
 .dj-hardware { position: relative; display: grid; grid-template-columns: 134px 272px 134px; align-items: center; gap: 18px; }
 
-/* The widest part of each corner control sits above the shoulder of the wheel. */
-.dj-filter, .dj-beats { position: absolute; top: 2px; }
-.dj-filter { left: 140px; }
-.dj-filter .knob-label { translate: -7px 0; }
-.dj-filter .k-pip { display: none; }
-.dj-beats { right: 141px; display: grid; width: 51px; gap: 5px; }
+/* The beat selector sits above the shoulder of the wheel. */
+.dj-beats { position: absolute; top: 2px; right: 141px; display: grid; width: 51px; gap: 5px; }
 .dj-beats .dj-choice { height: 24px; }
 .dj-beats .dj-caption { letter-spacing: 0.07em; justify-self: end; }
 .dj-beats .dj-caption::before, .dj-beats .dj-caption::after { display: none; }
@@ -307,9 +303,13 @@
 }
 /* Four fixed 22-degree arcs. The rotating index, light pipe and waveform never blink. */
 .dj-wheel .dj-warning {
-  inset: 27px;
-  background: radial-gradient(closest-side, transparent 88%, var(--acid) 92%, #fff 94%, var(--acid-hot) 96%, transparent 99%);
-  mask-image: repeating-conic-gradient(transparent 0deg 33deg, #000 34deg 56deg, transparent 57deg 90deg);
+  /* The white emitter sits over the steady 103px light pipe. The falloff belongs
+     to each arc, so the remaining three quarters of the circumference stay steady. */
+  inset: 12px;
+  background: radial-gradient(closest-side, transparent 66%, rgba(var(--acid-rgb), 0.44) 74%,
+    var(--acid) 78%, var(--acid-hot) 79.5%, #fff 80.5% 86%, var(--acid-hot) 87%,
+    var(--acid) 88.5%, rgba(var(--acid-rgb), 0.38) 92%, transparent 99%);
+  mask-image: repeating-conic-gradient(transparent 0deg 31deg, #000 34deg 56deg, transparent 59deg 90deg);
 }
 .dj-wheel .dj-loading-light { display: none; }
 .dj-deck[aria-busy='true'] .dj-loading-light { display: block; animation: dj-load 0.9s linear infinite; }
@@ -420,9 +420,15 @@
 }
 
 .dj-channel { display: flex; height: 100%; justify-content: space-between; }
-.dj-eq { display: grid; width: 51px; padding-top: 3px; align-content: space-between; }
+.dj-eq {
+  display: grid;
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  width: 51px;
+  row-gap: 4px;
+}
 .dj-eq .knob { row-gap: 1px; }
 .dj-eq .k-pip { display: none; }
+.dj-eq .dj-color-amount .knob-label { color: var(--acid-hot); font-weight: 600; }
 .dj-level {
   display: grid;
   width: 50px;

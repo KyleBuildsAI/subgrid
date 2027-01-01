@@ -1,4 +1,4 @@
-import { Mixer } from './mixer';
+import { Mixer, sizeMixer } from './mixer';
 import { createFrame, type VizFrame } from '../viz/frame';
 import { PALETTES } from '../viz/palette';
 import { flashAt, motionBetween, nativeVisual, selection } from './stage-logic';
@@ -338,12 +338,13 @@ class Lab {
         await this.take(to, CUT);
         const b = this.step();
         paint(b, 0);
+        sizeMixer(mixer.canvas, b);
         mixer.copy(0, a.canvas);
         mixer.copy(1, b);
         for (frame = 0; frame <= 1; frame++) {
           record('a', a.canvas, frame);
           record('b', b, frame);
-          mixer.draw(CUT, frame, b);
+          mixer.draw(CUT, frame);
           record('mix', mixer.canvas, frame);
         }
         for (let i = 1; i <= 4; i++) paint(this.step(), i);
@@ -369,6 +370,152 @@ class Lab {
     } catch (error) {
       throw new Error(`${from.name} to ${to.name}, ${style} shader, ${moment}: ${String(error)}`, { cause: error });
     }
+  }
+
+  /** Cold switches, immediate replacements and revisits use the real GPU queue.
+   * Read the actual swap chain inside the draw. Waiting a task can discard it. */
+  async visit(index: number, interrupted: boolean) {
+    const probe = surface(192, 96, true);
+    const still = surface(innerWidth, innerHeight, true);
+    const target = nativeVisual(index);
+    const sample = (canvas: HTMLCanvasElement) => {
+      if (canvas.style.visibility === 'hidden') throw new Error('Stage returned a hidden canvas');
+      probe.drawImage(canvas, 0, 0, 192, 96);
+      return probe.getImageData(0, 0, 192, 96).data;
+    };
+    const levels: number[] = [];
+    const measure = (pixels: Uint8ClampedArray) => {
+      let count = 0, white = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) >= 32) count++;
+        if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) >= 249) white++;
+      }
+      if (white * 4 > pixels.length * 0.45) throw new Error('Washed out ' + target.name);
+      levels.push(count * 4 / pixels.length);
+    };
+    const before = sample(this.step(1000 / 60));
+    if (interrupted) {
+      // Leave a real mix partially presented, then overtake a different cold request.
+      await this.take(nativeVisual((index + 41) % this.stage.sceneCount), selection());
+      this.step(16);
+      this.step(132);
+    }
+    const start = performance.now();
+    const overtaken = interrupted ? this.stage.show(nativeVisual((index + 17) % this.stage.sceneCount), selection()) : null;
+    await this.take(target, selection());
+    const loadMs = performance.now() - start;
+    if (overtaken) await overtaken;
+    for (const dt of [16, 120, 180, 180, 135]) measure(sample(this.step(dt)));
+    if (this.stage.showing?.id !== target.id || this.stage.transitioning) throw new Error('Stale scene ' + target.name);
+    const a = sample(this.step(33));
+    for (let i = 0; i < 6; i++) this.step(1000 / 60);
+    const canvas = this.step(1000 / 60);
+    const b = sample(canvas);
+    measure(a);
+    measure(b);
+    still.drawImage(canvas, 0, 0, innerWidth, innerHeight);
+    const distance = (p: Uint8ClampedArray, q: Uint8ClampedArray) => {
+      let diff = 0;
+      for (let i = 0; i < p.length; i++) diff += Math.abs(p[i] - q[i]);
+      return diff / (p.length * 0.75 * 255);
+    };
+    const motion = distance(a, b);
+    const changed = distance(before, b);
+    const minimum = Math.min(...levels);
+    return {
+      shot: still.canvas.toDataURL('image/jpeg', 0.94),
+      report: { id: target.id, backend: this.stage.backend, loadMs, minimum, motion, changed, levels },
+    };
+  }
+
+  /** Exercise the shipping show() path without warming the whole catalogue.
+   * Include the visible outgoing picture while a cold shader compiles. */
+  async alternate(index: number, control: number, cycles: number, afterMixer: boolean) {
+    const a = nativeVisual(index), b = nativeVisual(control);
+    const backend = this.stage.backend;
+    await this.take(b, CUT);
+    for (let i = 0; i < 12; i++) this.step();
+    await this.stage.gpuDone();
+    await yieldTask();
+    // Optional diagnostic only. Compile zero extra scenes and wait for
+    // the transition mixer started by the very first production draw.
+    const mixerStart = performance.now();
+    if (afterMixer) await this.stage.prepareAll(0);
+    const mixerWaitMs = afterMixer ? performance.now() - mixerStart : 0;
+
+    const cold = rapidCapture(HZ * 4 + 20);
+    cold.add(this.step());
+    const start = performance.now();
+    let pending = true;
+    const request = this.stage.show(a, CUT);
+    const synchronousMs = performance.now() - start;
+    void request.then(() => { pending = false; }, () => { pending = false; });
+    let frames = 1, previousCold = start, gapMs = 0;
+    const gaps: { frame: number; startMs: number; waitMs: number; submitMs: number; totalMs: number }[] = [];
+    while (pending && frames <= HZ * 4) {
+      // Pace the cold request to wall time. Submitting four seconds of GPU
+      // work in under two seconds can starve asynchronous compilation.
+      if (frames % 4 === 1) {
+        const remaining = start + frames * FRAME_MS - performance.now();
+        await new Promise<void>(resolve => setTimeout(resolve, Math.max(0, remaining)));
+      }
+      const beforeSubmit = performance.now();
+      cold.add(this.step());
+      const now = performance.now();
+      if (now - previousCold >= 20) {
+        // Record long gaps without pausing for a GPU readback in the loop.
+        gaps.push({ frame: frames, startMs: previousCold - start,
+          waitMs: beforeSubmit - (frames === 1 ? start + synchronousMs : previousCold),
+          submitMs: now - beforeSubmit, totalMs: now - previousCold });
+      }
+      gapMs = Math.max(gapMs, now - previousCold);
+      previousCold = now;
+      frames++;
+    }
+    if (pending || !await request || this.stage.showing?.id !== a.id) {
+      throw Error(JSON.stringify({ reason: 'Cold show failed', pending, frames, synchronousMs, gapMs,
+        elapsed: performance.now() - start, showing: this.stage.showing?.id, ...cold.measure() }));
+    }
+    const readyMs = performance.now() - start;
+    for (let i = 0; i < 12; i++) cold.add(this.step());
+    await this.stage.gpuDone();
+    const first = { synchronousMs, readyMs, gapMs, gaps, frames: frames + 12, ...cold.measure() };
+
+    const series = async (transition: Transition, perSwitch: number) => {
+      await this.take(b, CUT);
+      this.step();
+      await this.stage.gpuDone();
+      const capture = rapidCapture(1 + 2 * cycles * perSwitch);
+      const loads: number[] = [];
+      let longestMs = 0, blends = 0;
+      capture.add(this.step());
+      let previous = performance.now();
+      for (let i = 0; i < 2 * cycles; i++) {
+        const target = i % 2 ? b : a;
+        const before = performance.now();
+        await this.take(target, transition);
+        loads.push(performance.now() - before);
+        if (this.stage.transitioning) blends++;
+        for (let frame = 0; frame < perSwitch; frame++) {
+          const canvas = this.step();
+          if (canvas.style.visibility === 'hidden') throw Error('Hidden output');
+          capture.add(canvas);
+          const now = performance.now();
+          longestMs = Math.max(longestMs, now - previous);
+          previous = now;
+        }
+        if (this.stage.showing?.id !== target.id || this.stage.transitioning) throw Error('Stale ' + target.name);
+      }
+      await this.stage.gpuDone();
+      const stats = capture.measure();
+      const ok = !stats.blackFrames && stats.moving && longestMs <= STILL_LIMIT_MS &&
+        blends === (transition.style === 'cut' ? 0 : 2 * cycles);
+      return { ok, cycles, blends, frames: 1 + 2 * cycles * perSwitch, hz: HZ, perSwitch,
+        maxShowMs: Math.max(...loads), longestMs, ...stats };
+    };
+    const cuts = await series(CUT, 20);
+    const blends = await series(selection(0.15), 42);
+    return { id: a.id, control: b.id, backend, afterMixer, mixerWaitMs, limitMs: STILL_LIMIT_MS, first, cuts, blends };
   }
 
   async rapid() {
@@ -584,7 +731,28 @@ function lab(): Promise<Lab> {
   return pending ??= StageView.create(host, { maxPixelRatio: 1 }).then((stage) => new Lab(stage).prepare());
 }
 
+/** Exercise the shipping stage before prepareAll(). The gallery uses a different
+ * path from a running show, so sample the actual visible canvas after each pick. */
+let inspection: Promise<Lab> | undefined;
+function inspectStage(webgl: boolean) {
+  if (!inspection) {
+    if (webgl) Object.defineProperty(navigator, 'gpu', { value: undefined });
+    const host = document.getElementById('stage');
+    if (!host) throw new Error('Missing stage host.');
+    inspection = StageView.create(host, { maxPixelRatio: 1 }).then(stage => new Lab(stage));
+  }
+  return inspection;
+}
+
+async function visit(index: number, webgl: boolean, interrupted: boolean) {
+  return (await inspectStage(webgl)).visit(index, interrupted);
+}
+
 const api = {
+  visit,
+  async alternate(index: number, control: number, webgl: boolean, cycles: number, afterMixer = false) {
+    return (await inspectStage(webgl)).alternate(index, control, cycles, afterMixer);
+  },
   async plan(style: string | null, pair: string | null) {
     const plan = stripPlan(style, pair);
     return { ...plan, backend: (await lab()).stage.backend };

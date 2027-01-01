@@ -27,8 +27,23 @@ export function tower(s: StudioScene, i: number, x: number, base: number, z: num
   w: number, h: number, c: Tint, t: number, rows = 8): void {
   const roof = base + h;
   const bright = 0.39 + 1.3 * hash(i * 14.3);
-  s.box(x, base + h * 0.5, z, w, h, w, s.steel, 0.105 + 0.14 * hash(i * 73.81));
-  s.box(x, roof + w * 0.08, z, w * 0.71, w * 0.16, w * 0.68, s.dark, 0.59);
+  const style = hash(i * 73.81);
+  const glass = s.mix(s.steel, c, 0.41);
+  s.part('box', x, base + h * 0.5, z, w, h, w, glass, 0.135 + 0.19 * style, 0, 0, 0, 'city');
+  const cap = w * (0.12 + 0.36 * style);
+  s.part('box', x, roof + 0.5 * cap, z, w * 0.72, cap, w * 0.69, s.steel, 0.36, 0, 0, 0, 'hull');
+  const side = x > 0 ? -1 : 1;
+  const setback = 0.45 + 0.42 * hash(76.5 * i);
+  s.part('box', x + side * 0.50 * w, base + h * setback * 0.5, z + 0.1 * w, w * 0.19,
+    h * setback, w * 0.48, glass, 0.13 + 0.21 * style, 0, 0, 0, 'city');
+  s.light(x + side * 0.50 * w, base + h * setback, z + 0.1 * w, w * 0.2, 0.064, w * 0.5, c, bright * 0.74);
+  if (style > 0.52) {
+    s.part('box', x + w * 0.17, roof + cap + 0.118 * w, z, 0.24 * w, w * 0.24, w * 0.32, s.steel, 0.28, 0, 0, 0, 'hull');
+    for (const d of [-1, 1]) {
+      s.box(x - w * 0.16, roof + cap + 0.13 * w, z + d * w * 0.15, w * 0.045, w * 0.27, w * 0.045, s.steel, 0.51);
+      s.gem(x - w * 0.16, roof + cap + 0.28 * w, z + d * w * 0.15, 0.043, c, 1.8);
+    }
+  }
   s.light(x, roof - 0.09, z, w * 1.015, 0.084, w * 1.015, c, bright);
   const dx = i % 2 ? -1 : 1;
   s.light(x + w * dx * 0.485, base + h * 0.5, z + 0.502 * w, 0.066, h, 0.038, c, 0.52);
@@ -61,7 +76,12 @@ export function dial(s: StudioScene, x: number, y: number, z: number, r: number,
 
 /** Layered horizontal ring with slits. */
 export function platform(s: StudioScene, y: number, r: number, c: Tint, time: number): void {
-  s.part('coin', 0, y - 0.41, 0, 2.1 * r, 0.72, 2.1 * r, s.steel, 0.31);
+  s.part('coin', 0, y - 0.41, 0, 2.1 * r, 0.72, 2.1 * r, s.steel, 0.41, 0, 0, 0, 'hull');
+  s.part('armillary', 0, y - 0.33, 0, 2.17 * r, 0.64, 2.17 * r, s.steel, 0.83);
+  for (let i = 0; i < 24; i++) {
+    const a = i * TAU / 24;
+    s.part('bolt', 1.039 * r * cos(a), y - 0.023, 1.039 * r * sin(a), 0.14, 0.093, 0.14, s.steel, 0.78);
+  }
   s.ring(0, y, 0, r, c, 1.55, half);
   s.ring(0, y, 0, r * 0.86, s.hot, 0.77, half);
   for (let i = 0; i < 64; i++) {

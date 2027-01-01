@@ -1,7 +1,10 @@
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: './',
+  // Match the reviewed portable build in every packaged distribution.
+  // Leave the ordinary development and test catalogue intact.
+  define: mode === 'verified' ? { 'import.meta.env.VITE_VERIFIED_ONLY': JSON.stringify('1') } : {},
   resolve: {
     // three.js addons import from 'three'. Point that at the WebGPU build so only one
     // copy of the core is bundled (same rule as the importmap in single-file builds).
@@ -21,4 +24,4 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     testTimeout: 30000,
   },
-});
+}));

@@ -20,6 +20,8 @@ export function createPose(): CameraPose {
 }
 
 export interface VizScene {
+  /** Scale the shared lens separation for subpixel features. Defaults to one. */
+  readonly rgbShiftFactor?: number;
   readonly name: string;
   readonly group: THREE.Group;
   readonly fogNear: number;

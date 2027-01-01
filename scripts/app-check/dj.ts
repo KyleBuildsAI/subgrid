@@ -129,7 +129,8 @@ async function gentleWheel(driver: Driver) {
 async function effectKnob(driver: Driver) {
   const readings: string[] = [];
   for (const effect of ['echo', 'reverb', 'flanger', 'roll', 'color']) {
-    const knob = deckB + ` [aria-label="Deck B ${effect}"]`;
+    const group = effect === 'color' ? '.dj-mixer [data-channel="b"] .dj-eq' : deckB;
+    const knob = group + ` [aria-label="Deck B ${effect}"]`;
     const box = await driver.box(knob);
     await drag(driver, box, { x: box.x, y: box.y - 60 });
     const turned = await until(effect + ' turned up', () => driver.attribute(knob, 'aria-valuetext'), (text) => !!text && text !== 'OFF');

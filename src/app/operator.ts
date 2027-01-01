@@ -282,7 +282,7 @@ export class OperatorApp {
     this.visualsMenu.set(this.state.visuals);
     this.onSettings(this.show.settings);
     this.refs.hud.setVisual(this.list.entries[0].id);
-    this.presetPanel.setEntries(this.list.entries);
+    this.presetPanel.setEntries(this.list.available);
     this.presetPanel.setCurrent(this.list.entries[0].id);
     this.show.start(this.state.visual);
     void this.visualSync.refresh();

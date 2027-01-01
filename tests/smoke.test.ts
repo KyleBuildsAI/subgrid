@@ -21,7 +21,7 @@ interface Image {
 const script = new URL('../scripts/smoke.mjs', import.meta.url).href;
 const { checkDesktop, checkLibrary, decodePng, litShare, consoleProblems } = (await import(/* @vite-ignore */ script)) as {
   consoleProblems(log: unknown[], baseline?: boolean): unknown[];
-  checkDesktop(report: unknown): string[];
+  checkDesktop(report: unknown, verified?: boolean): string[];
   checkLibrary(report: unknown): string[];
   decodePng(data: Buffer): Image;
   litShare(image: Image, region: { x: number; y: number; width: number; height: number }): number;
@@ -62,6 +62,19 @@ describe('desktop check without a GPU', () => {
     expect(checkDesktop({ ...report, scenes: 99 })).toContain('unexpected scene count');
     report.visuals.shots[1].scene = 'b';
     expect(checkDesktop(report)).toContain('operator and output must display the same scene');
+  });
+
+  it('refuses a packaged update with missing, shuffled or extra selectable IDs', () => {
+    const slots = [...Array.from({ length: 16 }, (_, i) => i + 1), 73, 74, 78, 87, 88, 89, 90, 91, 92, 93, 95];
+    const selectable = slots.map(n => 'scene:' + NATIVE_SCENES[n - 1].slug);
+    const report = {
+      desktop: true, sandboxed: true, bpm: 174, duration: 10, drops: [3], scenes: 100, selectable,
+      visuals: { shots: [{ scene: 'scene:magnetic', window: 'main' }, { scene: 'scene:magnetic', window: 'output' }] },
+    };
+    expect(checkDesktop(report, true)).toEqual([]);
+    for (const bad of [undefined, selectable.slice(1), [...selectable].reverse(), [...selectable, 'scene:prism']]) {
+      expect(checkDesktop({ ...report, selectable: bad }, true)).toContain('incorrect selectable scenes in package');
+    }
   });
 
   it('counts lit pixels only inside the photographed stage', () => {

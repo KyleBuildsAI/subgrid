@@ -18,7 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRATCH = path.join(ROOT, '.scratch');
+// Keep a rebuild's generated bundles and disposable profiles apart from other lab sessions.
+const SCRATCH = path.join(ROOT, '.scratch', process.env.SUBGRID_LAB_REBUILD === '1' ? 'rebuild' : '');
 const PROFILES = path.join(SCRATCH, 'lab-user-data');
 const SCHEME = 'lab';
 /** A lab that hangs must not outlive the person waiting for it. */

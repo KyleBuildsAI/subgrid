@@ -9,6 +9,13 @@ export const turbojet: Paint = (s, f, t) => {
   for (let stage = 0; stage < 2; stage++) {
     const z = stage ? -13 : -4;
     const n = stage ? 21 : 15;
+    const hub = stage ? 1.07 : 2.23 - s.hit * 0.24;
+    s.part('bearing', 0, 0, z + 0.2, hub * 2.2, 0.97, hub * 2.2, s.steel, 0.89, half);
+    for (let j = 0; j < 48; j++) {
+      const a = j * TAU / 48 + spin * (stage ? -0.79 : 1);
+      s.part('bolt', hub * 0.91 * cos(a), hub * 0.91 * sin(a), z + 0.61,
+        0.087, 0.19, 0.087, s.steel, 0.9, half, 0, a);
+    }
     const side = stage ? -1 : 1;
     const color = stage ? s.side : s.main;
     const speed = side * spin * (stage ? 0.79 : 1);
@@ -18,12 +25,18 @@ export const turbojet: Paint = (s, f, t) => {
       const x = cos(a), y = sin(a);
       const r = stage ? 2.7 : 4.15 - s.hit * 0.24;
       const span = stage ? 3.7 : 3.55;
-      s.part('panel', x * r, y * r, z, span, 1.02, 0.16, s.steel, 0.55, pitch, 0.35, a + side * 0.24);
+      s.part('impeller', x * r, y * r, z, span + 0.37, 1.75, 1.55, s.steel, 1.02, pitch * side, 0.24, a + side * 0.24);
+      s.part('panel', x * (r + 1.71), y * (r + 1.71), z - 0.4, 0.23, 1.5, 0.86, s.steel, 0.8, 0, 0, a, 'hull');
       s.beam(x * (r - 1.6), y * (r - 1.6), z + 0.83, cos(a + side * 0.19) * (r + 1.56),
         sin(a + side * 0.19) * (r + 1.56), z, 0.043 + 0.03 * f.snare, color, 1.2 + f.spectrum[i * 3]);
     }
     s.ring(0, 0, z + 0.5, stage ? 1 : 2.21 - s.hit * 0.24, color, 2.7);
     s.ring(0, 0, z, stage ? 4.8 : 6, s.dark, 1.8, 0, 0, 0, true);
+  }
+  for (let k = 0; k < 48; k++) {
+    const a = k * TAU / 48;
+    s.part('box', 7.14 * cos(a), 7.14 * sin(a), -5.4, 0.34, 0.93, 30, s.steel, 0.51, 0, 0, a, 'hull');
+    s.light(6.94 * cos(a), 6.94 * sin(a), -6.5, 0.035, 0.043, 29, k % 6 ? s.side : s.main, 1.36, 0, 0, a);
   }
   s.sphere(0, 0, -14, 0.97, s.hot, 3.4, true);
   s.halo(0, 0, -11, 18, s.main, 0.9 + s.hit);
@@ -49,6 +62,7 @@ export const hairpin: Paint = (s, f, t) => {
   const bank = (u: number) => -0.33 * sin(u * 0.069);
   const base = at(run), altitude = hill(run);
   s.view(0.6 * sin(t), 1.65, 1.9, at(run + 14) - base, hill(run + 14) - altitude + 0.65, -14, 83 + 6 * s.hit, bank(run) * 0.46);
+  s.sky(s.side, 0.19, -0.06, 0.24 * sin(t * 0.16));
   const road = s.surface(0, 11, 81);
   for (let j = 0; j <= 80; j++) {
     const d = j * 1.25 - 5 - wrap(run, 1.25);
@@ -66,6 +80,14 @@ export const hairpin: Paint = (s, f, t) => {
       const c = side > 0 ? s.main : s.side;
       const sx = x + cos(a) * r, sy = y + sin(a) * r;
       for (const lift of [0.055, 0.92]) s.beam(sx, sy + lift, -d, nx + cos(b) * r, ny + sin(b) * r + lift, -d - 1.25, 0.065, c, 1.9);
+      // Bevelled curb lights, perforated safety barrier and inlaid braking markers.
+      const slope = Math.atan2(sx - nx - cos(b) * r, 1.25);
+      s.part('box', sx + side * 0.31, sy + 0.43, -d, 0.38, 1.07, 1.72, s.steel, 0.41, 0, slope, a, 'hull');
+      s.light(sx - side * 0.23, sy + 0.053, -d, 0.32, 0.043, 1.19, k % 2 ? c : s.hot, k % 2 ? 0.96 : 0.32, 0, slope, a);
+      if (k % 12 === 0) for (let m = 0; m < 3; m++) {
+        const x1 = sx + side * (0.63 + m * 0.66);
+        for (const up of [-1, 1]) s.beam(x1, sy + 2.27, -d, x1 + 0.48 * side, sy + 2.27 + up * 0.68, -d, 0.14, c, 1.65);
+      }
       if (k % 3 === 0) s.box(sx, sy + 0.45, -d, 0.12, 1.12, 0.16, s.steel);
       if (k % 8 === 0) {
         s.beam(sx, sy, -d, sx + 2.9 * side, sy + 7.9, -d, 0.6, s.steel, 0.23, true);
@@ -80,7 +102,7 @@ export const hairpin: Paint = (s, f, t) => {
     const z = -wrap(86 * hash(i) - run, 86);
     const x = (i % 2 ? 1 : -1) * (16 + 21 * hash(i + 15)) - base;
     const h = 4 + 27 * hash(i + 46);
-    s.box(x, h / 2 - 9, z, 4, h, 3, s.dark, 0.8);
+    s.part('box', x, h / 2 - 9, z, 4, h, 3, s.steel, 0.31, 0, 0, 0, 'city');
     s.light(x, h - 9, z + 1.55, 3.95, 0.11, 0.08, i % 4 ? s.side : s.main, 1.6);
   }
 };
@@ -89,6 +111,7 @@ export const hairpin: Paint = (s, f, t) => {
 export const railgun: Paint = (s, f, t) => {
   s.grade(145, 48, 19, 102);
   s.view(sin(t * 1.9) * 1.33, 0.32 * cos(t * 3.5), 5, 0, 0, -20, 84 + s.hit * 11, sin(t * 0.91) * 0.72 + t * 0.26);
+  s.sky(s.side, 0.125, 0.53, 0.3 * t, 0.67);
   for (const side of [-1, 1]) {
     const c = side < 0 ? s.main : s.side;
     for (const up of [-1, 1]) {
@@ -98,7 +121,15 @@ export const railgun: Paint = (s, f, t) => {
     }
     for (let k = 0; k < 32; k++) {
       const z = 9 - wrap(k * 3 - 42 * t, 96);
-      s.part('panel', side * 4.8, 0, z, 2, 8.3, 2.21, s.steel, 0.39, 0, 0.28 * side);
+      s.part('panel', side * 4.8, 0, z, 2, 8.3, 2.21, s.steel, 0.65, 0, 0.28 * side, 0, 'hull');
+      s.part('bearing', side * 3.75, 0, z, 1.76, 0.56, 1.76, s.steel, 1.1, 0, 0, half);
+      for (let band = -2; band <= 2; band++) {
+        s.light(3.52 * side, 0.28 * band, z, 0.24, 0.08, 0.91, c, 0.85 + f.kick * 2.1);
+      }
+      for (const u of [-1, 1]) {
+        s.beam(side * 4, 2.51 * u, z, side * 3, 2.51 * u, z - 1.55, 0.106, s.steel, 1.2, true);
+        s.part('bolt', side * 3.47, 2.2 * u, z + 0.53, 0.34, 0.42, 0.34, s.steel, 1.44, 0, 0, half);
+      }
       s.light(side * 3.68, 0, z, 0.1, 2.34, 0.48, c, 1.24 + f.kick * 1.46);
       for (const u of [-1, 1]) {
         s.beam(side * 4.1, u * 3.14, z, side * 2.45, u * 5.36, z - 1.3, 0.4, s.steel, 0.65, true);
@@ -126,6 +157,7 @@ export const railgun: Paint = (s, f, t) => {
 export const slipstream: Paint = (s, f, t) => {
   s.grade(94, -50, 12, 56);
   s.view(0, 0, 6, -1.5 * sin(t * 0.64), 0.73 * cos(t), -8, 77 + 9 * s.hit, -0.28 * t);
+  s.sky(s.side, 0.17, -0.44, t * 0.081, 0.55);
   for (let j = 0; j < 9; j++) {
     const c = j % 3 === 1 ? s.side : j % 3 === 2 ? s.fill : s.main;
     const ribbon = s.surface(j, 156, 5, true);
@@ -146,7 +178,11 @@ export const slipstream: Paint = (s, f, t) => {
       if (i) s.beam(prevX, prevY, z + 0.38, tx, ty, z, 0.019, c, 1.4 + hot);
       prevX = tx;
       prevY = ty;
-      if (i % 4 === 0) s.gem(x, y, z, 0.034 + 0.08 * hot, c, 2.1);
+      if (i % 4 === 0) {
+        s.gem(x, y, z, 0.034 + 0.08 * hot, c, 2.1);
+        const off = sin(0.13 * i + j + t * 3) * 0.53;
+        s.part('quill', x - cos(a) * 0.43, y + sin(a) * off, z, 0.091, 0.9 + hot, 0.076, c, 0.79, half, off, 0, 'silkMetal');
+      }
     }
   }
   for (let i = 0; i < 290; i++) {
@@ -161,7 +197,16 @@ export const slipstream: Paint = (s, f, t) => {
 export const pinball: Paint = (s, f, t) => {
   s.grade(130, 69, 10, 59);
   s.view(1.48 * sin(0.92 * t), 5 + s.hit, 6, 0, 0.35, -4, 70, 0.14 * cos(t * 1.3));
-  s.box(0, -0.28, -22, 16, 0.51, 63, s.dark, 1.55);
+  s.sky(s.fill, 0.09, 0.32);
+  for (let i = 0; i < 14; i++) {
+    const z = 9 - wrap(i * 4.1 - t * 17, 57.4);
+    s.part('box', 0, -0.28, z, 15, 0.51, 4.098, s.steel, 0.35, 0, 0, 0, 'board');
+    for (const side of [-1, 1]) {
+      s.part('bearing', 4.08 * side, -0.09, z, 3.71, 0.26, 3.71, s.dark, 2.2);
+      s.part('panel', side * 7.85, 1.28, z, 2.1, 3.1, 4.04, s.steel, 0.65, 0, 0, 0.23 * side, 'hull');
+      s.beam(side * 6.4, 2.31, z, side * 6.4, 2.31, z - 3.94, 0.12, s.hot, 1.5);
+    }
+  }
   for (const side of [-1, 1]) {
     s.light(6.26 * side, 0.13, -22, 0.096, 0.15, 63, s.main, 2);
     s.box(6.57 * side, 0.38, -22, 0.37, 0.84, 63, s.steel, 0.52);
@@ -172,7 +217,9 @@ export const pinball: Paint = (s, f, t) => {
       const x = side * (4.08 + 0.55 * cos(i * 8 + side));
       const c = (i + (side > 0 ? 1 : 0)) % 3 ? s.side : s.main;
       const trig = bell((z + 1) * 0.7);
-      s.part('drum', x, 0.61, z, 2.28, 1.22, 2.28, s.steel, 0.71);
+      s.part('bumper', x, 0.61, z, 2.28, 1.22, 2.28, s.steel, 1.12);
+      s.part('bearing', x, 1.39 + 0.32 * trig, z, 2.12, 0.21, 2.12, s.steel, 0.84);
+      s.part('bolt', x, 1.42 + 0.32 * trig, z, 0.48, 0.32, 0.48, s.steel, 1.3);
       s.part('drum', x, 1.22 + 0.32 * trig, z, 2.21, 0.3, 2.21, c, 0.48 + trig * 1.52, 0, 0, 0, 'lit');
       s.ring(x, 1.41 + 0.32 * trig, z, 1.04, s.hot, 2.7, half);
       s.ring(x, 0.041, z, 1.42, c, 2.3, half);
@@ -210,7 +257,17 @@ export const redline: Paint = (s, f, t) => {
   s.part('coin', 0, 0, -0.52, 9.2, 0.65, 9.2, s.dark, 0.52, half);
   s.ring(0, 0, -0.41, 4.44, s.steel, 0.57, 0, 0, 0, true);
   s.ring(0, 0, 0, 4.32, s.side, 1.4);
-  const speed = 0.22 + 0.22 * sin(t * 3.2) + f.level * 0.42 + s.hit * 0.31;
+  const speed = Math.min(1, 0.22 + 0.22 * sin(t * 3.2) + f.level * 0.42 + s.hit * 0.31);
+  s.part('bearing', 0, 0, -0.51, 9.66, 0.86, 9.66, s.steel, 0.64, half);
+  s.part('coin', 0, 0, -0.12, 8.31, 0.12, 8.31, s.steel, 0.15, half, 0, 0, 'board');
+  for (let i = 0; i < 12; i++) {
+    const theta = i * TAU / 12;
+    s.part('bolt', cos(theta) * 4.55, sin(theta) * 4.55, 0.01, 0.19, 0.21, 0.19, s.steel, 1.3, half, 0, theta);
+  }
+  for (let i = 0; i < 24; i++) {
+    const h = f.spectrum[i * 2] * 0.66 + 0.05;
+    s.light(i * 0.13 - 1.5, -1.64 + h / 2, 0, 0.083, h, 0.035, i > 19 ? s.side : s.main, 1.41);
+  }
   for (let i = 0; i <= 84; i++) {
     const u = i / 84;
     const a = PI * (1.28 - u * 1.56), x = cos(a), y = sin(a);
@@ -241,6 +298,7 @@ export const chicane: Paint = (s, f, t) => {
   s.grade(164, 82, 14, 78);
   const travel = t * 32;
   s.view(1.6 * sin(t * 1.41), -0.2 + 0.55 * cos(2.2 * t), 5, 0, 0, -9, 84 + 6 * f.kick, 0.46 * cos(t * 1.21));
+  s.sky(s.side, 0.18, 0.18, t * 0.052);
   for (let i = 0; i < 36; i++) {
     const z = 9 - wrap(i * 2.5 - travel, 90);
     const a = sin(i * TAU / 18) * 0.88 + 0.33 * sin(t * 1.5);
@@ -249,7 +307,7 @@ export const chicane: Paint = (s, f, t) => {
     for (let j = 0; j < 16; j++) {
       const angle = a + PI * (1.5 + (j - 7.5) * 0.066);
       const c = (i + j) % 2 ? s.steel : s.dark;
-      s.box(x + cos(angle) * width, sin(angle) * width, z, 0.23, 1.36, 2.39, c, 0.85, 0, 0, angle);
+      s.part('box', x + cos(angle) * width, sin(angle) * width, z, 0.23, 1.36, 2.39, c, 0.85, 0, 0, angle, 'hull');
       if (j % 5 === 0) s.light(x + cos(angle) * (width - 0.17), sin(angle) * (width - 0.17), z, 0.07, 0.14, 2.44, j % 2 ? s.main : s.fill, 1.85, 0, 0, angle);
     }
     if (i % 3 === 0) {
@@ -260,6 +318,13 @@ export const chicane: Paint = (s, f, t) => {
         const xx = x + p * cos(a2), yy = p * sin(a2);
         s.beam(u, v, z, xx, yy, z, 0.53, s.steel, 0.54, true);
         s.beam(u, v, z + 0.4, xx, yy, z + 0.4, 0.13, (k + i) % 2 ? s.main : s.side, 2.7 + f.snare);
+        s.part('bearing', u, v, z, 1.36, 1.06, 1.36, s.steel, 0.91, half);
+        s.part('bolt', u, v, z + 0.5, 0.61, 0.32, 0.61, s.dark, 1.21, half);
+        for (let n = 0; n < 7; n++) {
+          const tx = (xx - u) / 7, ty = (yy - v) / 7;
+          s.beam(u + n * tx, v + n * ty, z, u + (n + 1) * tx, v + (n + 1) * ty, z - 1.4, 0.12, s.steel, 1.13, true);
+        }
+        s.beam(u, v, z - 1.4, xx, yy, z - 1.4, 0.21, s.steel, 0.92, true);
         s.halo(u, v, z + 0.5, 4.1, s.side, 0.6 * ease((6 - z) / 2));
       }
     }
